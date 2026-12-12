@@ -58,5 +58,19 @@
       "fail": 13.37,
       "note": "Size of the release impro binary."
     }
-  ]
+  ],
+  "windows": {
+    "provisional": true,
+    "note": "PLACEHOLDER until calibrated from runs in the Windows 11 VM.",
+    "metrics": [
+      {
+        "name": "startup_median_ms",
+        "unit": "ms",
+        "baseline": 1400,
+        "warn": 1800,
+        "fail": 2400,
+        "note": "placeholder"
+      }
+    ]
+  }
 }

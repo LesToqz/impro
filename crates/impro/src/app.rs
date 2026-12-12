@@ -149,12 +149,26 @@ fn install_screenshot_helper_when(
             };
             window.display().sync();
             let elapsed = started.elapsed();
+            // Read before the capture, which renders the window once more.
+            let (process_cpu, main_cpu) = (
+                impro_core::perf::process_cpu(),
+                impro_core::perf::thread_cpu(),
+            );
             if let Err(error) = capture_window(&window, &path) {
                 eprintln!("impro: screenshot failed: {error}");
                 failed.set(true);
             }
             if std::env::var_os(identity::QA_TIMING_ENV).is_some() {
                 println!("first-paint-ms={:.3}", elapsed.as_secs_f64() * 1000.0);
+                // Whole process (GIO's start-up threads included) and the GTK thread alone.
+                println!(
+                    "first-paint-cpu-ms={:.3}",
+                    impro_core::perf::ms(process_cpu)
+                );
+                println!(
+                    "first-paint-main-cpu-ms={:.3}",
+                    impro_core::perf::ms(main_cpu)
+                );
             }
             if let Some(app) = window.application() {
                 app.quit();
