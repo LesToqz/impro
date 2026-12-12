@@ -1033,6 +1033,38 @@ fn flood(lines: usize, columns: usize) -> Value {
     })
 }
 
+/// Full-window redraws of the start-up layout (terminal dock shown): how long the
+/// toplevel's draw handler runs once fonts, glyphs and icons are warm.
+fn redraw(count: usize) -> Value {
+    let qa = Qa::launch(true);
+    qa.terminal();
+    let window = qa.w.window.clone();
+    let began = Rc::new(Cell::new(None::<Instant>));
+    let took = Rc::new(RefCell::new(Vec::new()));
+    let begin = began.clone();
+    window.connect_draw(move |_, _| {
+        begin.set(Some(Instant::now()));
+        glib::Propagation::Proceed
+    });
+    let (end, durations) = (began.clone(), took.clone());
+    window.connect_local("draw", true, move |_| {
+        if let Some(at) = end.take() {
+            durations.borrow_mut().push(ms(at.elapsed()));
+        }
+        Some(false.to_value())
+    });
+    pause(Duration::from_millis(500));
+    let mut full = Vec::new();
+    for _ in 0..count {
+        took.borrow_mut().clear();
+        window.queue_draw();
+        painted(&window, &qa.draws);
+        full.push(took.borrow().iter().copied().fold(0.0, f64::max));
+        pause(Duration::from_millis(200));
+    }
+    json!({"mode": "redraw", "full_draw_ms": full.iter().map(|v| round(*v)).collect::<Vec<_>>()})
+}
+
 fn idle(seconds: u64) -> Value {
     let qa = Qa::launch(true);
     let pane = qa.terminal();
@@ -1105,7 +1137,8 @@ fn main() {
         "terminal" => terminal(arg(0, 80) as usize, Duration::from_millis(arg(1, 6))),
         "flood" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize),
         "idle" => idle(arg(0, 10)),
-        other => panic!("unknown mode {other}: switch|typing|big|terminal|flood|idle"),
+        "redraw" => redraw(arg(0, 5) as usize),
+        other => panic!("unknown mode {other}: switch|typing|big|terminal|flood|idle|redraw"),
     };
     result["platform"] = std::env::consts::OS.into();
     result["harness_s"] = round(started.elapsed().as_secs_f64()).into();

@@ -15,6 +15,87 @@ struct State {
     revision: u64,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
+thread_local! {
+    /// Whether GTK loaded its dark theme variant because of `preselect_dark_variant`, while
+    /// `gtk-application-prefer-dark-theme` still reads false.
+    static PRESELECTED_DARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The theme GTK uses on Windows unless a `settings.ini` names another one.
+const GTK_DEFAULT_THEME: &str = "Adwaita";
+
+/// Call before GTK starts. GTK parses its own theme while it initialises; when Impro's theme is
+/// dark, `apply_theme` then asks for the dark variant and GTK parses the whole theme a second
+/// time (about 45 ms on Windows, before the first frame). Naming the variant in `GTK_THEME`
+/// loads the dark one directly. Only on Windows, where nothing else picks GTK's theme, and never
+/// when `GTK_THEME` is already set. Returns whether the variable was set: then pass that to
+/// `gtk_started`.
+pub fn preselect_dark_variant(dark: bool) -> bool {
+    if !cfg!(windows) || !dark || std::env::var_os("GTK_THEME").is_some() {
+        return false;
+    }
+    std::env::set_var("GTK_THEME", format!("{GTK_DEFAULT_THEME}:dark"));
+    true
+}
+
+/// Call once GTK has started, before any widget exists.
+///
+/// After `preselect_dark_variant` this removes `GTK_THEME` again, so later theme changes and
+/// programs started from Impro do not see it. If a `settings.ini` names another GTK theme,
+/// the preselected variant was the wrong one and `apply_theme` loads the right one as before.
+///
+/// On Windows it also draws text with grayscale instead of subpixel (ClearType) antialiasing,
+/// unless a GTK `settings.ini` sets `gtk-xft-rgba` itself. cairo's DirectWrite backend makes
+/// each subpixel glyph about 50 times slower to render the first time than a grayscale one
+/// (1–3 ms against under 0.05 ms per glyph and size), which cost about 300 ms of the first
+/// frame and stalls later frames that show new characters.
+pub fn gtk_started(preselected: bool) {
+    let settings = gtk::Settings::default();
+    if preselected {
+        std::env::remove_var("GTK_THEME");
+        let theme = settings.as_ref().and_then(|s| s.gtk_theme_name());
+        let loaded = theme.is_some_and(|name| name == GTK_DEFAULT_THEME);
+        PRESELECTED_DARK.with(|p| p.set(loaded));
+    }
+    if cfg!(windows) && !gtk_ini_sets("gtk-xft-rgba") {
+        if let Some(settings) = settings {
+            settings.set_gtk_xft_rgba(Some("none"));
+        }
+    }
+}
+
+/// Whether one of the `settings.ini` files GTK reads sets `key`.
+fn gtk_ini_sets(key: &str) -> bool {
+    // GTK's own prefix, as GLib derives it on Windows: the folder above a `bin` folder.
+    let prefix = std::env::current_exe().ok().and_then(|exe| {
+        let dir = exe.parent()?;
+        let bin = dir.file_name().is_some_and(|name| {
+            name.eq_ignore_ascii_case("bin") || name.eq_ignore_ascii_case("lib")
+        });
+        Some(if bin {
+            dir.parent()?.to_path_buf()
+        } else {
+            dir.to_path_buf()
+        })
+    });
+    prefix
+        .iter()
+        .flat_map(|prefix| [prefix.join("share"), prefix.join("etc")])
+        .chain(glib::system_config_dirs())
+        .chain(std::iter::once(glib::user_config_dir()))
+        .any(|dir| {
+            std::fs::read_to_string(dir.join("gtk-3.0").join("settings.ini"))
+                .is_ok_and(|text| ini_sets(&text, key))
+        })
+}
+/// Whether the key file `text` assigns `key` (comments are lines starting with `#` or `;`).
+fn ini_sets(text: &str, key: &str) -> bool {
+    text.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with(['#', ';']))
+        .filter_map(|line| line.split_once('='))
+        .any(|(name, _)| name.trim() == key)
+}
 /// Register once from a crate's init(). Re-registering an identical function is harmless.
 pub fn register_css(name: &str, builder: CssBuilder) {
     STATE.with(|s| {
@@ -237,7 +318,14 @@ pub fn apply_theme(
         STATE.with(|s| s.borrow_mut().provider = Some(validated));
     }
     trace("provider");
-    settings.set_gtk_application_prefer_dark_theme(themed.dark);
+    // Every set of the property re-parses GTK's theme, so set it only to change the variant
+    // GTK has loaded. After `preselect_dark_variant` the dark one is loaded already.
+    let preselected = PRESELECTED_DARK.with(|p| p.get());
+    let loaded = preselected || settings.is_gtk_application_prefer_dark_theme();
+    if loaded != themed.dark {
+        PRESELECTED_DARK.with(|p| p.set(false));
+        settings.set_gtk_application_prefer_dark_theme(themed.dark);
+    }
     trace("settings");
     STATE.with(|s| s.borrow_mut().current = Some(Rc::new(themed)));
     Ok(())
@@ -249,4 +337,19 @@ pub fn apply_style(theme: Option<&Theme>) -> Result<(), StyleError> {
         None,
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ini_sets;
+
+    #[test]
+    fn ini_sets_finds_assigned_keys_only() {
+        let text = "[Settings]\n# gtk-theme-name=Old\ngtk-xft-rgba = rgb\n; gtk-font-name=X\n";
+        assert!(ini_sets(text, "gtk-xft-rgba"));
+        assert!(!ini_sets(text, "gtk-theme-name"));
+        assert!(!ini_sets(text, "gtk-font-name"));
+        assert!(!ini_sets(text, "gtk-xft"));
+        assert!(!ini_sets("", "gtk-xft-rgba"));
+    }
 }

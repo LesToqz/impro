@@ -61,7 +61,7 @@ impl MainWindow {
             let weak = self.weak();
             paned.connect_local("size-allocate", true, move |_| {
                 if let Some(this) = weak.upgrade().map(Self) {
-                    this.schedule_dock_size(right);
+                    this.dock_allocated(right);
                 }
                 None
             });
@@ -289,6 +289,21 @@ impl MainWindow {
         if panel.pane_count() > 0 {
             panel.toggle_maximize();
         }
+    }
+    /// The dock's paned was allocated. Its first sizing happens right here: the position change
+    /// queues another layout pass, which GDK runs within the same frame, so the first frame
+    /// already shows the dock at its size (an idle would only run after that frame is painted).
+    /// Later allocations are coalesced in an idle.
+    fn dock_allocated(&self, right: bool) {
+        let i = usize::from(right);
+        if self.painted_once.get() || self.closed.get() || !self.size_pending[i].get() {
+            self.schedule_dock_size(right);
+            return;
+        }
+        if let Some(source) = self.dock_size_idle[i].borrow_mut().take() {
+            source.remove();
+        }
+        self.size_terminal(right);
     }
     fn schedule_dock_size(&self, right: bool) {
         let i = usize::from(right);
