@@ -225,6 +225,8 @@ impl Span {
 #[derive(Default)]
 struct Draws {
     count: Cell<u64>,
+    /// Pixels inside the clip of every toplevel draw, summed.
+    pixels: Cell<f64>,
     waiting: RefCell<Vec<Instant>>,
     latency: RefCell<Vec<f64>>,
 }
@@ -233,8 +235,17 @@ impl Draws {
         let draws = Rc::new(Self::default());
         let log = draws.clone();
         // After the class handler: the whole tree has been drawn by then.
-        window.connect_local("draw", true, move |_| {
+        window.connect_local("draw", true, move |values| {
             log.count.set(log.count.get() + 1);
+            if let Ok(cr) = values[1].get::<gtk::cairo::Context>() {
+                let area: f64 = match cr.copy_clip_rectangle_list() {
+                    Ok(list) => list.iter().map(|r| r.width() * r.height()).sum(),
+                    Err(_) => cr
+                        .clip_extents()
+                        .map_or(0.0, |(x1, y1, x2, y2)| (x2 - x1) * (y2 - y1)),
+                };
+                log.pixels.set(log.pixels.get() + area);
+            }
             let now = Instant::now();
             let mut latency = log.latency.borrow_mut();
             for sent in log.waiting.borrow_mut().drain(..) {
@@ -366,6 +377,23 @@ fn typing_text(count: usize) -> String {
         .chars()
         .cycle()
         .take(count)
+        .collect()
+}
+/// Editor typing: the same text broken into lines of 60 characters, as code is typed. One long
+/// line would make the view scroll sideways after every key, and GTK animates each such
+/// scroll with several full repaints of the view, which is not what typing code costs.
+fn typing_keys(count: usize) -> Vec<(u32, gdk::ModifierType)> {
+    typing_text(count)
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let key = if i % 60 == 59 {
+                gdk::keys::constants::Return
+            } else {
+                gdk::keys::Key::from_unicode(c)
+            };
+            (*key, gdk::ModifierType::empty())
+        })
         .collect()
 }
 
@@ -520,6 +548,14 @@ impl Qa {
         std::fs::create_dir_all(&root).unwrap();
         let mut values = settings::defaults().clone();
         values.insert("terminal_autostart".into(), terminal.into());
+        // IMPRO_PERF_SET=key=json,key=json overrides settings, to compare configurations.
+        if let Ok(overrides) = std::env::var("IMPRO_PERF_SET") {
+            for pair in overrides.split(',').filter(|p| !p.is_empty()) {
+                let (key, value) = pair.split_once('=').expect("IMPRO_PERF_SET entry key=json");
+                let value = serde_json::from_str(value).expect("IMPRO_PERF_SET JSON value");
+                values.insert(key.trim().into(), value);
+            }
+        }
         let app =
             gtk::Application::new(Some("dev.impro.PerfQa"), gio::ApplicationFlags::NON_UNIQUE);
         app.register(None::<&gio::Cancellable>).unwrap();
@@ -577,6 +613,15 @@ impl Qa {
         #[cfg(windows)]
         if std::env::var_os("IMPRO_PERF_SAMPLE").is_some() {
             sampler::start();
+        }
+        if std::env::var_os("IMPRO_PERF_WIDGETS").is_some() {
+            widget_draws::watch(self.w.window.upcast_ref());
+        }
+        #[cfg(windows)]
+        if std::env::var_os("IMPRO_PERF_INVALIDATE").is_some() {
+            if let Some(window) = self.w.window.window() {
+                invalidations::watch(&window);
+            }
         }
     }
     fn write(&self, name: &str, text: &str) -> PathBuf {
@@ -705,9 +750,20 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
     let qa = Qa::launch(false);
     let path = qa.write("large.rs", &repeat_lines(RUST, lines));
     let tab = qa.open(&path);
+    if std::env::var_os("IMPRO_PERF_PLAIN").is_some() {
+        tab.highlighter.set_language("Plain Text");
+    }
     let opened = ms(qa.settle());
     let buffer = tab.buffer.clone();
     buffer.place_cursor(&buffer.start_iter());
+    // Changes of the view's scroll position (value) and extent (upper, page size).
+    let scrolled = Rc::new(Cell::new((0u32, 0u32)));
+    if let Some(adjustment) = tab.view.vadjustment() {
+        let count = scrolled.clone();
+        adjustment.connect_value_changed(move |_| count.set((count.get().0 + 1, count.get().1)));
+        let count = scrolled.clone();
+        adjustment.connect_changed(move |_| count.set((count.get().0, count.get().1 + 1)));
+    }
     tab.view.grab_focus();
     focus_in(&qa.w.window);
     painted(&qa.w.window, &qa.draws);
@@ -716,8 +772,12 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
         let before = buffer.char_count();
         qa.reset();
         let start = qa.mark();
-        type_keys(&qa, text_keys(&typing_text(count)), gap);
+        let (frames, pixels) = (qa.draws.count.get(), qa.draws.pixels.get());
+        scrolled.set((0, 0));
+        type_keys(&qa, typing_keys(count), gap);
         let typed = qa.mark();
+        let frames = qa.draws.count.get() - frames;
+        let pixels = qa.draws.pixels.get() - pixels;
         let stalls = qa.probe.take();
         let keys = qa.draws.take();
         let settle = ms(qa.settle());
@@ -732,6 +792,10 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
             "chars_per_s": round(count as f64 / (burst.wall / 1000.0)),
             "per_char": burst.per(count),
             "with_settle_per_char": Span::new(start, settled).per(count),
+            "frames_per_char": round(frames as f64 / count as f64),
+            "painted_kpx_per_frame": round(pixels / 1000.0 / frames.max(1) as f64),
+            "scroll_changes": scrolled.get().0,
+            "extent_changes": scrolled.get().1,
             "burst": burst.json(),
             "settle_ms": round(settle),
             "stall_ms": stats(&stalls),
@@ -1166,6 +1230,9 @@ fn main() {
     };
     #[cfg(windows)]
     sampler::report();
+    widget_draws::report();
+    #[cfg(windows)]
+    invalidations::report();
     result["platform"] = std::env::consts::OS.into();
     result["harness_s"] = round(started.elapsed().as_secs_f64()).into();
     result["launch_quiet_ms"] = round(QUIET_MS.with(Cell::get)).into();
@@ -1254,13 +1321,31 @@ mod sampler {
         }
     }
 
-    struct Module {
+    pub(super) struct Module {
         base: u64,
         size: u64,
         name: String,
         exports: Vec<(u32, String)>,
     }
-    fn modules() -> Vec<Module> {
+    /// `module!nearest export` for an instruction address.
+    pub(super) fn symbolize(modules: &[Module], ip: u64) -> String {
+        let index = modules.partition_point(|m| m.base <= ip);
+        let Some(module) = index
+            .checked_sub(1)
+            .map(|i| &modules[i])
+            .filter(|m| ip < m.base + m.size)
+        else {
+            return format!("{ip:#x}");
+        };
+        let rva = (ip - module.base) as u32;
+        let at = module.exports.partition_point(|e| e.0 <= rva);
+        let symbol = at
+            .checked_sub(1)
+            .map(|i| module.exports[i].1.as_str())
+            .unwrap_or("?");
+        format!("{}!{symbol}", module.name)
+    }
+    pub(super) fn modules() -> Vec<Module> {
         let process = unsafe { GetCurrentProcess() };
         let mut handles: Vec<HMODULE> = vec![std::ptr::null_mut(); 1024];
         let mut needed = 0;
@@ -1381,6 +1466,160 @@ mod sampler {
                 "  symbol {:5.1}% {name}",
                 *count as f64 * 100.0 / total as f64
             );
+        }
+    }
+}
+
+/// With IMPRO_PERF_WIDGETS set: how often each widget drew after `Qa::reset`, how long it took
+/// (inclusive of its children) and how many pixels its clip covered.
+mod widget_draws {
+    use gtk::prelude::*;
+    use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
+
+    #[derive(Default)]
+    struct Stats {
+        count: u64,
+        ms: f64,
+        kpx: f64,
+    }
+    thread_local! {
+        static STATS: Rc<RefCell<HashMap<String, Stats>>> = Rc::new(RefCell::new(HashMap::new()));
+        static WATCHED: RefCell<bool> = const { RefCell::new(false) };
+    }
+    fn label(widget: &gtk::Widget) -> String {
+        let classes = widget
+            .style_context()
+            .list_classes()
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(".");
+        format!(
+            "{}#{}.{}",
+            widget.type_().name(),
+            widget.widget_name(),
+            classes
+        )
+    }
+    fn hook(widget: &gtk::Widget, stats: &Rc<RefCell<HashMap<String, Stats>>>) {
+        let started = Rc::new(RefCell::new(None::<Instant>));
+        let begin = started.clone();
+        widget.connect_draw(move |_, _| {
+            *begin.borrow_mut() = Some(Instant::now());
+            glib::Propagation::Proceed
+        });
+        let log = stats.clone();
+        widget.connect_local("draw", true, move |values| {
+            let widget = values[0].get::<gtk::Widget>().ok()?;
+            let at = started.borrow_mut().take()?;
+            let kpx = values[1]
+                .get::<gtk::cairo::Context>()
+                .ok()
+                .and_then(|cr| cr.clip_extents().ok())
+                .map_or(0.0, |(x1, y1, x2, y2)| (x2 - x1) * (y2 - y1) / 1000.0);
+            let mut log = log.borrow_mut();
+            let entry = log.entry(label(&widget)).or_default();
+            entry.count += 1;
+            entry.ms += at.elapsed().as_secs_f64() * 1000.0;
+            entry.kpx += kpx;
+            Some(false.to_value())
+        });
+        if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+            container.forall(|child| hook(child, stats));
+        }
+    }
+    pub fn watch(root: &gtk::Widget) {
+        let stats = STATS.with(|s| s.clone());
+        stats.borrow_mut().clear();
+        if !WATCHED.with(|w| w.replace(true)) {
+            hook(root, &stats);
+        }
+    }
+    pub fn report() {
+        let stats = STATS.with(|s| s.clone());
+        let stats = stats.borrow();
+        if stats.is_empty() {
+            return;
+        }
+        let mut rows: Vec<_> = stats.iter().collect();
+        rows.sort_by(|a, b| b.1.ms.total_cmp(&a.1.ms));
+        eprintln!("widget draws since the last reset (count, inclusive ms, kpx):");
+        for (name, s) in rows.iter().take(30) {
+            eprintln!("  {:6} {:9.1} ms {:10.0} kpx  {name}", s.count, s.ms, s.kpx);
+        }
+    }
+}
+
+/// With IMPRO_PERF_INVALIDATE set (Windows): the call stacks that invalidate large parts of the
+/// window after `Qa::reset`, from a GDK invalidate handler on the toplevel.
+#[cfg(windows)]
+mod invalidations {
+    use glib::translate::ToGlibPtr;
+    use std::{cell::RefCell, collections::HashMap};
+
+    /// Invalidations smaller than this many pixels are not recorded.
+    const LARGE: i64 = 300_000;
+    thread_local! {
+        static STACKS: RefCell<Vec<Vec<u64>>> = const { RefCell::new(Vec::new()) };
+    }
+    unsafe extern "C" fn handler(
+        _window: *mut gdk::ffi::GdkWindow,
+        region: *mut gtk::cairo::ffi::cairo_region_t,
+    ) {
+        let mut extents = gtk::cairo::ffi::cairo_rectangle_int_t {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        };
+        gtk::cairo::ffi::cairo_region_get_extents(region, &mut extents);
+        if i64::from(extents.width) * i64::from(extents.height) < LARGE {
+            return;
+        }
+        let mut frames = [std::ptr::null_mut(); 48];
+        let count = windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(
+            1,
+            frames.len() as u32,
+            frames.as_mut_ptr(),
+            std::ptr::null_mut(),
+        );
+        let stack = frames[..usize::from(count)]
+            .iter()
+            .map(|f| *f as u64)
+            .collect();
+        STACKS.with(|s| s.borrow_mut().push(stack));
+    }
+    pub fn watch(window: &gdk::Window) {
+        STACKS.with(|s| s.borrow_mut().clear());
+        let raw: *mut gdk::ffi::GdkWindow = window.to_glib_none().0;
+        unsafe { gdk::ffi::gdk_window_set_invalidate_handler(raw, Some(handler)) };
+    }
+    pub fn report() {
+        let stacks = STACKS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+        if stacks.is_empty() {
+            return;
+        }
+        let modules = super::sampler::modules();
+        let mut counts: HashMap<Vec<String>, usize> = HashMap::new();
+        for stack in &stacks {
+            let names = stack
+                .iter()
+                .map(|ip| super::sampler::symbolize(&modules, *ip))
+                .collect::<Vec<_>>();
+            *counts.entry(names).or_default() += 1;
+        }
+        let mut rows: Vec<_> = counts.into_iter().collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(row.1));
+        eprintln!(
+            "large invalidations: {} in {} distinct stacks",
+            stacks.len(),
+            rows.len()
+        );
+        for (stack, count) in rows.iter().take(6) {
+            eprintln!("  {count} times:");
+            for frame in stack.iter().take(28) {
+                eprintln!("      {frame}");
+            }
         }
     }
 }
