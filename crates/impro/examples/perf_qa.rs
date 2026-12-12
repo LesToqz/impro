@@ -309,10 +309,16 @@ fn key_event(
 }
 /// Press and release through `gtk_main_do_event`, as GDK would deliver them.
 fn send_key(window: &gtk::ApplicationWindow, keyval: u32, state: gdk::ModifierType) {
+    let cpu = perf::thread_cpu();
     for kind in [gdk::EventType::KeyPress, gdk::EventType::KeyRelease] {
         let mut event = key_event(window, kind, keyval, state);
         gtk::main_do_event(&mut event);
     }
+    KEY_CPU.with(|k| k.set(k.get() + (perf::thread_cpu() - cpu)));
+}
+thread_local! {
+    /// Main-thread CPU spent inside synthesised key events (GTK dispatch and every handler).
+    static KEY_CPU: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 /// The window may not be the foreground window (nothing here may make it so):
 /// tell GTK it has focus so the input method commits typed text.
@@ -563,10 +569,15 @@ impl Qa {
             probe: self.probe.cpu(),
         }
     }
-    /// Discards probe samples and key timings gathered so far.
+    /// Discards probe samples and key timings gathered so far. With IMPRO_PERF_SAMPLE set, it
+    /// also starts sampling the GTK thread (Windows), reported when the mode ends.
     fn reset(&self) {
         self.probe.take();
         self.draws.take();
+        #[cfg(windows)]
+        if std::env::var_os("IMPRO_PERF_SAMPLE").is_some() {
+            sampler::start();
+        }
     }
     fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.root.join(name);
@@ -899,6 +910,8 @@ fn terminal(chars: usize, interval: Duration) -> Value {
         .collect();
     qa.reset();
     let start = qa.mark();
+    let frames = qa.draws.count.get();
+    KEY_CPU.with(|k| k.set(Duration::ZERO));
     let keys = text_keys(&text);
     let count = keys.len();
     {
@@ -926,6 +939,7 @@ fn terminal(chars: usize, interval: Duration) -> Value {
         });
     }
     let typed = qa.mark();
+    let frames = qa.draws.count.get() - frames;
     let stalls = qa.probe.take();
     quiet(&terminal, Duration::from_millis(500));
     let settled = qa.mark();
@@ -943,6 +957,8 @@ fn terminal(chars: usize, interval: Duration) -> Value {
     let result = json!({
         "mode": "terminal",
         "chars": count,
+        "frames_per_char": round(frames as f64 / count as f64),
+        "key_dispatch_cpu_ms_per_char": round(ms(KEY_CPU.with(|k| k.get())) / count as f64),
         "interval_ms": ms(interval),
         "chars_per_s": round(count as f64 / (burst.wall / 1000.0)),
         "per_char": burst.per(count),
@@ -959,7 +975,10 @@ fn terminal(chars: usize, interval: Duration) -> Value {
     result
 }
 
-fn flood(lines: usize, columns: usize) -> Value {
+/// `bulk` writes the file with one console write instead of `type`: ConPTY then renders it in
+/// large chunks, while `type` makes it emit about one line per read, which limits the rate to
+/// what the console host produces rather than what the terminal consumes.
+fn flood(lines: usize, columns: usize, bulk: bool) -> Value {
     let qa = Qa::launch(true);
     let pane = qa.terminal();
     let terminal = pane.terminal.clone().unwrap();
@@ -980,7 +999,9 @@ fn flood(lines: usize, columns: usize) -> Value {
     let path = qa.write("flood.txt", &text);
     let path_text = path.display().to_string();
     // The sentinel is built by the shell, so the echoed command line cannot match it.
-    let command = if cfg!(windows) {
+    let command = if cfg!(windows) && bulk {
+        format!("[Console]::Out.Write([IO.File]::ReadAllText('{path_text}')); 'FLOOD' + '-DONE'\r")
+    } else if cfg!(windows) {
         format!("cmd /c type \"{path_text}\"; 'FLOOD' + '-DONE'\r")
     } else {
         format!("cat '{path_text}'; printf 'FLOOD%s\\n' -DONE\n")
@@ -1021,7 +1042,7 @@ fn flood(lines: usize, columns: usize) -> Value {
     let stalls = qa.probe.take();
     painted(&qa.w.window, &qa.draws);
     json!({
-        "mode": "flood",
+        "mode": if bulk { "flood-bulk" } else { "flood" },
         "lines": lines,
         "columns": columns,
         "bytes": text.len(),
@@ -1135,14 +1156,231 @@ fn main() {
         ),
         "big" => big(arg(0, 1_450_000) as usize),
         "terminal" => terminal(arg(0, 80) as usize, Duration::from_millis(arg(1, 6))),
-        "flood" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize),
+        "flood" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize, false),
+        "flood-bulk" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize, true),
         "idle" => idle(arg(0, 10)),
         "redraw" => redraw(arg(0, 5) as usize),
-        other => panic!("unknown mode {other}: switch|typing|big|terminal|flood|idle|redraw"),
+        other => {
+            panic!("unknown mode {other}: switch|typing|big|terminal|flood|flood-bulk|idle|redraw")
+        }
     };
+    #[cfg(windows)]
+    sampler::report();
     result["platform"] = std::env::consts::OS.into();
     result["harness_s"] = round(started.elapsed().as_secs_f64()).into();
     result["launch_quiet_ms"] = round(QUIET_MS.with(Cell::get)).into();
     result["process_cpu_ms"] = round(ms(perf::process_cpu())).into();
     println!("{result}");
+}
+
+/// A sampling profiler for the GTK thread: another thread suspends it every millisecond and
+/// records its instruction pointer. Samples are attributed to modules and to the nearest
+/// exported symbol at or below them (a static function shows up as the export before it).
+#[cfg(windows)]
+mod sampler {
+    use std::{
+        cell::RefCell,
+        collections::HashMap,
+        ffi::{c_char, CStr},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
+        thread::JoinHandle,
+        time::Duration,
+    };
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, HANDLE, HMODULE},
+        System::{
+            Diagnostics::Debug::{GetThreadContext, CONTEXT, CONTEXT_CONTROL_AMD64},
+            ProcessStatus::{
+                K32EnumProcessModules, K32GetModuleBaseNameW, K32GetModuleInformation, MODULEINFO,
+            },
+            Threading::{GetCurrentProcess, GetCurrentThread, ResumeThread, SuspendThread},
+        },
+    };
+
+    #[repr(C, align(16))]
+    struct Context(CONTEXT);
+
+    struct Running {
+        stop: Arc<AtomicBool>,
+        thread: JoinHandle<Vec<u64>>,
+    }
+    thread_local! {
+        static RUNNING: RefCell<Option<Running>> = const { RefCell::new(None) };
+    }
+
+    /// Starts sampling the calling thread, discarding an earlier run.
+    pub fn start() {
+        let mut handle: HANDLE = std::ptr::null_mut();
+        unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                GetCurrentThread(),
+                GetCurrentProcess(),
+                &mut handle,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            );
+        }
+        let target = handle as usize;
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            let handle = target as HANDLE;
+            let mut samples = Vec::with_capacity(1 << 16);
+            while !flag.load(Ordering::Relaxed) {
+                unsafe {
+                    if SuspendThread(handle) != u32::MAX {
+                        let mut context: Context = std::mem::zeroed();
+                        context.0.ContextFlags = CONTEXT_CONTROL_AMD64;
+                        if GetThreadContext(handle, &mut context.0) != 0 {
+                            samples.push(context.0.Rip);
+                        }
+                        ResumeThread(handle);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            unsafe { CloseHandle(handle) };
+            samples
+        });
+        let previous = RUNNING.with(|r| r.borrow_mut().replace(Running { stop, thread }));
+        if let Some(previous) = previous {
+            previous.stop.store(true, Ordering::Relaxed);
+            let _ = previous.thread.join();
+        }
+    }
+
+    struct Module {
+        base: u64,
+        size: u64,
+        name: String,
+        exports: Vec<(u32, String)>,
+    }
+    fn modules() -> Vec<Module> {
+        let process = unsafe { GetCurrentProcess() };
+        let mut handles: Vec<HMODULE> = vec![std::ptr::null_mut(); 1024];
+        let mut needed = 0;
+        unsafe {
+            K32EnumProcessModules(
+                process,
+                handles.as_mut_ptr(),
+                (handles.len() * std::mem::size_of::<HMODULE>()) as u32,
+                &mut needed,
+            );
+        }
+        handles.truncate(needed as usize / std::mem::size_of::<HMODULE>());
+        let mut modules: Vec<Module> = handles
+            .into_iter()
+            .filter_map(|module| unsafe {
+                let mut info: MODULEINFO = std::mem::zeroed();
+                if K32GetModuleInformation(
+                    process,
+                    module,
+                    &mut info,
+                    std::mem::size_of::<MODULEINFO>() as u32,
+                ) == 0
+                {
+                    return None;
+                }
+                let mut name = [0u16; 260];
+                let length =
+                    K32GetModuleBaseNameW(process, module, name.as_mut_ptr(), name.len() as u32);
+                Some(Module {
+                    base: info.lpBaseOfDll as u64,
+                    size: info.SizeOfImage as u64,
+                    name: String::from_utf16_lossy(&name[..length as usize]),
+                    exports: exports(info.lpBaseOfDll as *const u8),
+                })
+            })
+            .collect();
+        modules.sort_by_key(|m| m.base);
+        modules
+    }
+    /// The named exports of the PE image mapped at `base`, by address.
+    unsafe fn exports(base: *const u8) -> Vec<(u32, String)> {
+        let u32_at = |offset: usize| (base.add(offset) as *const u32).read_unaligned() as usize;
+        let u16_at = |offset: usize| (base.add(offset) as *const u16).read_unaligned() as usize;
+        let pe = u32_at(0x3c);
+        if u32_at(pe) != 0x4550 {
+            return Vec::new();
+        }
+        let optional = pe + 24;
+        let directories = optional + if u16_at(optional) == 0x20b { 112 } else { 96 };
+        let (table, size) = (u32_at(directories), u32_at(directories + 4));
+        if table == 0 {
+            return Vec::new();
+        }
+        let (names, functions, ordinals) = (
+            u32_at(table + 0x20),
+            u32_at(table + 0x1c),
+            u32_at(table + 0x24),
+        );
+        let mut out: Vec<(u32, String)> = (0..u32_at(table + 0x18))
+            .filter_map(|i| {
+                let address = u32_at(functions + 4 * u16_at(ordinals + 2 * i));
+                if (table..table + size).contains(&address) {
+                    return None; // a forwarder
+                }
+                let name = CStr::from_ptr(base.add(u32_at(names + 4 * i)) as *const c_char);
+                Some((address as u32, name.to_string_lossy().into_owned()))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
+    /// Stops sampling and prints where the GTK thread spent its time.
+    pub fn report() {
+        let Some(running) = RUNNING.with(|r| r.borrow_mut().take()) else {
+            return;
+        };
+        running.stop.store(true, Ordering::Relaxed);
+        let samples = running.thread.join().unwrap_or_default();
+        let modules = modules();
+        let mut by_module: HashMap<&str, usize> = HashMap::new();
+        let mut by_symbol: HashMap<String, usize> = HashMap::new();
+        for &rip in &samples {
+            let index = modules.partition_point(|m| m.base <= rip);
+            let module = index
+                .checked_sub(1)
+                .map(|i| &modules[i])
+                .filter(|m| rip < m.base + m.size);
+            let Some(module) = module else {
+                *by_module.entry("?").or_default() += 1;
+                continue;
+            };
+            *by_module.entry(&module.name).or_default() += 1;
+            let rva = (rip - module.base) as u32;
+            let at = module.exports.partition_point(|e| e.0 <= rva);
+            let symbol = at
+                .checked_sub(1)
+                .map(|i| module.exports[i].1.as_str())
+                .unwrap_or("?");
+            *by_symbol
+                .entry(format!("{}!{symbol}", module.name))
+                .or_default() += 1;
+        }
+        let total = samples.len().max(1);
+        eprintln!("sampler: {} samples of the GTK thread", samples.len());
+        let mut modules: Vec<_> = by_module.into_iter().collect();
+        modules.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        for (name, count) in modules.iter().take(15) {
+            eprintln!(
+                "  module {:5.1}% {name}",
+                *count as f64 * 100.0 / total as f64
+            );
+        }
+        let mut symbols: Vec<_> = by_symbol.into_iter().collect();
+        symbols.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        for (name, count) in symbols.iter().take(45) {
+            eprintln!(
+                "  symbol {:5.1}% {name}",
+                *count as f64 * 100.0 / total as f64
+            );
+        }
+    }
 }
