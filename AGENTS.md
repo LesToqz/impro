@@ -41,7 +41,35 @@ Other folders: `packaging/` (Linux `.desktop`, metainfo, Debian files,
   libvte-2.91-dev libwebkit2gtk-4.1-dev`. Windows builds use MSYS2 UCRT64 with
   GTK 3 and the `x86_64-pc-windows-gnu` target (see `docs/windows.md`).
 
+## Development environment
+Impro is built and tested **inside two virtual machines, not on the host
+laptop**. Because Impro targets both Linux and Windows, each OS has its own VM;
+a change is only verified once it builds and passes tests in the VM for every
+platform it could affect. Do not assume the host has a working Rust/GTK
+toolchain, and do not report a build or test result from the host.
+
+| Machine | Role | Specs |
+| --- | --- | --- |
+| Host laptop (Lenovo LOQ, Windows 11 Pro) | Editing, git, running the VMs | AMD Ryzen 7 8845HS (8 cores / 16 threads, up to 5.1 GHz), 16 GB DDR5-5600, 512 GB PCIe Gen4 SSD + WD_Black SN7100 500 GB NVMe, NVIDIA RTX 4050 6 GB (not used by the VMs) |
+| Windows 11 VM | Windows build, MSYS2 UCRT64 + GTK 3, `x86_64-pc-windows-gnu` target, installer/portable zip | 8 GB RAM, 8 vCPUs (1 processor x 8 cores), 90 GB disk, NAT networking |
+| Ubuntu VM | Linux build (VTE 2.91, WebKit2GTK 4.1), `xvfb-run` GUI tests, `.deb`/`install.sh` packaging | 8 GB RAM, 8 vCPUs (1 processor x 8 cores), 90 GB disk, NAT networking |
+
+Resource notes for agents:
+- Both VMs are sized at 8 GB each on a 16 GB host, so running both at once
+  leaves the host short on memory. Prefer one VM building at a time, and avoid
+  starting a second heavy build while one is running.
+- Release builds of the gtk-rs workspace are memory-hungry. If a build is
+  killed or the VM starts swapping, cap parallelism (`cargo build -j 4` or
+  `CARGO_BUILD_JOBS=4`) instead of retrying at full parallelism.
+- 90 GB disks hold the OS, toolchain and `target/`. Check free space before a
+  full rebuild and run `cargo clean` rather than letting `target/` grow
+  unbounded; keep `target/` on the VM's local disk, not a host shared folder.
+- NAT networking means the VMs reach the internet (crates.io, apt, MSYS2
+  mirrors) but are not directly reachable from outside; do not rely on inbound
+  connections to a VM.
+
 ## Build and test
+- Run every command in this section inside the relevant VM (see above).
 - Build: `cargo build --release -p impro`; run: `cargo run --release -p impro -- [path ...]`.
 - Unit tests are inline `#[cfg(test)]` modules; integration tests live in each
   crate's `tests/` directory.
@@ -49,7 +77,9 @@ Other folders: `packaging/` (Linux `.desktop`, metainfo, Debian files,
   a display; on Linux `scripts/test.sh` wraps them in `xvfb-run` and
   `dbus-run-session`.
 - There are currently no GitHub Actions workflows, so nothing runs tests
-  automatically. Run them locally before reporting work as done.
+  automatically. Run them in the VM(s) before reporting work as done: Ubuntu
+  for Linux behaviour, Windows 11 for anything touching `src/win/`, ConPTY,
+  `#[cfg(windows)]` code or the Windows packaging, and both for shared code.
 
 ## Git workflow
 - Work on a branch; do not push directly to `main` unless the user asks.
