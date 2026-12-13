@@ -321,7 +321,7 @@ impl Remap {
 
 /// Lines between stored parser states. A pass that follows an edit stops at the first stored
 /// state it matches beyond the edited lines: every line after it lexes as before.
-const CHECKPOINT_EVERY: usize = 16;
+const CHECKPOINT_EVERY: usize = 8;
 /// The most lines and time one worker slice lexes before it reports them and reads new edits.
 const SLICE_LINES: usize = 256;
 const SLICE_TIME: Duration = Duration::from_millis(8);
@@ -1427,7 +1427,7 @@ impl Highlighter {
             queued: false,
         };
         #[allow(deprecated)]
-        let (sender, receiver) = glib::MainContext::channel(glib::Priority::DEFAULT_IDLE);
+        let (sender, receiver) = glib::MainContext::channel(glib::Priority::HIGH_IDLE);
         let this = Self(Rc::new(Inner {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             buffer: buffer.downgrade(),
@@ -1776,18 +1776,23 @@ impl Highlighter {
         let run = move || {
             if let Some(inner) = weak.upgrade() {
                 inner.apply.borrow_mut().take();
-                Self(inner).apply_slice();
+                Self(inner).apply_slice(now);
             }
+            glib::ControlFlow::Break
         };
+        // Visible lines go ahead of GTK's text validation and redraw: a large file validates
+        // its layout for seconds after loading, and they should be coloured in the next frame.
+        // The rest follows in slices of `APPLY_BUDGET`, `BACKGROUND_GAP` apart.
         let source = if now {
-            glib::idle_add_local_once(run)
+            glib::idle_add_local_full(glib::Priority::HIGH_IDLE, run)
         } else {
-            glib::timeout_add_local_once(BACKGROUND_GAP, run)
+            glib::timeout_add_local(BACKGROUND_GAP, run)
         };
         *apply = Some((source, now));
     }
-    /// Tags the visible lines that wait, then others for the rest of `APPLY_BUDGET`.
-    fn apply_slice(&self) {
+    /// Tags the visible lines that wait and, unless `visible_only`, others for the rest of
+    /// `APPLY_BUDGET`.
+    fn apply_slice(&self, visible_only: bool) {
         let Some(buffer) = self.0.buffer.upgrade() else {
             return;
         };
@@ -1796,7 +1801,7 @@ impl Highlighter {
         }
         let started = Instant::now();
         self.apply_visible(&buffer);
-        while self.0.queued.get() > 0 && started.elapsed() < APPLY_BUDGET {
+        while !visible_only && self.0.queued.get() > 0 && started.elapsed() < APPLY_BUDGET {
             let Some(line) = self.next_queued() else {
                 break;
             };
