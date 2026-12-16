@@ -8,7 +8,7 @@ Outputs (committed):
   packaging/icons/hicolor/<N>x<N>/apps/impro.png   N in 16 24 32 48 64 128 256 512
   packaging/icons/hicolor/scalable/apps/impro.svg  (copy of impro.svg)
   packaging/icons/windows/impro.ico                PNG-compressed entries, every size
-                                                   rendered from the vector
+                                                   rendered from the embedded PNG
 The script is deterministic: running it twice leaves the tree unchanged.
 """
 import os
