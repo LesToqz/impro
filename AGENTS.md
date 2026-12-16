@@ -76,8 +76,9 @@ Resource notes for agents:
 - Run: `bash scripts/ci/run-tests.sh unit|integration|doc|js|all`. GUI tests need
   a display; on Linux `scripts/test.sh` wraps them in `xvfb-run` and
   `dbus-run-session`.
-- There are currently no GitHub Actions workflows, so nothing runs tests
-  automatically. Run them in the VM(s) before reporting work as done: Ubuntu
+- The only GitHub Actions workflow is **Website** (`.github/workflows/pages.yml`),
+  which publishes `website/` to GitHub Pages on pushes to `main`; nothing runs
+  tests automatically. Run them in the VM(s) before reporting work as done: Ubuntu
   for Linux behaviour, Windows 11 for anything touching `src/win/`, ConPTY,
   `#[cfg(windows)]` code or the Windows packaging, and both for shared code.
 
