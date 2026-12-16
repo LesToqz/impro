@@ -43,7 +43,8 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 $out = (Resolve-Path -LiteralPath $OutDir).Path
 
 $log = Join-Path $out 'iscc-output.txt'
-& $iscc "/DMyAppVersion=$Version" "/DMyBundleDir=$bundle" "/DMyOutputDir=$out" (Join-Path $root 'packaging\windows\impro.iss') 2>&1 |
+$fileVersion = ($Version -split "[-+]")[0]
+& $iscc "/DMyFileVersion=$fileVersion" "/DMyAppVersion=$Version" "/DMyBundleDir=$bundle" "/DMyOutputDir=$out" (Join-Path $root 'packaging\windows\impro.iss') 2>&1 |
     Tee-Object -FilePath $log | Out-Null
 $code = $LASTEXITCODE
 Write-Host "ISCC exit code: $code"

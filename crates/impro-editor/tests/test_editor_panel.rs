@@ -144,6 +144,7 @@ fn test_grouped_undo_and_redo_branch() {
     run(|| {
         let h = Harness::new();
         let t = h.open("file.py", "first\nsecond");
+        t.buffer.place_cursor(&t.buffer.end_iter());
         t.buffer.begin_user_action();
         t.buffer.insert_at_cursor("one");
         t.buffer.insert_at_cursor("two");
@@ -298,6 +299,8 @@ fn test_edit_keys_undo_redo() {
     run(|| {
         let h = Harness::new();
         let t = h.open("a.py", "  hello");
+        // A file opens with the caret at its start.
+        t.buffer.place_cursor(&t.buffer.end_iter());
         key(&h.panel, k::Return, false, false);
         assert_eq!(t.text(), "  hello\n  ");
         key(&h.panel, k::Tab, false, false);
@@ -722,7 +725,7 @@ fn test_preview_tab_is_replaced_until_kept() {
         assert!(!third.is_preview());
         assert!(!third.header.is_preview());
         // Previewing a file that is open only brings it forward.
-        h.panel.open_file_preview(&pinned.path());
+        h.panel.open_file_preview(pinned.path());
         poll(|| !h.panel.is_busy());
         assert_eq!(h.panel.notebook().n_pages(), 3);
         assert!(!pinned.is_preview());

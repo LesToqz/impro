@@ -1,5 +1,7 @@
 use super::conpty::{self, Output, Session};
+use super::paint::{self, color, CellGlyph, GlyphEntry, PaintCell, PaintRow, Runs};
 use crate::{
+    diag::Diag,
     emu::{self, term::TermMode, Screen},
     CursorBlinkMode, CursorShape, Format,
 };
@@ -42,9 +44,17 @@ mod imp {
         pub exited: Cell<bool>,
         pub closed: Cell<bool>,
         pub max_slice: Cell<Duration>,
-        pub layouts: RefCell<
-            std::collections::HashMap<u16, std::collections::HashMap<String, pango::Layout>>,
-        >,
+        pub(in crate::windows) glyphs: RefCell<paint::GlyphCache>,
+        /// The idle preparing ASCII glyphs, and whether that finished for the current font.
+        pub warmup: RefCell<Option<glib::SourceId>>,
+        pub warmed: Cell<bool>,
+        /// The idle that parses output while more is waiting, and the session it drains.
+        pub pump: RefCell<Option<glib::SourceId>>,
+        pub pump_session: RefCell<Option<Arc<Session>>>,
+        /// Output taken from the session and not parsed yet, and how far parsing got.
+        pub output: RefCell<(Vec<u8>, usize)>,
+        /// The child's exit, held back until the output before it is parsed.
+        pub pending_exit: RefCell<Option<(i32, Option<Diag>)>>,
         pub columns: Cell<CLong>,
         pub rows: Cell<CLong>,
         pub scrollback: Cell<CLong>,
@@ -84,7 +94,13 @@ mod imp {
                 exited: Cell::new(false),
                 closed: Cell::new(false),
                 max_slice: Cell::new(Duration::ZERO),
-                layouts: RefCell::new(Default::default()),
+                glyphs: RefCell::new(Default::default()),
+                warmup: RefCell::new(None),
+                warmed: Cell::new(false),
+                pump: RefCell::new(None),
+                pump_session: RefCell::new(None),
+                output: RefCell::new((Vec::new(), 0)),
+                pending_exit: RefCell::new(None),
                 columns: Cell::new(80),
                 rows: Cell::new(24),
                 scrollback: Cell::new(10_000),
@@ -126,12 +142,18 @@ mod imp {
             if let Some(session) = session {
                 session.stop();
             }
-            for source in [&self.resize_source, &self.blink_source] {
+            for source in [
+                &self.resize_source,
+                &self.blink_source,
+                &self.pump,
+                &self.warmup,
+            ] {
                 let id = source.borrow_mut().take();
                 if let Some(id) = id {
                     id.remove();
                 }
             }
+            self.obj().discard_output();
             self.im.set_client_window(None::<&gdk::Window>);
         }
         fn properties() -> &'static [glib::ParamSpec] {
@@ -399,65 +421,14 @@ impl Terminal {
                         callback(result);
                     }
                 }
-                Output::Data(packet, ack) => {
-                    let weak = t.downgrade();
-                    // One packet is outstanding. Feed at most 256 bytes at once,
-                    // yielding after a 2 ms budget, even within a single packet.
-                    let mut packet = Some(packet);
-                    let mut ack = Some(ack);
-                    let mut consumed = 0;
-                    glib::idle_add_local(move || {
-                        let Some(t) = weak.upgrade().filter(|t| !t.imp().closed.get()) else {
-                            packet.take();
-                            if let Some(ack) = ack.take() {
-                                let _ = ack.send(());
-                            }
-                            return glib::ControlFlow::Break;
-                        };
-                        let start = Instant::now();
-                        let length = packet.as_ref().expect("pending output").bytes.len();
-                        while consumed < length {
-                            let end = (consumed + 256).min(length);
-                            t.feed_data(
-                                &packet.as_ref().expect("pending output").bytes[consumed..end],
-                            );
-                            consumed = end;
-                            if start.elapsed() >= Duration::from_millis(2) || t.imp().closed.get() {
-                                break;
-                            }
-                        }
-                        let finished = consumed == length || t.imp().closed.get();
-                        if finished {
-                            packet.take();
-                            if !t.imp().closed.get() {
-                                t.emit_by_name::<()>("contents-changed", &[]);
-                            }
-                            if let Some(ack) = ack.take() {
-                                let _ = ack.send(());
-                            }
-                        }
-                        t.imp()
-                            .max_slice
-                            .set(t.imp().max_slice.get().max(start.elapsed()));
-                        if finished {
-                            glib::ControlFlow::Break
-                        } else {
-                            glib::ControlFlow::Continue
-                        }
-                    });
-                }
+                Output::Data(session) => t.output_ready(session),
                 Output::Exited(status) => {
                     let diag = t.imp().session.borrow_mut().take().map(|s| s.diag.clone());
-                    let log = |message: &str| {
-                        if let Some(diag) = &diag {
-                            diag.log(format_args!("{message} (status {status})"));
-                        }
-                    };
-                    if !t.imp().exited.replace(true) && !t.imp().closed.get() {
-                        log("child-exited emitted");
-                        t.emit_by_name::<()>("child-exited", &[&status]);
+                    if t.imp().pump.borrow().is_some() {
+                        // Report the exit after the output that preceded it.
+                        *t.imp().pending_exit.borrow_mut() = Some((status, diag));
                     } else {
-                        log("child-exited suppressed (widget closed or repeated)");
+                        t.child_exited(status, diag);
                     }
                     return glib::ControlFlow::Break;
                 }
@@ -719,8 +690,13 @@ impl Terminal {
         self.emit_by_name::<()>("contents-changed", &[]);
     }
     /// Parse display bytes. Output dispatch emits `contents-changed` once per
-    /// consumed packet itself instead of once per parser slice.
+    /// parser slice itself instead of once per call.
     fn feed_data(&self, data: &[u8]) {
+        self.consume(|screen| screen.feed(data));
+    }
+    /// Runs `parse`, which feeds the screen and returns the events it raised, then does the
+    /// bookkeeping a change of the screen needs: once, however much `parse` fed.
+    fn consume(&self, parse: impl FnOnce(&mut Screen) -> Vec<Event>) {
         let (events, cwd_changed, selection_changed, cursor_changed, damage) = {
             let mut screen = self.imp().screen.borrow_mut();
             let old = screen.cwd().map(str::to_owned);
@@ -734,7 +710,7 @@ impl Terminal {
                 screen.mode().contains(TermMode::SHOW_CURSOR),
                 screen.term.cursor_style(),
             );
-            let events = screen.feed(data);
+            let events = parse(&mut screen);
             if self.scroll_on_output() {
                 screen.bottom();
             }
@@ -826,6 +802,106 @@ impl Terminal {
         }
         if selection_changed {
             self.emit_by_name::<()>("selection-changed", &[]);
+        }
+    }
+    /// Output arrived for `session` while none was waiting. The first slice runs at once,
+    /// which keeps echoes quick; while more is waiting an idle continues, yielding to input
+    /// and painting between slices.
+    fn output_ready(&self, session: Arc<Session>) {
+        let imp = self.imp();
+        if imp.closed.get() {
+            session.discard_output();
+            return;
+        }
+        *imp.pump_session.borrow_mut() = Some(session);
+        if imp.pump.borrow().is_some() || self.pump_slice() {
+            return;
+        }
+        let weak = self.downgrade();
+        let id = glib::idle_add_local(move || {
+            let Some(t) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if t.pump_slice() {
+                t.imp().pump.borrow_mut().take();
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+        *imp.pump.borrow_mut() = Some(id);
+    }
+    /// Parses waiting output for about `OUTPUT_SLICE`, with the screen's bookkeeping done once
+    /// at the end. True once no output is left.
+    fn pump_slice(&self) -> bool {
+        let imp = self.imp();
+        let Some(session) = imp.pump_session.borrow().clone() else {
+            return true;
+        };
+        if imp.closed.get() {
+            self.discard_output();
+            return true;
+        }
+        let start = Instant::now();
+        let (mut parsed, mut drained) = (0, false);
+        self.consume(|screen| {
+            let mut events = Vec::new();
+            let mut output = imp.output.borrow_mut();
+            let (bytes, position) = &mut *output;
+            loop {
+                if *position == bytes.len() {
+                    bytes.clear();
+                    *position = 0;
+                    if !session.take_output(bytes) {
+                        drained = true;
+                        break;
+                    }
+                }
+                let end = (*position + OUTPUT_CHUNK).min(bytes.len());
+                events.extend(screen.feed(&bytes[*position..end]));
+                session.consumed(end - *position);
+                parsed += end - *position;
+                *position = end;
+                if start.elapsed() >= OUTPUT_SLICE {
+                    break;
+                }
+            }
+            events
+        });
+        if parsed > 0 && !imp.closed.get() {
+            self.emit_by_name::<()>("contents-changed", &[]);
+        }
+        imp.max_slice.set(imp.max_slice.get().max(start.elapsed()));
+        if drained {
+            imp.pump_session.borrow_mut().take();
+            let exit = imp.pending_exit.borrow_mut().take();
+            if let Some((status, diag)) = exit {
+                self.child_exited(status, diag);
+            }
+        }
+        drained
+    }
+    /// Drops output that was read but not parsed: the widget is going away.
+    fn discard_output(&self) {
+        let imp = self.imp();
+        let (bytes, position) = std::mem::take(&mut *imp.output.borrow_mut());
+        let session = imp.pump_session.borrow_mut().take();
+        if let Some(session) = session {
+            session.consumed(bytes.len() - position);
+            session.discard_output();
+        }
+    }
+    fn child_exited(&self, status: i32, diag: Option<Diag>) {
+        let log = |message: &str| {
+            if let Some(diag) = &diag {
+                diag.log(format_args!("{message} (status {status})"));
+            }
+        };
+        if !self.imp().exited.replace(true) && !self.imp().closed.get() {
+            log("child-exited emitted");
+            self.emit_by_name::<()>("child-exited", &[&status]);
+        } else {
+            log("child-exited suppressed (widget closed or repeated)");
         }
     }
     pub fn feed_child(&self, data: &[u8]) {
@@ -1078,9 +1154,9 @@ impl Colors {
         }
     }
 }
-fn color(cr: &gtk::cairo::Context, c: &gdk::RGBA) {
-    cr.set_source_rgba(c.red(), c.green(), c.blue(), c.alpha());
-}
+/// Output parsed in one go before the bookkeeping, and the time one parsing slice may take.
+const OUTPUT_CHUNK: usize = 4096;
+const OUTPUT_SLICE: Duration = Duration::from_millis(4);
 impl Terminal {
     fn styled_html(&self, selected: bool) -> Option<String> {
         let colors = self.imp().colors.borrow().clone();
@@ -1124,12 +1200,18 @@ impl Terminal {
             if let Some(session) = session {
                 session.stop();
             }
-            for source in [&t.imp().resize_source, &t.imp().blink_source] {
+            for source in [
+                &t.imp().resize_source,
+                &t.imp().blink_source,
+                &t.imp().pump,
+                &t.imp().warmup,
+            ] {
                 let id = source.borrow_mut().take();
                 if let Some(id) = id {
                     id.remove();
                 }
             }
+            t.discard_output();
         });
         self.add_events(
             gdk::EventMask::KEY_PRESS_MASK
@@ -1175,6 +1257,14 @@ impl Terminal {
         self.connect_realize(|t| {
             t.imp().im.set_client_window(t.window().as_ref());
             t.font_changed();
+        });
+        // Once something was painted, prepare the glyphs of printable ASCII a few at a time,
+        // so that output with many new characters does not pay for all of them in one frame.
+        self.connect_local("draw", true, |values| {
+            if let Ok(t) = values[0].get::<Self>() {
+                t.schedule_glyph_warmup();
+            }
+            Some(false.to_value())
         });
         self.connect_unrealize(|t| t.imp().im.set_client_window(None::<&gdk::Window>));
         self.connect_focus_in_event(|t, _| {
@@ -1396,7 +1486,7 @@ impl Terminal {
         if reporting {
             self.feed_child(if focused { b"\x1b[I" } else { b"\x1b[O" });
         }
-        self.queue_draw();
+        self.queue_cursor_draw();
     }
     fn key(&self, event: &gdk::EventKey) -> bool {
         if !self.input_enabled() {
@@ -1513,8 +1603,16 @@ impl Terminal {
             return;
         }
         if self.scroll_on_keystroke() {
-            self.imp().screen.borrow_mut().bottom();
+            let scrolled = {
+                let mut screen = self.imp().screen.borrow_mut();
+                let offset = screen.offset();
+                screen.bottom();
+                offset != screen.offset()
+            };
             self.update_adjustment();
+            if scrolled {
+                self.queue_draw();
+            }
         }
         if self.mouse_autohide() {
             if let Some(w) = self.window() {
@@ -1527,8 +1625,33 @@ impl Terminal {
         self.feed_child(bytes);
         let text = String::from_utf8_lossy(bytes);
         self.emit_by_name::<()>("commit", &[&text.as_ref(), &(bytes.len() as u32)]);
-        self.imp().cursor_visible.set(true);
-        self.queue_draw();
+        // Typing shows a blinking cursor at once. When it is shown already, the echo redraws
+        // the line anyway, so no frame of its own is needed.
+        if !self.imp().cursor_visible.replace(true) {
+            self.queue_cursor_draw();
+        }
+    }
+    /// Redraws the cells around the cursor, which is all that blinking, focus and typing change.
+    /// The cursor is only drawn while the view is at the bottom.
+    fn queue_cursor_draw(&self) {
+        let (point, offset, rows) = {
+            let screen = self.imp().screen.borrow();
+            (
+                screen.term.grid().cursor.point,
+                screen.offset(),
+                screen.rows(),
+            )
+        };
+        if offset != 0 || point.line.0 < 0 || point.line.0 as usize >= rows {
+            return;
+        }
+        let (cw, ch) = (self.char_width() as i32, self.char_height() as i32);
+        self.queue_draw_area(
+            (point.column.0 as i32 - 1).max(0) * cw,
+            point.line.0 * ch,
+            4 * cw,
+            ch,
+        );
     }
     fn selection_changed(&self) {
         self.queue_draw();
@@ -1585,7 +1708,8 @@ impl Terminal {
             (((metrics.ascent() + metrics.descent()) as f64 / pango::SCALE as f64).ceil() as i64)
                 .max(1),
         );
-        self.imp().layouts.borrow_mut().clear();
+        self.imp().glyphs.borrow_mut().clear();
+        self.imp().warmed.set(false);
         let (width, height) = (
             self.allocated_width() as i64,
             self.allocated_height() as i64,
@@ -1625,7 +1749,7 @@ impl Terminal {
             let id = glib::timeout_add_local(Duration::from_millis(600), move || {
                 if let Some(t) = weak.upgrade() {
                     t.imp().cursor_visible.set(!t.imp().cursor_visible.get());
-                    t.queue_draw();
+                    t.queue_cursor_draw();
                     glib::ControlFlow::Continue
                 } else {
                     glib::ControlFlow::Break
@@ -1633,109 +1757,100 @@ impl Terminal {
             });
             *self.imp().blink_source.borrow_mut() = Some(id);
         }
-        self.queue_draw();
+        self.queue_cursor_draw();
     }
     /// Longest output-consumption callback, for the Windows runner's responsiveness test.
     pub fn maximum_output_slice(&self) -> Duration {
         self.imp().max_slice.get()
     }
-    fn glyph_layout(&self, text: &str, flags: Flags) -> pango::Layout {
-        let style = flags & (Flags::BOLD | Flags::ITALIC);
-        let cached = self
-            .imp()
-            .layouts
-            .borrow()
-            .get(&style.bits())
-            .and_then(|map| map.get(text))
-            .cloned();
-        if let Some(layout) = cached {
-            return layout;
+    fn schedule_glyph_warmup(&self) {
+        let imp = self.imp();
+        if imp.warmed.get() || imp.warmup.borrow().is_some() {
+            return;
         }
+        let weak = self.downgrade();
+        let mut next = b'!';
+        let id = glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(t) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let started = Instant::now();
+            while next <= b'~' && started.elapsed() < Duration::from_millis(2) {
+                t.warm_glyph(CellGlyph::Char(char::from(next)));
+                next += 1;
+            }
+            if next <= b'~' && !t.imp().closed.get() {
+                return glib::ControlFlow::Continue;
+            }
+            t.imp().warmup.borrow_mut().take();
+            t.imp().warmed.set(true);
+            glib::ControlFlow::Break
+        });
+        *imp.warmup.borrow_mut() = Some(id);
+    }
+    /// Shapes `glyph` in the regular style and draws it once off screen, which rasterises it in
+    /// the font's shared glyph cache.
+    fn warm_glyph(&self, glyph: CellGlyph) {
+        let entry = self.imp().glyphs.borrow_mut().get(0, &glyph, || {
+            GlyphEntry::from_layout(self.text_layout(&glyph.text(), 0))
+        });
+        let Ok(surface) = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 8, 8) else {
+            return;
+        };
+        let Ok(cr) = gtk::cairo::Context::new(&surface) else {
+            return;
+        };
+        let mut runs = Runs::default();
+        runs.push(&cr, 0., 0., entry, Colors::default().foreground);
+        runs.flush(&cr);
+    }
+    /// The font for a cell's style: bit 0 bold, bit 1 italic.
+    fn style_font(&self, style: u8) -> pango::FontDescription {
         let mut font = self.scaled_font();
-        if style.contains(Flags::BOLD) {
+        if style & 1 != 0 {
             font.set_weight(pango::Weight::Bold);
         }
-        if style.contains(Flags::ITALIC) {
+        if style & 2 != 0 {
             font.set_style(pango::Style::Italic);
         }
+        font
+    }
+    fn text_layout(&self, text: &str, style: u8) -> pango::Layout {
         let layout = self.create_pango_layout(Some(text));
-        layout.set_font_description(Some(&font));
-        {
-            let mut cache = self.imp().layouts.borrow_mut();
-            if cache.values().map(|m| m.len()).sum::<usize>() >= 4096 {
-                cache.clear();
-            }
-            cache
-                .entry(style.bits())
-                .or_default()
-                .insert(text.to_owned(), layout.clone());
-        }
+        layout.set_font_description(Some(&self.style_font(style)));
         layout
     }
+    /// Paints the cells inside the clip. The screen is read once into `PaintRow`s, before any
+    /// Pango or GTK call that could re-enter a handler borrowing it.
     fn paint(&self, cr: &gtk::cairo::Context) {
         let start = Instant::now();
-        // Snapshot before entering Pango/GTK: those calls can re-enter signal handlers.
-        let (cells, offset, selection, cursor, mode, overrides) = {
-            let screen = self.imp().screen.borrow();
-            let content = screen.term.renderable_content();
-            let overrides = (0..269)
-                .map(|i| screen.term.colors()[i])
-                .collect::<Vec<_>>();
-            (
-                content
-                    .display_iter
-                    .map(|c| (c.point, c.cell.clone()))
-                    .collect::<Vec<_>>(),
-                content.display_offset,
-                content.selection,
-                content.cursor,
-                *screen.term.mode(),
-                overrides,
-            )
-        };
-        let colors = self.imp().colors.borrow().clone();
-        color(cr, &colors.background);
-        let _ = cr.paint();
-        let cw = self.char_width() as f64;
-        let ch = self.char_height() as f64;
-        let hover_points = self.imp().hover_points.borrow().clone();
-        let cursor_shape = match cursor.shape {
-            alacritty_terminal::vte::ansi::CursorShape::Beam => CursorShape::Ibeam,
-            alacritty_terminal::vte::ansi::CursorShape::Underline => CursorShape::Underline,
-            _ => CursorShape::Block,
-        };
-        let (x1, y1, x2, y2) = cr.clip_extents().unwrap_or((
-            0.,
-            0.,
-            self.allocated_width() as f64,
-            self.allocated_height() as f64,
-        ));
-        let mut glyph = String::with_capacity(16);
-        for (point, cell) in cells {
-            let x = point.column.0 as f64 * cw;
-            let y = (point.line.0 + offset as i32) as f64 * ch;
-            if x + cw < x1 || x > x2 || y + ch < y1 || y > y2 {
-                continue;
-            }
-            if cell
-                .flags
-                .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
-            {
-                continue;
-            }
-            let width = if cell.flags.contains(Flags::WIDE_CHAR) {
-                cw * 2.
-            } else {
-                cw
+        let imp = self.imp();
+        let cell = (self.char_width() as f64, self.char_height() as f64);
+        let (cw, ch) = cell;
+        let colors = imp.colors.borrow();
+        let bold_is_bright = self.bold_is_bright();
+        let blink_on = imp.cursor_visible.get() && self.has_focus();
+        let (rows, cursor, cursor_bar) = {
+            let screen = imp.screen.borrow();
+            let term = &screen.term;
+            let content = term.renderable_content();
+            let offset = content.display_offset;
+            let (selection, cursor, mode) = (content.selection, content.cursor, content.mode);
+            let overrides = content.colors;
+            let hover_points = imp.hover_points.borrow();
+            let cursor_shape = match cursor.shape {
+                alacritty_terminal::vte::ansi::CursorShape::Beam => CursorShape::Ibeam,
+                alacritty_terminal::vte::ansi::CursorShape::Underline => CursorShape::Underline,
+                _ => CursorShape::Block,
             };
-            let resolve = |c, bright| {
+            let resolve = |c: emu::Color, bright: bool| {
                 let index = match c {
                     emu::Color::Named(n) => Some(n as usize),
                     emu::Color::Indexed(i) => Some(i as usize),
-                    _ => None,
+                    emu::Color::Spec(_) => None,
                 };
                 index
-                    .and_then(|i| overrides.get(i).copied().flatten())
+                    .and_then(|i| overrides[i])
                     .map(|rgb| {
                         gdk::RGBA::new(
                             rgb.r as f64 / 255.,
@@ -1746,83 +1861,131 @@ impl Terminal {
                     })
                     .unwrap_or_else(|| colors.resolve(c, bright))
             };
-            let mut fg = resolve(
-                cell.fg,
-                self.bold_is_bright() && cell.flags.contains(Flags::BOLD),
-            );
-            let mut bg = resolve(cell.bg, false);
-            if cell.flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut fg, &mut bg);
-            }
-            let selected = selection.is_some_and(|s| s.contains(point));
-            if selected {
-                fg = colors.highlight_foreground;
-                bg = colors.highlight;
-            }
-            let cursor_here = point == cursor.point
-                && mode.contains(TermMode::SHOW_CURSOR)
-                && self.imp().cursor_visible.get()
-                && self.has_focus()
-                && offset == 0;
-            if cursor_here && cursor_shape == CursorShape::Block {
-                fg = colors.cursor_foreground;
-                bg = colors.cursor;
-            }
-            if bg != colors.background {
-                color(cr, &bg);
-                cr.rectangle(x, y, width, ch);
-                let _ = cr.fill();
-            }
-            if !cell.flags.contains(Flags::HIDDEN) && cell.c != ' ' {
-                glyph.clear();
-                glyph.push(cell.c);
-                if let Some(zero) = cell.zerowidth() {
-                    glyph.extend(zero);
+            let grid = term.grid();
+            let spans = paint::clip_spans(cr, cell, (screen.columns(), screen.rows()));
+            let mut cursor_bar = None;
+            let mut rows = Vec::with_capacity(spans.len());
+            for (row, first, end) in spans {
+                let line = emu::index::Line(row as i32 - offset as i32);
+                let grid_row = &grid[line];
+                let mut cells = Vec::with_capacity(end - first);
+                for column in first..end {
+                    let point = emu::index::Point::new(line, emu::index::Column(column));
+                    let c = &grid_row[point.column];
+                    if c.flags
+                        .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                    {
+                        continue;
+                    }
+                    let wide = c.flags.contains(Flags::WIDE_CHAR);
+                    let mut fg = resolve(c.fg, bold_is_bright && c.flags.contains(Flags::BOLD));
+                    let mut bg = resolve(c.bg, false);
+                    if c.flags.contains(Flags::INVERSE) {
+                        std::mem::swap(&mut fg, &mut bg);
+                    }
+                    if selection.is_some_and(|s| s.contains(point)) {
+                        fg = colors.highlight_foreground;
+                        bg = colors.highlight;
+                    }
+                    let cursor_here = point == cursor.point
+                        && mode.contains(TermMode::SHOW_CURSOR)
+                        && blink_on
+                        && offset == 0;
+                    if cursor_here {
+                        if cursor_shape == CursorShape::Block {
+                            fg = colors.cursor_foreground;
+                            bg = colors.cursor;
+                        } else {
+                            let x = column as f64 * cw;
+                            cursor_bar = Some(if cursor_shape == CursorShape::Ibeam {
+                                (x, row as f64 * ch, 2., ch)
+                            } else {
+                                let width = if wide { 2. * cw } else { cw };
+                                (x, row as f64 * ch + ch - 2., width, 2.)
+                            });
+                        }
+                    }
+                    let glyph = (!c.flags.contains(Flags::HIDDEN) && c.c != ' ').then(|| {
+                        match c.zerowidth() {
+                            Some(zero) => CellGlyph::Cluster(
+                                std::iter::once(c.c).chain(zero.iter().copied()).collect(),
+                            ),
+                            None => CellGlyph::Char(c.c),
+                        }
+                    });
+                    if glyph.is_some() && c.flags.contains(Flags::DIM) {
+                        fg = gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), fg.alpha() * 0.66);
+                    }
+                    let linked = hover_points.binary_search(&point).is_ok();
+                    cells.push(PaintCell {
+                        column,
+                        wide,
+                        glyph,
+                        style: u8::from(c.flags.contains(Flags::BOLD))
+                            | (u8::from(c.flags.contains(Flags::ITALIC)) << 1),
+                        fg,
+                        bg,
+                        underline: (c.flags.intersects(Flags::ALL_UNDERLINES) || linked)
+                            .then_some(fg),
+                        strike: c.flags.contains(Flags::STRIKEOUT).then_some(fg),
+                    });
                 }
-                if cell.flags.contains(Flags::DIM) {
-                    fg = gdk::RGBA::new(fg.red(), fg.green(), fg.blue(), fg.alpha() * 0.66);
+                rows.push(PaintRow {
+                    top: row as f64 * ch,
+                    cells,
+                });
+            }
+            (rows, cursor, cursor_bar)
+        };
+        color(cr, &colors.background);
+        let _ = cr.paint();
+        for row in &rows {
+            paint::backgrounds(cr, row, cell, &colors.background);
+        }
+        {
+            let mut glyphs = imp.glyphs.borrow_mut();
+            let mut runs = Runs::default();
+            for row in &rows {
+                for c in &row.cells {
+                    let Some(glyph) = &c.glyph else { continue };
+                    let entry = glyphs.get(c.style, glyph, || {
+                        GlyphEntry::from_layout(self.text_layout(&glyph.text(), c.style))
+                    });
+                    let x = c.column as f64 * cw;
+                    match &*entry {
+                        GlyphEntry::Run { .. } => runs.push(cr, row.top, x, entry.clone(), c.fg),
+                        GlyphEntry::Layout(layout) => {
+                            runs.flush(cr);
+                            color(cr, &c.fg);
+                            cr.move_to(x, row.top);
+                            pangocairo::functions::show_layout(cr, layout);
+                        }
+                        GlyphEntry::Empty => {}
+                    }
                 }
-                color(cr, &fg);
-                cr.move_to(x, y);
-                let layout = self.glyph_layout(&glyph, cell.flags);
-                pangocairo::functions::show_layout(cr, &layout);
-            }
-            let linked = hover_points.binary_search(&point).is_ok();
-            color(cr, &fg);
-            cr.set_line_width(1.);
-            if cell.flags.intersects(Flags::ALL_UNDERLINES) || linked {
-                cr.move_to(x, y + ch - 2.);
-                cr.line_to(x + width, y + ch - 2.);
-                let _ = cr.stroke();
-            }
-            if cell.flags.contains(Flags::STRIKEOUT) {
-                cr.move_to(x, y + ch * 0.55);
-                cr.line_to(x + width, y + ch * 0.55);
-                let _ = cr.stroke();
-            }
-            if cursor_here && cursor_shape != CursorShape::Block {
-                color(cr, &colors.cursor);
-                if cursor_shape == CursorShape::Ibeam {
-                    cr.rectangle(x, y, 2., ch);
-                } else {
-                    cr.rectangle(x, y + ch - 2., width, 2.);
-                }
-                let _ = cr.fill();
+                runs.flush(cr);
             }
         }
-        let (preedit, _, _) = self.imp().im.preedit_string();
+        for row in &rows {
+            paint::lines(cr, row, cell, false);
+            paint::lines(cr, row, cell, true);
+        }
+        if let Some((x, y, width, height)) = cursor_bar {
+            color(cr, &colors.cursor);
+            cr.rectangle(x, y, width, height);
+            let _ = cr.fill();
+        }
+        let (preedit, _, _) = imp.im.preedit_string();
         let x = cursor.point.column.0 as f64 * cw;
         let y = cursor.point.line.0 as f64 * ch;
-        self.imp().im.set_cursor_location(&gdk::Rectangle::new(
+        imp.im.set_cursor_location(&gdk::Rectangle::new(
             x as i32, y as i32, cw as i32, ch as i32,
         ));
         if !preedit.is_empty() {
             color(cr, &colors.foreground);
             cr.move_to(x, y);
-            pangocairo::functions::show_layout(cr, &self.glyph_layout(&preedit, Flags::UNDERLINE));
+            pangocairo::functions::show_layout(cr, &self.text_layout(&preedit, 0));
         }
-        self.imp()
-            .max_slice
-            .set(self.imp().max_slice.get().max(start.elapsed()));
+        imp.max_slice.set(imp.max_slice.get().max(start.elapsed()));
     }
 }

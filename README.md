@@ -1,4 +1,4 @@
-<p align="center"><img src="packaging/icons/impro-mark.svg" alt="impro logo" width="128"></p>
+<p align="center"><img src="website/impro.png" alt="impro logo" width="128"></p>
 
 # impro
 
@@ -8,15 +8,11 @@ terminal docks, a native project graph, read-only Git history, palettes and sett
 
 ## Install
 
-| Platform | How |
-| --- | --- |
-| Linux (Debian/Ubuntu) | `.deb` from the `impro-deb` artifact of the `Package (Linux)` workflow: `sudo apt install ./impro_<version>_amd64.deb` |
-| Windows 10 1809+ / 11, x64 | `impro-<version>-x64-setup.exe` (per-user installer) or `impro-<version>-x64-portable.zip` from the `impro-windows` artifact of the `Windows` workflow; details in [docs/windows.md](docs/windows.md) |
-| Linux, from source | see below |
-| Windows, from source | MSYS2 UCRT64 with GTK 3 and the `x86_64-pc-windows-gnu` Rust target; see [docs/windows.md](docs/windows.md) and [docs/packaging.md](docs/packaging.md) |
+[Impro 1.0-rc](https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc1) is a source release. See the [website](https://lestoqz.github.io/impro/), the Linux instructions below, or the [Windows build guide](docs/windows.md). See [packaging](docs/packaging.md) for local installer builds.
 
-The installers are unsigned and have not yet been verified on Windows hardware.
-Package contents and how they are built: [docs/packaging.md](docs/packaging.md).
+## Website
+
+Open `website/index.html` locally. To publish committed changes to GitHub Pages, run `git subtree push --prefix website origin gh-pages` from the repository root.
 
 ## Build from source on Linux
 

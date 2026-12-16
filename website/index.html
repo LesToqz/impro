@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impro — A small Rust IDE for Linux and Windows</title>
+<meta name="description" content="Explore code, live Markdown, project graphs and terminals in Impro, an MIT-licensed desktop IDE built in Rust.">
+<link rel="icon" href="impro.png">
+<link rel="stylesheet" href="style.css">
+<header>
+  <a class="brand" href="./"><img src="impro.png" alt="" width="40" height="40">Impro</a>
+  <nav><a href="#keys">Shortcuts</a><a href="#install">Install</a><a href="https://github.com/LesToqz/impro">GitHub ↗</a></nav>
+</header>
+<main>
+  <section class="hero">
+    <div>
+      <a class="release" href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc1">●　1.0-rc　/　Release notes ↗</a>
+      <h1>Code with<br><em>context.</em></h1>
+      <p>Keep notes, a terminal and a map of your project beside your code. Impro is a small desktop IDE built in Rust for Linux and Windows.</p>
+      <a class="cta" href="#install">Get Impro ↓</a>
+      <a href="https://github.com/LesToqz/impro/tree/v1.0.0-rc1#readme">Read the docs ↗</a>
+    </div>
+    <figure aria-label="Illustrative workspace preview">
+      <div class="bar"><img src="impro.png" width="20" height="20" alt="">orbit — Impro <span>─　□　×</span></div>
+      <div class="workspace">
+        <aside>PROJECT<br><br>⌄ orbit<br>　⌄ src<br>　　 main.rs<br>　 NOTES.md<br>　 Cargo.toml</aside>
+        <div class="editor">
+          <input type="radio" name="view" id="rust" checked><label for="rust">main.rs</label>
+          <input type="radio" name="view" id="note"><label for="note">NOTES.md</label>
+          <input type="radio" name="view" id="graph"><label for="graph">Graph</label>
+          <pre><b>fn</b> <i>main</i>() {
+    <b>let</b> moons = [
+        <q>Io</q>, <q>Europa</q>,
+        <q>Ganymede</q>, <q>Callisto</q>
+    ];
+    <b>for</b> moon <b>in</b> moons {
+        <i>print!</i>(<q>{moon} </q>);
+    }
+}</pre>
+          <article><h3>Jupiter’s moons</h3>Four Galilean moons, ordered by distance from Jupiter.<p>✓ List the moons<br>□ Plot their orbits</p></article>
+          <svg viewBox="0 0 300 200" role="img" aria-label="Example links between notes">
+            <path d="M54 48L150 100L235 35M64 165L150 100L230 160" stroke="#9b7062" fill="none"/>
+            <circle cx="150" cy="100" r="8" fill="coral"/><circle cx="54" cy="48" r="5"/><circle cx="235" cy="35" r="5"/><circle cx="64" cy="165" r="5"/><circle cx="230" cy="160" r="5"/>
+            <text x="150" y="125">Jupiter</text><text x="54" y="36">Io</text><text x="235" y="23">Europa</text><text x="64" y="185">Ganymede</text><text x="230" y="180">Callisto</text>
+          </svg>
+        </div>
+      </div>
+      <div class="shell">TERMINAL<br><br><i>orbit ❯</i> cargo run -q<br>Io　Europa　Ganymede　Callisto</div>
+      <figcaption>Workspace preview · Select a tab to explore</figcaption>
+    </figure>
+  </section>
+  <section id="keys">
+    <small>01 / WORKSPACE</small><h2>Stay on the keyboard.</h2>
+    <div class="grid">
+      <div><kbd>Ctrl + Shift + F</kbd><h3>Search across files</h3><p>Find a symbol or phrase across your project and open a match in the editor.</p></div>
+      <div><kbd>Ctrl + Alt + G</kbd><h3>Follow a link</h3><p>See how notes connect in the project graph. Add Shift to focus on the current file’s neighbors.</p></div>
+      <div><kbd>Ctrl + Alt + H</kbd><h3>Read Git history</h3><p>Explore commits in a read-only Git graph while your working tree stays untouched.</p></div>
+    </div>
+  </section>
+  <section id="install">
+    <small>02 / GET IMPRO</small><h2>Build the first candidate.</h2>
+    <p>Source only · Rust 1.88 or newer · x64</p>
+    <a class="cta" href="https://github.com/LesToqz/impro/archive/refs/tags/v1.0.0-rc1.zip">Download source (.zip) ↓</a>
+    <p>Extract the archive and open the project folder in your terminal.</p>
+    <details open><summary>Linux · Debian / Ubuntu</summary>
+      <pre>sudo apt install build-essential pkg-config libgtk-3-dev libvte-2.91-dev libwebkit2gtk-4.1-dev
+cargo run --release -p impro -- .</pre>
+    </details>
+    <details><summary>Windows · 10 (1809+) / 11</summary>
+      <p>Set up GTK 3 in MSYS2 UCRT64 and the Rust x86_64-pc-windows-gnu toolchain using the <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc1/docs/windows.md">Windows guide ↗</a>.</p>
+      <pre>cargo run --release --target x86_64-pc-windows-gnu -p impro -- .</pre>
+    </details>
+  </section>
+</main>
+<footer>Impro · MIT license <a href="https://github.com/LesToqz/impro/issues">Report an issue ↗</a></footer>
+</html>

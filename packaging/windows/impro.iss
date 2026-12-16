@@ -53,7 +53,10 @@ AppPublisherURL={#MyAppUrl}
 AppSupportURL={#MyAppUrl}/issues
 AppUpdatesURL={#MyAppUrl}/releases
 AppCopyright={#MyAppCopyright}
-VersionInfoVersion={#MyAppVersion}
+#ifndef MyFileVersion
+  #define MyFileVersion MyAppVersion
+#endif
+VersionInfoVersion={#MyFileVersion}
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}

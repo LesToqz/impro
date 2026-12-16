@@ -362,8 +362,9 @@ impl Inner {
             let top = blocks.len();
             let mut todo = Vec::new();
             let (table_lo, table_hi) = (first.saturating_sub(TABLE_BAND), last + TABLE_BAND);
-            for index in lo.min(top)..(hi + 1).min(top) {
-                let deco = &blocks.items[index];
+            let (from, to) = (lo.min(top), (hi + 1).min(top));
+            for (index, deco) in blocks.items[from..to].iter().enumerate() {
+                let index = from + index;
                 // Tables are the heaviest widgets: they join the band later than the rest.
                 if deco.table.is_some() && (index < table_lo || index > table_hi) {
                     continue;

@@ -54,6 +54,8 @@ pub struct WindowWidgets {
     pub(crate) explorer_was_visible: Cell<bool>,
     pub(crate) fullscreen: RefCell<Option<crate::docks::SavedLayout>>,
     pub(crate) size_pending: [Cell<bool>; 2],
+    /// Set by the window's first draw (see `dock_allocated`).
+    pub(crate) painted_once: Cell<bool>,
     pub(crate) dock_size_idle: [RefCell<Option<glib::SourceId>>; 2],
     pub(crate) toolbars: RefCell<HashMap<usize, impro_ui::notes::NoteToolbar>>,
     pub(crate) connected_tabs: RefCell<HashSet<usize>>,
@@ -194,6 +196,7 @@ impl MainWindow {
             explorer_was_visible: Cell::new(true),
             fullscreen: RefCell::new(None),
             size_pending: [Cell::new(true), Cell::new(true)],
+            painted_once: Cell::new(false),
             dock_size_idle: [RefCell::new(None), RefCell::new(None)],
             toolbars: RefCell::new(HashMap::new()),
             connected_tabs: RefCell::new(HashSet::new()),
@@ -254,6 +257,7 @@ impl MainWindow {
         let painted = Cell::new(false);
         this.window.connect_draw(move |_, _| {
             if let Some(this) = weak.upgrade().map(Self) {
+                this.painted_once.set(true);
                 if this.layout_ready() && !painted.replace(true) {
                     // LOW runs after GDK's paint and the QA capture idle.
                     this.stage_command_palette_cache();

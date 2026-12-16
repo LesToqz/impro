@@ -46,6 +46,8 @@ pub struct EditorTab {
     max_load_slice: Cell<std::time::Duration>,
     paint_source: Rc<RefCell<Option<glib::SourceId>>>,
     preview: Cell<bool>,
+    /// The deferred comparison with the saved text (see `sync_dirty`).
+    dirty_check: RefCell<Option<glib::SourceId>>,
 }
 impl EditorTab {
     pub(crate) fn new(
@@ -147,6 +149,7 @@ impl EditorTab {
             max_load_slice: Cell::new(initial_apply),
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
+            dirty_check: RefCell::new(None),
         });
         let weak = Rc::downgrade(&tab);
         tab.header.close.connect_clicked(move |_| {
@@ -322,7 +325,8 @@ impl EditorTab {
             self.buffer.set_modified(false);
             *offset = end;
             if complete {
-                self.buffer.place_cursor(&self.buffer.end_iter());
+                // The caret stays where it is: at the start, unless the user moved it while
+                // the rest of the file streamed in.
                 self.saved_chars.set(self.buffer.char_count());
                 self.buffer.set_modified(false);
                 self.history.set_loading(false);
@@ -476,13 +480,35 @@ impl EditorTab {
         self.preview.set(preview);
         self.header.set_preview(preview);
     }
-    pub(crate) fn sync_dirty(&self) {
-        let unchanged = self.history.at_saved()
-            || (self.buffer.char_count() == self.saved_chars.get()
-                && self.text() == *self.saved_text.borrow());
-        self.buffer.set_modified(self.deleted.get() || !unchanged);
+    pub(crate) fn sync_dirty(self: &Rc<Self>) {
+        if let Some(id) = self.dirty_check.take() {
+            id.remove();
+        }
+        let at_saved = self.history.at_saved();
+        if at_saved || self.deleted.get() || self.buffer.char_count() != self.saved_chars.get() {
+            self.buffer.set_modified(self.deleted.get() || !at_saved);
+            return;
+        }
+        // As long as the saved text, but elsewhere in the history: it may have been edited
+        // back by hand. Compare once typing pauses instead of copying the buffer per keystroke.
+        self.buffer.set_modified(true);
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(std::time::Duration::from_millis(300), move || {
+            let Some(t) = weak.upgrade() else {
+                return;
+            };
+            t.dirty_check.take();
+            if !t.closed.get()
+                && !t.history.at_saved()
+                && t.buffer.char_count() == t.saved_chars.get()
+                && t.text() == *t.saved_text.borrow()
+            {
+                t.buffer.set_modified(t.deleted.get());
+            }
+        });
+        self.dirty_check.replace(Some(id));
     }
-    pub(crate) fn mark_saved(&self, text: String, revision: u64) {
+    pub(crate) fn mark_saved(self: &Rc<Self>, text: String, revision: u64) {
         self.saved_chars.set(text.chars().count() as i32);
         self.saved_text.replace(text);
         self.deleted.set(false);
@@ -494,7 +520,7 @@ impl EditorTab {
         self.sync_dirty();
         self.update_title();
     }
-    pub fn undo(&self, redo: bool) {
+    pub fn undo(self: &Rc<Self>, redo: bool) {
         if !self.view.is_editable() {
             return;
         }
@@ -757,6 +783,9 @@ impl EditorTab {
             id.remove();
         }
         if let Some(id) = self.paint_source.take() {
+            id.remove();
+        }
+        if let Some(id) = self.dirty_check.take() {
             id.remove();
         }
         if let Some(r) = self.md_renderer.take() {

@@ -19,7 +19,7 @@ use std::{
     ptr,
     sync::{
         atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering},
-        mpsc, Arc, Mutex, OnceLock, Weak,
+        mpsc, Arc, Condvar, Mutex, OnceLock, Weak,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -192,22 +192,24 @@ fn wait_result(result: u32, os_error: i32) -> String {
 
 /// How many output chunks per session are described in the timeline.
 const LOGGED_CHUNKS: usize = 24;
+/// Largest single read from the pseudo console's output pipe.
+const READ_SIZE: usize = 64 * 1024;
+/// The reader waits while this much output is still waiting for the GTK thread.
+const INBOX_LIMIT: usize = 256 * 1024;
 
-pub struct Packet {
-    pub bytes: Vec<u8>,
-    session: Arc<Session>,
+/// Output read from the pseudo console that the GTK thread has not taken yet.
+#[derive(Debug, Default)]
+struct Inbox {
+    bytes: Mutex<Vec<u8>>,
+    /// Signalled whenever the GTK thread takes output, which makes room for the reader.
+    taken: Condvar,
 }
-impl Drop for Packet {
-    fn drop(&mut self) {
-        self.session
-            .unread
-            .fetch_sub(self.bytes.len(), Ordering::AcqRel);
-    }
-}
+
 pub enum Output {
     Aborted(gio::IOErrorEnum),
     Ready(Result<Arc<Session>, String>),
-    Data(Packet, mpsc::Sender<()>),
+    /// Output arrived while none was waiting: take it with `Session::take_output`.
+    Data(Arc<Session>),
     Exited(i32),
 }
 enum Control {
@@ -225,7 +227,9 @@ pub struct Session {
     pub process: OwnedHandle,
     pub pid: u32,
     pub diag: Diag,
+    /// Output read from the pipe and not parsed yet: the inbox plus what the widget took.
     pub unread: AtomicUsize,
+    inbox: Inbox,
     pub columns: AtomicI32,
     pub rows: AtomicI32,
     requested_columns: AtomicI32,
@@ -270,6 +274,29 @@ impl Session {
             ));
             let _ = self.control.send(Control::Stop);
         }
+    }
+    /// Swaps the waiting output into `into`, which must be empty. False when none was waiting.
+    pub fn take_output(&self, into: &mut Vec<u8>) -> bool {
+        let mut bytes = self.inbox.bytes.lock().unwrap();
+        if bytes.is_empty() {
+            return false;
+        }
+        mem::swap(&mut *bytes, into);
+        drop(bytes);
+        self.inbox.taken.notify_one();
+        true
+    }
+    /// Records that the widget parsed or dropped `bytes` it had taken.
+    pub fn consumed(&self, bytes: usize) {
+        self.unread.fetch_sub(bytes, Ordering::AcqRel);
+    }
+    /// Drops the waiting output; nothing will parse it.
+    pub fn discard_output(&self) {
+        let mut bytes = self.inbox.bytes.lock().unwrap();
+        self.consumed(bytes.len());
+        bytes.clear();
+        drop(bytes);
+        self.inbox.taken.notify_one();
     }
     pub fn write(&self, bytes: &[u8]) {
         // The worker owns the pipe; enqueueing never waits for the child to read.
@@ -426,7 +453,7 @@ fn start(request: Request, output: glib::Sender<Output>, diag: &Diag) -> io::Res
         let (control, input, output) = (control_tx.clone(), input_tx.clone(), output.clone());
         thread::spawn(move || {
             let mut reader = File::from(output_read);
-            let mut buffer = [0u8; 2048];
+            let mut buffer = vec![0u8; READ_SIZE];
             let mut cpr = CprScanner::default();
             let mut total = 0usize;
             let mut chunks = 0usize;
@@ -468,29 +495,30 @@ fn start(request: Request, output: glib::Sender<Output>, diag: &Diag) -> io::Res
                     continue;
                 }
                 let session = session.unwrap();
-                session.unread.fetch_add(n, Ordering::AcqRel);
-                let (ack, wait) = mpsc::channel();
-                if output
-                    .send(Output::Data(
-                        Packet {
-                            bytes: buffer[..n].to_vec(),
-                            session: session.clone(),
-                        },
-                        ack,
-                    ))
-                    .is_err()
-                {
+                // Wait while the GTK thread is behind, rechecking for a stop now and then.
+                let mut inbox = session.inbox.bytes.lock().unwrap();
+                let stopped =
+                    || drain.load(Ordering::Acquire) || session.stopping.load(Ordering::Acquire);
+                while inbox.len() >= INBOX_LIMIT && !stopped() {
+                    inbox = session
+                        .inbox
+                        .taken
+                        .wait_timeout(inbox, Duration::from_millis(50))
+                        .unwrap()
+                        .0;
+                }
+                if stopped() {
                     continue;
                 }
-                while matches!(
-                    wait.recv_timeout(Duration::from_millis(50)),
-                    Err(mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    if drain.load(Ordering::Acquire) || session.stopping.load(Ordering::Acquire) {
-                        break;
-                    }
+                // Wake the GTK thread only when the inbox was empty: until it has taken
+                // everything, it keeps parsing on its own.
+                let wake = inbox.is_empty();
+                inbox.extend_from_slice(&buffer[..n]);
+                session.unread.fetch_add(n, Ordering::AcqRel);
+                drop(inbox);
+                if wake {
+                    let _ = output.send(Output::Data(session.clone()));
                 }
-                let _ = control.send(Control::Output);
             };
             diag.log(format_args!("reader EOF ({end}; {total} bytes read)"));
             let _ = control.send(Control::ReaderEof);
@@ -601,6 +629,7 @@ fn start(request: Request, output: glib::Sender<Output>, diag: &Diag) -> io::Res
         pid,
         diag: diag.clone(),
         unread: AtomicUsize::new(0),
+        inbox: Inbox::default(),
         columns: AtomicI32::new(request.columns),
         rows: AtomicI32::new(request.rows),
         requested_columns: AtomicI32::new(request.columns),

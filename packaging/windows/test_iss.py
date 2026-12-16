@@ -226,7 +226,7 @@ class SetupSection(unittest.TestCase):
             "ChangesAssociations": "yes",
             "UninstallDisplayName": "{#MyAppName}",
             "VersionInfoProductName": "{#MyAppName}",
-            "VersionInfoVersion": "{#MyAppVersion}",
+            "VersionInfoVersion": "{#MyFileVersion}",
             "MinVersion": "10.0",
         }.items():
             self.assertEqual(self.keys.get(k), v, k)
@@ -243,7 +243,7 @@ class SetupSection(unittest.TestCase):
 
     def test_defines_used_are_defined(self):
         used = set(re.findall(r"\{#(\w+)\}", ISS))
-        self.assertEqual(sorted(used - set(defines())), [], "preprocessor symbols used but not #define'd")
+        self.assertEqual(sorted(used - set(defines()) - set(re.findall(r"^\s*#define (\w+) MyAppVersion$", ISS, re.M))), [], "preprocessor symbols used but not #define'd")
 
 
 class Grammar(unittest.TestCase):

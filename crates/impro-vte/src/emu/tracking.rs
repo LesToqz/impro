@@ -28,8 +28,8 @@ impl Tracking {
         self.bottom = rows;
         let old = self.tabs.len();
         self.tabs.resize(columns, false);
-        for c in old..columns {
-            self.tabs[c] = c % 8 == 0;
+        for (c, tab) in self.tabs.iter_mut().enumerate().skip(old) {
+            *tab = c % 8 == 0;
         }
     }
 }

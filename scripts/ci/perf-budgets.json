@@ -58,5 +58,219 @@
       "fail": 13.37,
       "note": "Size of the release impro binary."
     }
-  ]
+  ],
+  "windows": {
+    "provisional": true,
+    "note": "Calibrated from release runs in the Windows 11 VM (8 vCPU, 8 GB, 150 % scale, MSYS2 GTK 3.24.52) on 2026-12-12 after the Windows performance fixes (reports/windows/perf-fix.md): terminal, flood and typing are the median of 3 runs, the rest one run; CPU comes from the cycle counters. Baseline is the measured value, warn about 1.75x and fail about 3x (sizes +8% and +15%). Recalibrate from the median of five runs on the machine that gates.",
+    "metrics": [
+      {
+        "name": "startup_median_ms",
+        "unit": "ms",
+        "baseline": 845,
+        "warn": 1478,
+        "fail": 2534,
+        "note": "Median first-paint-ms of 5 fresh impro processes after one warm-up (project = this repo)."
+      },
+      {
+        "name": "startup_p90_ms",
+        "unit": "ms",
+        "baseline": 855,
+        "warn": 1496,
+        "fail": 2565,
+        "note": "90th percentile of the same runs."
+      },
+      {
+        "name": "startup_floor_median_ms",
+        "unit": "ms",
+        "baseline": 562,
+        "warn": 844,
+        "fail": 1406,
+        "note": "Median first paint of the startup_floor example (an empty GTK window): what GTK alone costs on this machine."
+      },
+      {
+        "name": "startup_ratio",
+        "unit": "x",
+        "baseline": 1.5,
+        "warn": 2.25,
+        "fail": 3.76,
+        "note": "First paint divided by the floor of the same run."
+      },
+      {
+        "name": "startup_overhead_ms",
+        "unit": "ms",
+        "baseline": 282,
+        "warn": 494,
+        "fail": 847,
+        "note": "First paint minus the floor: what Impro adds to an empty GTK window (target 300 ms)."
+      },
+      {
+        "name": "startup_cpu_ms",
+        "unit": "ms",
+        "baseline": 1749,
+        "warn": 3061,
+        "fail": 5248,
+        "note": "Process CPU (all threads, cycle counters) until first paint; GIO's pool-0 registry scan is about half of it (target 2,500 ms)."
+      },
+      {
+        "name": "startup_main_cpu_ms",
+        "unit": "ms",
+        "baseline": 800,
+        "warn": 1400,
+        "fail": 2399,
+        "note": "GTK-thread CPU until first paint."
+      },
+      {
+        "name": "switch_cpu_ms",
+        "unit": "ms",
+        "baseline": 98.6,
+        "warn": 172,
+        "fail": 296,
+        "note": "perf_qa switch: warm Ctrl+Page Down over 10 tabs, CPU per switch."
+      },
+      {
+        "name": "switch_rapid_cpu_ms",
+        "unit": "ms",
+        "baseline": 180,
+        "warn": 315,
+        "fail": 540,
+        "note": "perf_qa switch: rapid rounds right after opening, CPU per switch including the settle."
+      },
+      {
+        "name": "switch_stall_p95_ms",
+        "unit": "ms",
+        "baseline": 145,
+        "warn": 253,
+        "fail": 434,
+        "note": "perf_qa switch: rapid rounds, 95th percentile main-loop stall."
+      },
+      {
+        "name": "switch_stall_max_ms",
+        "unit": "ms",
+        "baseline": 172,
+        "warn": 301,
+        "fail": 516,
+        "note": "perf_qa switch: longest stall of both phases."
+      },
+      {
+        "name": "typing_cpu_ms_per_char",
+        "unit": "ms",
+        "baseline": 15.4,
+        "warn": 27.0,
+        "fail": 46.3,
+        "note": "perf_qa typing 11000: burst of 300 characters (Return every 60), CPU per character."
+      },
+      {
+        "name": "typing_paced_cpu_ms_per_char",
+        "unit": "ms",
+        "baseline": 25.6,
+        "warn": 44.7,
+        "fail": 76.7,
+        "note": "perf_qa typing 11000: 30 characters 150 ms apart, CPU per character."
+      },
+      {
+        "name": "typing_stall_p95_ms",
+        "unit": "ms",
+        "baseline": 21.9,
+        "warn": 38.4,
+        "fail": 65.8,
+        "note": "perf_qa typing 11000: burst, 95th percentile stall."
+      },
+      {
+        "name": "typing_stall_max_ms",
+        "unit": "ms",
+        "baseline": 41.5,
+        "warn": 72.5,
+        "fail": 124,
+        "note": "perf_qa typing 11000: longest stall of both phases."
+      },
+      {
+        "name": "big_visible_highlight_ms",
+        "unit": "ms",
+        "baseline": 11464,
+        "warn": 20062,
+        "fail": 34391,
+        "note": "perf_qa big: from opening a 1.45 MB file to its first visible line being highlighted (loading included)."
+      },
+      {
+        "name": "big_edit_cpu_ms",
+        "unit": "ms",
+        "baseline": 9.92,
+        "warn": 17.4,
+        "fail": 29.8,
+        "note": "perf_qa big: CPU of one keystroke at line 10 until highlighting settles."
+      },
+      {
+        "name": "big_stall_max_ms",
+        "unit": "ms",
+        "baseline": 145,
+        "warn": 254,
+        "fail": 435,
+        "note": "perf_qa big: longest stall while opening, after the edit and while typing."
+      },
+      {
+        "name": "terminal_cpu_ms_per_char",
+        "unit": "ms",
+        "baseline": 2.47,
+        "warn": 4.32,
+        "fail": 7.41,
+        "note": "perf_qa terminal: PowerShell dock typing, CPU per character."
+      },
+      {
+        "name": "terminal_stall_max_ms",
+        "unit": "ms",
+        "baseline": 16.5,
+        "warn": 28.9,
+        "fail": 49.5,
+        "note": "perf_qa terminal: longest stall while typing."
+      },
+      {
+        "name": "flood_ms",
+        "unit": "ms",
+        "baseline": 5064,
+        "warn": 8862,
+        "fail": 15192,
+        "note": "perf_qa flood: 6,000 x 110 through `cmd /c type`. Bound by conhost, which emits about one line per read."
+      },
+      {
+        "name": "flood_stall_max_ms",
+        "unit": "ms",
+        "baseline": 35.0,
+        "warn": 61.2,
+        "fail": 105,
+        "note": "perf_qa flood: longest stall (target 32 ms)."
+      },
+      {
+        "name": "settle_s",
+        "unit": "s",
+        "baseline": 7.06,
+        "warn": 12.4,
+        "fail": 21.2,
+        "note": "Seconds until a fresh process stays under 5 % of a core (GIO's pool-0 scan dominates; target 8 s)."
+      },
+      {
+        "name": "pool0_cpu_ms",
+        "unit": "ms",
+        "baseline": 5078,
+        "warn": 8887,
+        "fail": 15234,
+        "note": "CPU of GIO's pool-0 thread (registry and app scan started by GIO's DllMain)."
+      },
+      {
+        "name": "idle_cpu_ms",
+        "unit": "ms",
+        "baseline": 15.6,
+        "warn": 27.3,
+        "fail": 46.8,
+        "note": "Process CPU over the last 10 s of a 40 s idle observation (tick-based, so 0 or 15.6 ms steps)."
+      },
+      {
+        "name": "binary_size_mib",
+        "unit": "MiB",
+        "baseline": 12.1,
+        "warn": 13.0,
+        "fail": 13.9,
+        "note": "Size of the release impro.exe."
+      }
+    ]
+  }
 }

@@ -117,6 +117,8 @@ mod imp {
         pub(super) jobs: RefCell<BTreeMap<u64, (Arc<AtomicBool>, glib::SourceId)>>,
         pub next: Cell<u64>,
         pub announced: RefCell<Option<PathBuf>>,
+        /// The tab whose highlighter `switched` last turned on.
+        pub(super) shown: RefCell<Option<std::rc::Weak<EditorTab>>>,
         pub dirty: Cell<bool>,
         pub closed: Cell<bool>,
         pub assembling: Cell<bool>,
@@ -727,11 +729,21 @@ impl EditorPanel {
         if self.imp().closed.get() || self.imp().assembling.get() {
             return;
         }
+        // Only the tab that was current and the new one change: highlighting runs for the
+        // current tab alone, and resumes without work when its text did not change.
         let current = self.current_tab();
-        for tab in self.tabs() {
-            tab.highlighter.set_active(
-                !tab.loading.get() && current.as_ref().is_some_and(|t| Rc::ptr_eq(t, &tab)),
-            );
+        let previous = self
+            .imp()
+            .shown
+            .replace(current.as_ref().map(Rc::downgrade))
+            .and_then(|tab| tab.upgrade());
+        if let Some(previous) = previous {
+            if !current.as_ref().is_some_and(|t| Rc::ptr_eq(t, &previous)) {
+                previous.highlighter.set_active(false);
+            }
+        }
+        if let Some(tab) = &current {
+            tab.highlighter.set_active(!tab.loading.get());
         }
         self.update_tabs();
         self.update_status();

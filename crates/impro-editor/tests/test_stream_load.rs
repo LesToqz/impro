@@ -33,7 +33,8 @@ fn chunked_unicode_load_completes_before_callbacks_and_save() {
                     assert_eq!(tab.history_len(), 0);
                     assert!(!tab.buffer.is_modified());
                     assert_eq!(tab.ending(), "CRLF");
-                    assert_eq!(tab.cursor(), wanted.chars().count() as i32);
+                    // The caret stays at the start of a freshly opened file.
+                    assert_eq!(tab.cursor(), 0);
                     duplicate.set(true);
                 });
                 let save_done = save_done.clone();

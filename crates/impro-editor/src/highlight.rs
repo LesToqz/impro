@@ -3,22 +3,21 @@ use gtk::prelude::*;
 use impro_core::themes::{SyntaxColors, KINDS};
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::Path,
     rc::Rc,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+        mpsc, OnceLock,
     },
     time::{Duration, Instant},
 };
 use syntect::{
-    parsing::{ParseState, Scope, ScopeStack, SyntaxSet},
+    parsing::{ParseState, Scope, ScopeStack, SyntaxReference, SyntaxSet},
     util::LinesWithEndings,
 };
 pub const MAX_BYTES: usize = 1_500_000;
 pub const MAX_LINE: usize = 20_000;
-pub const DEBOUNCE_MS: u64 = 120;
 pub type Run = (usize, usize, &'static str);
 static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
 /// Cheap language detection: does not load the syntax set or touch the filesystem.
@@ -150,39 +149,53 @@ fn syntaxes() -> &'static SyntaxSet {
 /// Pure, thread-safe classification into the 26 theme roles; offsets count characters.
 /// This blocking API loads syntax data lazily. UI callers must use a worker.
 pub fn tokenize(path_or_language: &str, text: &str) -> Vec<Run> {
-    tokenize_cancel(path_or_language, text, &AtomicBool::new(false))
+    if over_limits(text) {
+        return Vec::new();
+    }
+    let Some((language, syntax)) = resolve(path_or_language, text.lines().next().unwrap_or(""))
+    else {
+        return Vec::new();
+    };
+    let mut state = LineState::new(syntax);
+    let (mut out, mut offset) = (Vec::new(), 0);
+    for line in LinesWithEndings::from(text) {
+        for (start, end, kind) in lex_line(language, line, &mut state) {
+            push_run(&mut out, offset + start, offset + end, kind);
+        }
+        offset += line.chars().count();
+    }
+    out
 }
-#[derive(Clone)]
-struct Checkpoint {
-    byte: usize,
-    chars: usize,
+/// Whether `text` is over the limits above which nothing is highlighted.
+fn over_limits(text: &str) -> bool {
+    text.len() > MAX_BYTES || text.split('\n').any(too_long)
+}
+fn too_long(line: &str) -> bool {
+    line.len() > MAX_LINE && line.chars().count() > MAX_LINE
+}
+
+/// Parser state at the start of a line, including an open Markdown code fence.
+#[derive(Clone, PartialEq)]
+struct LineState {
     parser: ParseState,
     stack: ScopeStack,
     fence: Option<(ParseState, ScopeStack)>,
 }
-struct LexCache {
-    language: String,
-    text: String,
-    runs: Vec<Run>,
-    checkpoints: Vec<Checkpoint>,
-}
-#[derive(Default)]
-struct Lexed {
-    runs: Vec<Run>,
-    checkpoints: Vec<Checkpoint>,
-    dirty_start: usize,
-    dirty_end: usize,
-}
-fn tokenize_cancel(path: &str, text: &str, cancel: &AtomicBool) -> Vec<Run> {
-    lex_cached(path, text, cancel, None).runs
-}
-fn lex_cached(path: &str, text: &str, cancel: &AtomicBool, old: Option<&LexCache>) -> Lexed {
-    if text.len() > MAX_BYTES || text.split('\n').any(|s| s.chars().count() > MAX_LINE) {
-        return Lexed::default();
+impl LineState {
+    fn new(syntax: &SyntaxReference) -> Self {
+        Self {
+            parser: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+            fence: None,
+        }
     }
-    let language = language_name(path, text.lines().next().unwrap_or(""));
-    if language == "Plain Text" || cancel.load(Ordering::Relaxed) {
-        return Lexed::default();
+}
+
+/// The language and syntax for a path or language name, or `None` for plain text.
+fn resolve(path: &str, first_line: &str) -> Option<(&'static str, &'static SyntaxReference)> {
+    let language = language_name(path, first_line);
+    if language == "Plain Text" {
+        return None;
     }
     let set = syntaxes();
     let syntax_name = match language {
@@ -196,159 +209,594 @@ fn lex_cached(path: &str, text: &str, cancel: &AtomicBool, old: Option<&LexCache
         .find_syntax_by_name(syntax_name)
         .or_else(|| set.find_syntax_by_extension(Path::new(path).extension()?.to_str()?))
         .unwrap_or_else(|| set.find_syntax_plain_text());
-    let old = old.filter(|c| c.language == path);
-    let prefix = old
-        .map(|c| {
-            text.bytes()
-                .zip(c.text.bytes())
-                .take_while(|(a, b)| a == b)
-                .count()
+    Some((language, syntax))
+}
+
+/// Classifies one line, given with its line ending, and advances `state` past it. Runs are
+/// character offsets within the line.
+fn lex_line(language: &str, line: &str, state: &mut LineState) -> Vec<Run> {
+    let set = syntaxes();
+    let mut out = Vec::new();
+    if language == "Markdown" && line.trim_start().starts_with("```") {
+        push_run(
+            &mut out,
+            0,
+            line.trim_end_matches('\n').chars().count(),
+            "string",
+        );
+        if state.fence.take().is_none() {
+            let alias = line.trim().trim_start_matches('`').trim();
+            let syntax = set
+                .find_syntax_by_name(language_name(alias, ""))
+                .unwrap_or_else(|| set.find_syntax_plain_text());
+            state.fence = Some((ParseState::new(syntax), ScopeStack::new()));
+        }
+        return out;
+    }
+    let (parser, stack) = match state.fence.as_mut() {
+        Some((parser, stack)) => (parser, stack),
+        None => (&mut state.parser, &mut state.stack),
+    };
+    let ops = parser.parse_line(line, set).unwrap_or_default();
+    let (mut byte, mut ch) = (0, 0);
+    for (end, op) in ops {
+        if end > byte {
+            classify_span(&mut out, language, line, byte, end, ch, stack);
+            ch += line[byte..end].chars().count();
+        }
+        let _ = stack.apply(&op);
+        byte = end;
+    }
+    if byte < line.len() {
+        classify_span(&mut out, language, line, byte, line.len(), ch, stack);
+    }
+    out
+}
+
+/// One coloured stretch of a line: character offsets within the line and an index into `KINDS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LineRun {
+    start: u32,
+    end: u32,
+    kind: u8,
+}
+fn line_runs(runs: Vec<Run>) -> Vec<LineRun> {
+    runs.into_iter()
+        .filter_map(|(start, end, kind)| {
+            Some(LineRun {
+                start: start as u32,
+                end: end as u32,
+                kind: KINDS.iter().position(|k| *k == kind)? as u8,
+            })
         })
-        .unwrap_or(0);
-    let suffix = old
-        .map(|c| {
-            text.bytes()
-                .rev()
-                .zip(c.text.bytes().rev())
-                .take_while(|(a, b)| a == b)
-                .count()
-                .min(text.len().min(c.text.len()) - prefix)
-        })
-        .unwrap_or(0);
-    let seed = old.and_then(|c| c.checkpoints.iter().rev().find(|p| p.byte <= prefix));
-    let mut parser = seed
-        .map(|p| p.parser.clone())
-        .unwrap_or_else(|| ParseState::new(syntax));
-    let mut stack = seed.map(|p| p.stack.clone()).unwrap_or_default();
-    let mut fence = seed.and_then(|p| p.fence.clone());
-    let mut offset = seed.map(|p| p.chars).unwrap_or(0);
-    let mut absolute_byte = seed.map(|p| p.byte).unwrap_or(0);
-    let dirty_start = offset;
-    let mut dirty_end = text.chars().count();
-    let mut result = old
-        .map(|c| {
-            c.runs
-                .iter()
-                .filter(|r| r.0 < offset)
-                .map(|r| (r.0, r.1.min(offset), r.2))
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut checkpoints: Vec<Checkpoint> = old
-        .map(|c| {
-            c.checkpoints
-                .iter()
-                .take_while(|p| p.byte < absolute_byte)
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default();
-    let delta_bytes = old
-        .map(|c| text.len() as isize - c.text.len() as isize)
-        .unwrap_or(0);
-    let delta_chars = old
-        .map(|c| text.chars().count() as isize - c.text.chars().count() as isize)
-        .unwrap_or(0);
-    let source_start = absolute_byte;
-    for (line_number, line) in LinesWithEndings::from(&text[source_start..]).enumerate() {
-        if absolute_byte > source_start && absolute_byte >= text.len() - suffix {
-            if let Some(cache) = old {
-                let old_byte = (absolute_byte as isize - delta_bytes) as usize;
-                if let Ok(index) = cache
-                    .checkpoints
-                    .binary_search_by_key(&old_byte, |p| p.byte)
-                {
-                    let cp = &cache.checkpoints[index];
-                    if cp.parser == parser && cp.stack == stack && cp.fence == fence {
-                        for (a, b, k) in cache.runs.iter().filter(|r| r.1 > cp.chars) {
-                            push_run(
-                                &mut result,
-                                (((*a).max(cp.chars)) as isize + delta_chars) as usize,
-                                (*b as isize + delta_chars) as usize,
-                                k,
-                            );
+        .collect()
+}
+/// The tag kinds `runs` use, a bit per `KINDS` index.
+fn kinds_of(runs: &[LineRun]) -> u32 {
+    runs.iter().fold(0, |kinds, run| kinds | 1 << run.kind)
+}
+const ALL_KINDS: u32 = (1 << KINDS.len()) - 1;
+
+/// Line numbers before and after `removed` lines at `first` were replaced by `inserted` lines.
+#[derive(Clone, Copy, Debug)]
+struct Remap {
+    first: usize,
+    removed: usize,
+    inserted: usize,
+}
+impl Remap {
+    /// Where the line at `line` went; a replaced line maps to the first inserted one.
+    fn start(&self, line: usize) -> usize {
+        if line <= self.first {
+            line
+        } else if line >= self.first + self.removed {
+            line - self.removed + self.inserted
+        } else {
+            self.first
+        }
+    }
+    /// Where an exclusive end bound went; inside the replaced lines it moves past the inserted.
+    fn end(&self, line: usize) -> usize {
+        if line <= self.first {
+            line
+        } else if line >= self.first + self.removed {
+            line - self.removed + self.inserted
+        } else {
+            self.first + self.inserted
+        }
+    }
+    /// Where the line at `line` went, or `None` when it was replaced.
+    fn line(&self, line: usize) -> Option<usize> {
+        if line < self.first {
+            Some(line)
+        } else if line < self.first + self.removed {
+            None
+        } else {
+            Some(line - self.removed + self.inserted)
+        }
+    }
+}
+
+// ----------------------------------------------------------------------- the lexing worker
+
+/// Lines between stored parser states. A pass that follows an edit stops at the first stored
+/// state it matches beyond the edited lines: every line after it lexes as before.
+const CHECKPOINT_EVERY: usize = 8;
+/// The most lines and time one worker slice lexes before it reports them and reads new edits.
+const SLICE_LINES: usize = 256;
+const SLICE_TIME: Duration = Duration::from_millis(8);
+/// Lexing time a pass spends at full speed, which covers the view and far beyond. After that it
+/// rests one and a half times as long as each slice took, so relexing a whole large file (a
+/// block comment opened at its top) takes about 40 % of a core instead of all of it for seconds.
+const BURST_TIME: Duration = Duration::from_secs(1);
+
+enum Job {
+    Open {
+        id: u64,
+        language: String,
+        lines: Vec<String>,
+        active: bool,
+        results: glib::Sender<Batch>,
+    },
+    /// Lines `first..first + removed` were replaced by `lines`.
+    Edit {
+        id: u64,
+        first: usize,
+        removed: usize,
+        lines: Vec<String>,
+    },
+    /// The whole text, after the GTK side lost track of an edit.
+    Reset {
+        id: u64,
+        lines: Vec<String>,
+    },
+    Language {
+        id: u64,
+        language: String,
+    },
+    Active {
+        id: u64,
+        active: bool,
+    },
+    Close {
+        id: u64,
+    },
+}
+
+/// Results for consecutive lines, as of the document's `revision`.
+struct Batch {
+    revision: u64,
+    first: usize,
+    runs: Vec<Vec<LineRun>>,
+    /// No more results follow for `revision`.
+    done: bool,
+    /// The document is over the size limits: it shows no highlighting.
+    skipped: bool,
+}
+
+/// Sends `job` to the one thread that lexes for every editor tab.
+fn submit(job: Job) {
+    static WORKER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let worker = WORKER.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("impro-highlight".into())
+            .spawn(move || work(&receiver))
+            .expect("syntax highlighting thread");
+        sender
+    });
+    let _ = worker.send(job);
+}
+
+fn work(jobs: &mpsc::Receiver<Job>) {
+    let mut docs: HashMap<u64, Doc> = HashMap::new();
+    let mut rest = None;
+    loop {
+        // Every waiting job first, so that a slice always lexes the latest text.
+        let job = if docs.values().any(Doc::runnable) {
+            match rest.take() {
+                Some(rest) => match jobs.recv_timeout(rest) {
+                    Ok(job) => Some(job),
+                    Err(mpsc::RecvTimeoutError::Timeout) => None,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                },
+                None => match jobs.try_recv() {
+                    Ok(job) => Some(job),
+                    Err(mpsc::TryRecvError::Empty) => None,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
+                },
+            }
+        } else {
+            match jobs.recv() {
+                Ok(job) => Some(job),
+                Err(_) => return,
+            }
+        };
+        let Some(job) = job else {
+            if let Some(doc) = docs.values_mut().find(|d| d.runnable()) {
+                let started = Instant::now();
+                let batch = doc.slice();
+                doc.send(batch);
+                let took = started.elapsed();
+                if let Some(pass) = doc.pass.as_mut() {
+                    pass.spent += took;
+                    if pass.spent > BURST_TIME {
+                        rest = Some(took * 3 / 2);
+                    }
+                }
+            }
+            continue;
+        };
+        let id = match job {
+            Job::Open {
+                id,
+                language,
+                lines,
+                active,
+                results,
+            } => {
+                let mut doc = Doc::new(&language, lines);
+                doc.active = active;
+                doc.results = Some(results);
+                docs.insert(id, doc);
+                id
+            }
+            Job::Edit {
+                id,
+                first,
+                removed,
+                lines,
+            } => {
+                if let Some(doc) = docs.get_mut(&id) {
+                    doc.edit(first, removed, lines);
+                }
+                id
+            }
+            Job::Reset { id, lines } => {
+                if let Some(doc) = docs.get_mut(&id) {
+                    doc.reset(lines);
+                }
+                id
+            }
+            Job::Language { id, language } => {
+                if let Some(doc) = docs.get_mut(&id) {
+                    doc.revision += 1;
+                    doc.set_language(&language);
+                }
+                id
+            }
+            Job::Active { id, active } => {
+                if let Some(doc) = docs.get_mut(&id) {
+                    doc.active = active;
+                }
+                id
+            }
+            Job::Close { id } => {
+                docs.remove(&id);
+                id
+            }
+        };
+        if let Some(doc) = docs.get_mut(&id) {
+            doc.report_idle();
+        }
+    }
+}
+
+/// The worker's copy of one buffer: its lines, parser states and pending work.
+struct Doc {
+    language: &'static str,
+    syntax: Option<&'static SyntaxReference>,
+    lines: Vec<String>,
+    /// Parser states at the start of some lines, kept by the passes that lexed them.
+    states: Vec<Option<Box<LineState>>>,
+    revision: u64,
+    /// The last revision reported complete.
+    reported: Option<u64>,
+    active: bool,
+    bytes: usize,
+    long_lines: usize,
+    skipped: bool,
+    dirty: Option<Dirty>,
+    pass: Option<Pass>,
+    results: Option<glib::Sender<Batch>>,
+}
+/// Lines to lex again: from `from`, and at least up to `until` (exclusive) before a stored
+/// state may end the pass.
+struct Dirty {
+    from: usize,
+    until: usize,
+    resume: Option<Box<Pass>>,
+}
+struct Pass {
+    /// The next line to lex, and the state at its start.
+    line: usize,
+    state: LineState,
+    until: usize,
+    /// Time this pass spent lexing so far.
+    spent: Duration,
+    /// A pass that an edit behind it interrupted. Once this pass reaches a state that one
+    /// recorded, the lines up to where it stopped are lexed already, so it continues there.
+    resume: Option<Box<Pass>>,
+}
+impl Pass {
+    fn remap(&mut self, map: &Remap) {
+        self.line = map.start(self.line);
+        self.until = map.end(self.until);
+        if let Some(resume) = &mut self.resume {
+            resume.remap(map);
+        }
+    }
+}
+impl Doc {
+    fn new(language: &str, lines: Vec<String>) -> Self {
+        let mut doc = Self {
+            language: "Plain Text",
+            syntax: None,
+            lines: Vec::new(),
+            states: Vec::new(),
+            revision: 0,
+            reported: None,
+            active: false,
+            bytes: 0,
+            long_lines: 0,
+            skipped: false,
+            dirty: None,
+            pass: None,
+            results: None,
+        };
+        doc.replace_lines(lines);
+        doc.set_language(language);
+        doc
+    }
+    fn replace_lines(&mut self, lines: Vec<String>) {
+        let lines = if lines.is_empty() {
+            vec![String::new()]
+        } else {
+            lines
+        };
+        self.bytes = lines.iter().map(|l| l.len() + 1).sum();
+        self.long_lines = lines.iter().filter(|l| too_long(l)).count();
+        self.states = (0..lines.len()).map(|_| None).collect();
+        self.lines = lines;
+    }
+    fn set_language(&mut self, language: &str) {
+        let first = self.lines.first().map_or("", String::as_str);
+        (self.language, self.syntax) = match resolve(language, first) {
+            Some((name, syntax)) => (name, Some(syntax)),
+            None => ("Plain Text", None),
+        };
+        self.relex_all();
+    }
+    fn reset(&mut self, lines: Vec<String>) {
+        self.revision += 1;
+        self.replace_lines(lines);
+        self.relex_all();
+    }
+    fn relex_all(&mut self) {
+        self.states.iter_mut().for_each(|state| *state = None);
+        self.pass = None;
+        self.dirty = Some(Dirty {
+            from: 0,
+            until: self.lines.len(),
+            resume: None,
+        });
+        self.skipped = self.bytes > MAX_BYTES || self.long_lines > 0;
+    }
+    fn lexable(&self) -> bool {
+        self.syntax.is_some() && !self.skipped
+    }
+    fn busy(&self) -> bool {
+        self.lexable() && (self.dirty.is_some() || self.pass.is_some())
+    }
+    fn runnable(&self) -> bool {
+        self.active && self.busy()
+    }
+    fn send(&self, batch: Batch) {
+        if let Some(results) = &self.results {
+            let _ = results.send(batch);
+        }
+    }
+    /// With nothing left to lex for the current revision, reports it complete once.
+    fn report_idle(&mut self) {
+        if self.busy() || self.reported == Some(self.revision) {
+            return;
+        }
+        self.reported = Some(self.revision);
+        self.send(Batch {
+            revision: self.revision,
+            first: 0,
+            runs: Vec::new(),
+            done: true,
+            skipped: self.skipped,
+        });
+    }
+    fn edit(&mut self, first: usize, removed: usize, lines: Vec<String>) {
+        self.revision += 1;
+        let first = first.min(self.lines.len());
+        let removed = removed.min(self.lines.len() - first);
+        let inserted = lines.len();
+        for line in &self.lines[first..first + removed] {
+            self.bytes -= line.len() + 1;
+            self.long_lines -= usize::from(too_long(line));
+        }
+        for line in &lines {
+            self.bytes += line.len() + 1;
+            self.long_lines += usize::from(too_long(line));
+        }
+        // The state at the start of the first edited line does not depend on the edit.
+        let kept = self.states.get_mut(first).and_then(Option::take);
+        self.lines.splice(first..first + removed, lines);
+        self.states
+            .splice(first..first + removed, (0..inserted).map(|_| None));
+        if let (Some(state), true) = (kept, inserted > 0) {
+            self.states[first] = Some(state);
+        }
+        if self.lines.is_empty() {
+            self.lines.push(String::new());
+            self.states.push(None);
+        }
+        let skipped = self.bytes > MAX_BYTES || self.long_lines > 0;
+        if skipped != self.skipped {
+            if skipped {
+                self.skipped = true;
+            } else {
+                self.relex_all();
+                return;
+            }
+        }
+        if !self.lexable() {
+            self.dirty = None;
+            self.pass = None;
+            return;
+        }
+        let map = Remap {
+            first,
+            removed,
+            inserted,
+        };
+        let edited = (first, first + inserted);
+        match self.pass.take() {
+            // The running pass has not reached the edit: it goes on, and lexes the edited lines
+            // whatever states it finds.
+            Some(mut pass) if first >= pass.line => {
+                pass.remap(&map);
+                pass.until = pass.until.max(edited.1);
+                self.pass = Some(pass);
+            }
+            // Behind the running pass: start again at the edit, resuming the pass once in step.
+            Some(mut pass) => {
+                pass.remap(&map);
+                self.dirty = Some(Dirty {
+                    from: edited.0,
+                    until: edited.1,
+                    resume: Some(Box::new(pass)),
+                });
+            }
+            None => {
+                let dirty = match self.dirty.take() {
+                    Some(mut dirty) => {
+                        if let Some(resume) = &mut dirty.resume {
+                            resume.remap(&map);
                         }
-                        checkpoints.extend(cache.checkpoints[index..].iter().map(|p| {
-                            let mut p = p.clone();
-                            p.byte = (p.byte as isize + delta_bytes) as usize;
-                            p.chars = (p.chars as isize + delta_chars) as usize;
-                            p
-                        }));
-                        dirty_end = offset;
+                        Dirty {
+                            from: map.start(dirty.from).min(edited.0),
+                            until: map.end(dirty.until).max(edited.1),
+                            resume: dirty.resume,
+                        }
+                    }
+                    None => Dirty {
+                        from: edited.0,
+                        until: edited.1,
+                        resume: None,
+                    },
+                };
+                self.dirty = Some(dirty);
+            }
+        }
+    }
+    /// A pass from the stored state at or before the first dirty line.
+    fn start_pass(&mut self) -> Option<Pass> {
+        let Dirty {
+            from,
+            until,
+            resume,
+        } = self.dirty.take()?;
+        let syntax = self.syntax?;
+        let mut line = from.min(self.lines.len());
+        while line > 0 && self.states.get(line).is_none_or(Option::is_none) {
+            line -= 1;
+        }
+        let (line, state) = match self.states.get(line).and_then(|s| s.as_deref()) {
+            Some(state) => (line, state.clone()),
+            None => (0, LineState::new(syntax)),
+        };
+        Some(Pass {
+            line,
+            state,
+            until,
+            spent: Duration::ZERO,
+            resume,
+        })
+    }
+    /// Lexes up to `SLICE_LINES` consecutive lines or for `SLICE_TIME`.
+    fn slice(&mut self) -> Batch {
+        let mut pass = match self.pass.take() {
+            Some(pass) => Some(pass),
+            None => self.start_pass(),
+        };
+        let started = Instant::now();
+        let (mut first, mut runs) = (None, Vec::new());
+        let mut text = String::new();
+        while let Some(current) = pass.as_mut() {
+            // A resume point this pass went past is obsolete.
+            while current
+                .resume
+                .as_ref()
+                .is_some_and(|r| current.line >= r.line)
+            {
+                let resume = current.resume.take().expect("resume point");
+                current.until = current.until.max(resume.until);
+                current.resume = resume.resume;
+            }
+            let line = current.line;
+            if line >= self.lines.len() {
+                pass = None;
+                break;
+            }
+            let converged = line >= current.until
+                && self.states[line]
+                    .as_deref()
+                    .is_some_and(|state| *state == current.state);
+            if converged {
+                match current.resume.take() {
+                    // In step with the interrupted pass: continue where it stopped. Its lines
+                    // follow later, in a batch of their own.
+                    Some(resume) => {
+                        *current = *resume;
+                        if first.is_some() {
+                            break;
+                        }
+                        continue;
+                    }
+                    None => {
+                        pass = None;
                         break;
                     }
                 }
             }
-        }
-        if line_number % 32 == 0 {
-            checkpoints.push(Checkpoint {
-                byte: absolute_byte,
-                chars: offset,
-                parser: parser.clone(),
-                stack: stack.clone(),
-                fence: fence.clone(),
-            });
-        }
-        absolute_byte += line.len();
-        if cancel.load(Ordering::Relaxed) {
-            return Lexed::default();
-        }
-        if language == "Markdown" && line.trim_start().starts_with("```") {
-            push_run(
-                &mut result,
-                offset,
-                offset + line.trim_end_matches('\n').chars().count(),
-                "string",
-            );
-            if fence.is_some() {
-                fence = None;
-            } else {
-                let alias = line.trim().trim_start_matches('`').trim();
-                let name = language_name(alias, "");
-                let syntax = set
-                    .find_syntax_by_name(name)
-                    .unwrap_or_else(|| set.find_syntax_plain_text());
-                fence = Some((ParseState::new(syntax), ScopeStack::new()));
+            self.states[line] =
+                (line % CHECKPOINT_EVERY == 0).then(|| Box::new(current.state.clone()));
+            text.clear();
+            text.push_str(&self.lines[line]);
+            if line + 1 < self.lines.len() {
+                text.push('\n');
             }
-            offset += line.chars().count();
-            continue;
-        }
-        let (current_parser, current_stack) = if let Some((p, s)) = fence.as_mut() {
-            (p, s)
-        } else {
-            (&mut parser, &mut stack)
-        };
-        let ops = current_parser.parse_line(line, set).unwrap_or_default();
-        let mut byte = 0;
-        let mut ch = offset;
-        for (end, op) in ops {
-            if end > byte {
-                classify_span(&mut result, language, line, byte, end, ch, current_stack);
-                ch += line[byte..end].chars().count();
+            first.get_or_insert(line);
+            runs.push(line_runs(lex_line(
+                self.language,
+                &text,
+                &mut current.state,
+            )));
+            current.line += 1;
+            if runs.len() >= SLICE_LINES || started.elapsed() >= SLICE_TIME {
+                break;
             }
-            let _ = current_stack.apply(&op);
-            byte = end;
         }
-        if byte < line.len() {
-            classify_span(
-                &mut result,
-                language,
-                line,
-                byte,
-                line.len(),
-                ch,
-                current_stack,
-            );
+        self.pass = pass;
+        let done = !self.busy();
+        if done {
+            self.reported = Some(self.revision);
         }
-        offset += line.chars().count();
-    }
-    Lexed {
-        runs: result,
-        checkpoints,
-        dirty_start,
-        dirty_end,
+        Batch {
+            revision: self.revision,
+            first: first.unwrap_or(0),
+            runs,
+            done,
+            skipped: self.skipped,
+        }
     }
 }
+
 /// Resolve one syntect scope stack. Public for lexer compatibility diagnostics.
 pub fn map_scope(scope: &str) -> Option<&'static str> {
     if scope.contains("invalid") {
@@ -890,29 +1338,73 @@ fn classify_span(
     }
 }
 
+// ------------------------------------------------------------------------- the GTK side
+
+/// Time one tag-application slice may take, and the pause between slices that only reach
+/// lines out of view: tagging the rest of a large file in the background then takes a fraction
+/// of a core, while visible lines are always tagged first.
+const APPLY_BUDGET: Duration = Duration::from_millis(3);
+const BACKGROUND_GAP: Duration = Duration::from_millis(8);
+/// Lines above and below the view that are tagged together with the visible ones.
+const VISIBLE_MARGIN: usize = 20;
+
+/// What the GTK side knows about one buffer line.
+#[derive(Clone)]
+struct Slot {
+    /// The latest lexing result for the line's current text.
+    runs: Option<Rc<[LineRun]>>,
+    /// The runs whose tags the line carries, when known exactly.
+    applied: Option<Rc<[LineRun]>>,
+    /// The tag kinds the line may carry, a bit per `KINDS` index.
+    kinds: u32,
+    /// `runs` are not applied yet.
+    queued: bool,
+}
+/// An edit the worker may not have seen yet, to map older results to current lines.
+struct Delta {
+    revision: u64,
+    map: Remap,
+}
+
+/// Colours a text buffer from a lexing thread. Edits reach the thread as replaced lines, so
+/// nothing copies the buffer; after an edit only lines whose parser state changed are lexed
+/// again, and tags change only on lines whose runs changed, visible lines first.
 #[derive(Clone)]
 pub struct Highlighter(Rc<Inner>);
 struct Inner {
+    id: u64,
     buffer: glib::WeakRef<gtk::TextBuffer>,
     view: glib::WeakRef<gtk::TextView>,
     language: RefCell<String>,
     tags: Vec<gtk::TextTag>,
-    source: RefCell<Option<glib::SourceId>>,
+    lines: RefCell<Vec<Slot>>,
+    queued: Cell<usize>,
+    /// Where background application continues.
+    cursor: Cell<usize>,
+    revision: Cell<u64>,
+    /// Results from before this revision predate a language change or a reset.
+    epoch: Cell<u64>,
+    /// The latest revision the worker finished.
+    done: Cell<Option<u64>>,
+    log: RefCell<VecDeque<Delta>>,
+    /// Edits announced by the buffer's handlers that run before the change: first line, lines.
+    edits: RefCell<Vec<(usize, usize)>>,
+    handlers: RefCell<Vec<glib::SignalHandlerId>>,
+    adjustment: RefCell<Option<(gtk::Adjustment, glib::SignalHandlerId)>>,
     receiver: RefCell<Option<glib::SourceId>>,
-    cancel: RefCell<Arc<AtomicBool>>,
-    handler: RefCell<Option<glib::SignalHandlerId>>,
-    generation: Cell<u64>,
+    /// The scheduled application slice, and whether it runs at once.
+    apply: RefCell<Option<(glib::SourceId, bool)>>,
     pending: Cell<bool>,
     skipped: Cell<bool>,
     destroyed: Cell<bool>,
     active: Cell<bool>,
     painted: Cell<bool>,
     max_batch: Cell<Duration>,
-    cache: Arc<Mutex<Option<LexCache>>>,
-    ready: Arc<AtomicBool>,
+    empty: Rc<[LineRun]>,
 }
 impl Highlighter {
     pub fn new(view: &gtk::TextView, styles: &SyntaxColors, language: &str) -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
         let buffer = view.buffer().expect("text view buffer");
         let table = buffer.tag_table().expect("buffer tag table");
         let tags = KINDS
@@ -926,47 +1418,72 @@ impl Highlighter {
                 })
             })
             .collect();
+        let lines = buffer_lines(&buffer, 0, buffer.line_count().max(1) as usize);
+        let empty: Rc<[LineRun]> = Rc::from(Vec::new());
+        let slot = Slot {
+            runs: None,
+            applied: Some(empty.clone()),
+            kinds: 0,
+            queued: false,
+        };
+        #[allow(deprecated)]
+        let (sender, receiver) = glib::MainContext::channel(glib::Priority::HIGH_IDLE);
         let this = Self(Rc::new(Inner {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             buffer: buffer.downgrade(),
             view: view.downgrade(),
             language: RefCell::new(language.into()),
             tags,
-            source: RefCell::new(None),
+            lines: RefCell::new(vec![slot; lines.len()]),
+            queued: Cell::new(0),
+            cursor: Cell::new(0),
+            revision: Cell::new(0),
+            epoch: Cell::new(0),
+            done: Cell::new(None),
+            log: RefCell::new(VecDeque::new()),
+            edits: RefCell::new(Vec::new()),
+            handlers: RefCell::new(Vec::new()),
+            adjustment: RefCell::new(None),
             receiver: RefCell::new(None),
-            cancel: RefCell::new(Arc::new(AtomicBool::new(false))),
-            handler: RefCell::new(None),
-            generation: Cell::new(0),
+            apply: RefCell::new(None),
             pending: Cell::new(false),
             skipped: Cell::new(false),
             destroyed: Cell::new(false),
             active: Cell::new(true),
             painted: Cell::new(false),
             max_batch: Cell::new(Duration::ZERO),
-            cache: Arc::new(Mutex::new(None)),
-            ready: Arc::new(AtomicBool::new(false)),
+            empty,
         }));
         this.set_style(styles);
-        let weak = Rc::downgrade(&this.0);
-        let id = buffer.connect_changed(move |_| {
-            if let Some(inner) = weak.upgrade() {
-                Self(inner).restart(DEBOUNCE_MS);
-            }
+        submit(Job::Open {
+            id: this.0.id,
+            language: language.into(),
+            lines,
+            active: true,
+            results: sender,
         });
-        this.0.handler.replace(Some(id));
         let weak = Rc::downgrade(&this.0);
-        view.connect_draw(move |_, _| {
+        let source = receiver.attach(None, move |batch| match weak.upgrade() {
+            Some(inner) => {
+                Self(inner).receive(batch);
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        });
+        this.0.receiver.replace(Some(source));
+        this.connect_buffer(&buffer);
+        let weak = Rc::downgrade(&this.0);
+        view.connect_draw(move |view, _| {
             if let Some(inner) = weak.upgrade() {
-                if !inner.painted.replace(true)
-                    && inner.pending.get()
-                    && inner.active.get()
-                    && !inner.destroyed.get()
-                {
-                    Self(inner).restart(0);
+                if !inner.painted.replace(true) && !inner.destroyed.get() {
+                    let h = Self(inner);
+                    h.track_scrolling(view);
+                    h.schedule_apply(true);
                 }
             }
             glib::Propagation::Proceed
         });
-        this.restart(0);
+        this.update_pending();
         this
     }
     pub fn pending(&self) -> bool {
@@ -1005,327 +1522,576 @@ impl Highlighter {
         }
     }
     pub fn set_language(&self, language: &str) {
-        self.0.ready.store(false, Ordering::Relaxed);
+        if self.0.destroyed.get() {
+            return;
+        }
         self.0.language.replace(language.into());
-        self.restart(0);
+        let revision = self.0.revision.get() + 1;
+        self.0.revision.set(revision);
+        self.0.epoch.set(revision);
+        self.0.log.borrow_mut().clear();
+        for slot in self.0.lines.borrow_mut().iter_mut() {
+            slot.runs = None;
+            slot.queued = false;
+        }
+        self.0.queued.set(0);
+        if language == "Plain Text" {
+            self.clear_tags();
+        }
+        submit(Job::Language {
+            id: self.0.id,
+            language: language.into(),
+        });
+        self.update_pending();
     }
+    /// An inactive highlighter (a tab in the background) neither lexes nor tags; switching back
+    /// to an unchanged tab finds nothing to do.
     pub fn set_active(&self, active: bool) {
-        if self.0.active.replace(active) != active {
-            if active {
-                self.restart(0);
-            } else {
-                self.cancel();
-            }
+        if self.0.active.replace(active) == active || self.0.destroyed.get() {
+            return;
         }
-    }
-    fn cancel(&self) {
-        self.0.generation.set(self.0.generation.get() + 1);
-        self.0.cancel.borrow().store(true, Ordering::Relaxed);
-        let source = self.0.source.take();
-        let receiver = self.0.receiver.take();
-        if let Some(id) = source {
-            id.remove();
+        submit(Job::Active {
+            id: self.0.id,
+            active,
+        });
+        if active {
+            self.schedule_apply(true);
+        } else if let Some((source, _)) = self.0.apply.take() {
+            source.remove();
         }
-        if let Some(id) = receiver {
-            id.remove();
-        }
-        self.0.pending.set(false);
+        self.update_pending();
     }
     pub fn destroy(&self) {
         if self.0.destroyed.replace(true) {
             return;
         }
-        self.cancel();
-        if let (Some(buffer), Some(id)) = (self.0.buffer.upgrade(), self.0.handler.take()) {
-            buffer.disconnect(id);
-        }
+        self.0.shutdown();
+        self.0.pending.set(false);
     }
-    fn restart(&self, delay: u64) {
-        self.cancel();
+
+    fn connect_buffer(&self, buffer: &gtk::TextBuffer) {
+        let mut ids = Vec::new();
+        let weak = Rc::downgrade(&self.0);
+        ids.push(buffer.connect_insert_text(move |_, at, _| {
+            if let Some(inner) = weak.upgrade() {
+                inner.edits.borrow_mut().push((at.line() as usize, 1));
+            }
+        }));
+        let weak = Rc::downgrade(&self.0);
+        ids.push(buffer.connect_local("insert-text", true, move |values| {
+            let inner = weak.upgrade()?;
+            let buffer = values[0].get::<gtk::TextBuffer>().ok()?;
+            let end = values[1].get::<gtk::TextIter>().ok()?;
+            Self(inner).edited(&buffer, end.line() as usize);
+            None
+        }));
+        let weak = Rc::downgrade(&self.0);
+        ids.push(buffer.connect_delete_range(move |_, start, end| {
+            if let Some(inner) = weak.upgrade() {
+                let lines = (end.line() - start.line()).unsigned_abs() as usize + 1;
+                let first = start.line().min(end.line()) as usize;
+                inner.edits.borrow_mut().push((first, lines));
+            }
+        }));
+        let weak = Rc::downgrade(&self.0);
+        ids.push(buffer.connect_local("delete-range", true, move |values| {
+            let inner = weak.upgrade()?;
+            let buffer = values[0].get::<gtk::TextBuffer>().ok()?;
+            let start = values[1].get::<gtk::TextIter>().ok()?;
+            Self(inner).edited(&buffer, start.line() as usize);
+            None
+        }));
+        self.0.handlers.replace(ids);
+    }
+    /// The buffer finished an insertion or deletion announced before it: its lines up to `last`
+    /// replace the announced ones.
+    fn edited(&self, buffer: &gtk::TextBuffer, last: usize) {
         if self.0.destroyed.get() {
             return;
         }
-        if self.0.language.borrow().as_str() == "Plain Text" {
-            if let Some(buffer) = self.0.buffer.upgrade() {
-                let (a, b) = buffer.bounds();
-                for tag in &self.0.tags {
-                    buffer.remove_tag(tag, &a, &b);
-                }
+        let Some((first, removed)) = self.0.edits.borrow_mut().pop() else {
+            return self.resync(buffer);
+        };
+        let lines = buffer_lines(buffer, first, last.max(first) + 1 - first);
+        let inserted = lines.len();
+        let revision = self.0.revision.get() + 1;
+        self.0.revision.set(revision);
+        {
+            let mut slots = self.0.lines.borrow_mut();
+            let end = (first + removed).min(slots.len());
+            let start = first.min(end);
+            let (mut kinds, mut queued) = (0, 0);
+            for slot in &slots[start..end] {
+                kinds |= slot.kinds;
+                queued += usize::from(slot.queued);
             }
-            return;
-        }
-        if !self.0.active.get() {
-            return;
-        }
-        self.0.pending.set(true);
-        if !self.0.painted.get() {
-            return;
-        }
-        let weak = Rc::downgrade(&self.0);
-        let cb = move || {
-            if let Some(inner) = weak.upgrade() {
-                let h = Self(inner);
-                h.0.source.take();
-                h.begin();
-            }
-        };
-        let id = if delay == 0 {
-            glib::idle_add_local_once(cb)
-        } else {
-            glib::timeout_add_local_once(Duration::from_millis(delay), cb)
-        };
-        self.0.source.replace(Some(id));
-    }
-    #[allow(deprecated)]
-    fn begin(&self) {
-        let Some(buffer) = self.0.buffer.upgrade() else {
-            self.0.pending.set(false);
-            return;
-        };
-        let generation = self.0.generation.get();
-        let mut offset = 0;
-        let mut parts = Vec::new();
-        let weak = Rc::downgrade(&self.0);
-        let id = glib::idle_add_local(move || {
-            let Some(inner) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+            self.0.queued.set(self.0.queued.get() - queued);
+            // Tags move with the text, so the new lines may carry any kind the old ones had.
+            let slot = Slot {
+                runs: None,
+                applied: (kinds == 0).then(|| self.0.empty.clone()),
+                kinds,
+                queued: false,
             };
-            let h = Self(inner);
-            if h.0.generation.get() != generation || h.0.destroyed.get() {
-                return glib::ControlFlow::Break;
+            slots.splice(start..end, std::iter::repeat_n(slot, inserted));
+            if slots.len() != buffer.line_count() as usize {
+                drop(slots);
+                return self.resync(buffer);
             }
-            let started = Instant::now();
-            loop {
-                let end = (offset + 4096).min(buffer.char_count());
-                parts.push(
-                    buffer
-                        .text(
-                            &buffer.iter_at_offset(offset),
-                            &buffer.iter_at_offset(end),
-                            true,
-                        )
-                        .unwrap_or_default()
-                        .to_string(),
-                );
-                offset = end;
-                if offset == buffer.char_count() {
-                    h.0.source.take();
-                    h.lex(std::mem::take(&mut parts));
-                    return glib::ControlFlow::Break;
-                }
-                if started.elapsed() >= Duration::from_millis(2) {
-                    return glib::ControlFlow::Continue;
-                }
-            }
+        }
+        self.0.log.borrow_mut().push_back(Delta {
+            revision,
+            map: Remap {
+                first,
+                removed,
+                inserted,
+            },
         });
-        self.0.source.replace(Some(id));
+        submit(Job::Edit {
+            id: self.0.id,
+            first,
+            removed,
+            lines,
+        });
+        self.update_pending();
     }
-    #[allow(deprecated)]
-    fn lex(&self, parts: Vec<String>) {
-        let visible = self
-            .0
-            .view
-            .upgrade()
-            .map(|v| v.line_at_y(v.visible_rect().y()).0.offset().max(0) as usize)
-            .unwrap_or(0);
-        let language = self.0.language.borrow().clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.0.cancel.replace(cancel.clone());
-        let generation = self.0.generation.get();
-        let cache = self.0.cache.clone();
-        let reusable = self.0.ready.swap(false, Ordering::Relaxed);
-        let (tx, rx) = glib::MainContext::channel(glib::Priority::DEFAULT_IDLE);
-        std::thread::spawn(move || {
-            let text = parts.concat();
-            let skipped =
-                text.len() > MAX_BYTES || text.split('\n').any(|s| s.chars().count() > MAX_LINE);
-            let Ok(mut cache) = cache.lock() else {
-                return;
-            };
-            if cancel.load(Ordering::Relaxed) {
-                return;
+    /// Starts over from the buffer's text, after an edit that could not be followed.
+    fn resync(&self, buffer: &gtk::TextBuffer) {
+        self.0.edits.borrow_mut().clear();
+        let lines = buffer_lines(buffer, 0, buffer.line_count().max(1) as usize);
+        let revision = self.0.revision.get() + 1;
+        self.0.revision.set(revision);
+        self.0.epoch.set(revision);
+        self.0.log.borrow_mut().clear();
+        let slot = Slot {
+            runs: None,
+            applied: None,
+            kinds: ALL_KINDS,
+            queued: false,
+        };
+        *self.0.lines.borrow_mut() = vec![slot; lines.len()];
+        self.0.queued.set(0);
+        submit(Job::Reset {
+            id: self.0.id,
+            lines,
+        });
+        self.update_pending();
+    }
+    fn receive(&self, batch: Batch) {
+        let inner = &self.0;
+        if inner.destroyed.get() || batch.revision < inner.epoch.get() {
+            return;
+        }
+        let mut log = inner.log.borrow_mut();
+        while log.front().is_some_and(|d| d.revision <= batch.revision) {
+            log.pop_front();
+        }
+        if batch.skipped {
+            drop(log);
+            if !inner.skipped.replace(true) {
+                self.clear_tags();
             }
-            let lexed = if skipped {
-                Lexed {
-                    dirty_end: text.chars().count(),
-                    ..Default::default()
-                }
-            } else {
-                lex_cached(
-                    &language,
-                    &text,
-                    &cancel,
-                    if reusable { cache.as_ref() } else { None },
-                )
-            };
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            let start = lexed.dirty_start / 256 * 256;
-            let end = lexed.dirty_end;
-            let mut chunks: Vec<(usize, usize, Vec<Run>)> = (start..end)
-                .step_by(256)
-                .map(|a| (a, (a + 256).min(end), Vec::new()))
-                .collect();
-            for &(a, b, k) in &lexed.runs {
-                if b <= start || a >= end {
+        } else {
+            inner.skipped.set(false);
+            let mut slots = inner.lines.borrow_mut();
+            let mut queued = inner.queued.get();
+            for (offset, runs) in batch.runs.into_iter().enumerate() {
+                let line = log
+                    .iter()
+                    .try_fold(batch.first + offset, |line, delta| delta.map.line(line));
+                let Some(slot) = line.and_then(|line| slots.get_mut(line)) else {
                     continue;
-                }
-                let a = a.max(start);
-                let b = b.min(end);
-                for index in (a - start) / 256..=(b.saturating_sub(1) - start) / 256 {
-                    if let Some(chunk) = chunks.get_mut(index) {
-                        chunk.2.push((a.max(chunk.0), b.min(chunk.1), k));
+                };
+                let runs: Rc<[LineRun]> = if runs.is_empty() {
+                    inner.empty.clone()
+                } else {
+                    runs.into()
+                };
+                let applied = slot.applied.as_ref().is_some_and(|a| **a == *runs)
+                    || (slot.kinds == 0 && runs.is_empty());
+                if slot.queued == applied {
+                    slot.queued = !applied;
+                    if applied {
+                        queued -= 1;
+                    } else {
+                        queued += 1;
                     }
                 }
+                slot.runs = Some(runs);
             }
-            *cache = Some(LexCache {
-                language,
-                text,
-                runs: lexed.runs,
-                checkpoints: lexed.checkpoints,
-            });
-            let pivot = (visible.saturating_sub(start) / 256).min(chunks.len().saturating_sub(1));
-            chunks.rotate_left(pivot);
-            let _ = tx.send((skipped, chunks));
-        });
+            inner.queued.set(queued);
+        }
+        if batch.done && batch.revision == inner.revision.get() {
+            inner.done.set(Some(batch.revision));
+        }
+        self.schedule_apply(true);
+        self.update_pending();
+    }
+    /// Removes every syntax tag, for plain text and files over the size limits.
+    fn clear_tags(&self) {
+        if let Some(buffer) = self.0.buffer.upgrade() {
+            let (start, end) = buffer.bounds();
+            for tag in &self.0.tags {
+                buffer.remove_tag(tag, &start, &end);
+            }
+        }
+        for slot in self.0.lines.borrow_mut().iter_mut() {
+            slot.runs = Some(self.0.empty.clone());
+            slot.applied = Some(self.0.empty.clone());
+            slot.kinds = 0;
+            slot.queued = false;
+        }
+        self.0.queued.set(0);
+    }
+    fn update_pending(&self) {
+        let inner = &self.0;
+        let plain = inner.language.borrow().as_str() == "Plain Text";
+        inner.pending.set(
+            !inner.destroyed.get()
+                && inner.active.get()
+                && !plain
+                && (inner.done.get() != Some(inner.revision.get()) || inner.queued.get() > 0),
+        );
+    }
+
+    fn schedule_apply(&self, now: bool) {
+        let inner = &self.0;
+        if inner.destroyed.get()
+            || !inner.active.get()
+            || !inner.painted.get()
+            || inner.queued.get() == 0
+        {
+            return;
+        }
+        let mut apply = inner.apply.borrow_mut();
+        match &*apply {
+            Some((_, true)) => return,
+            Some((_, false)) if !now => return,
+            _ => {}
+        }
+        if let Some((source, _)) = apply.take() {
+            source.remove();
+        }
         let weak = Rc::downgrade(&self.0);
-        let id = rx.attach(None, move |(skipped, chunks)| {
+        let run = move || {
             if let Some(inner) = weak.upgrade() {
-                let h = Self(inner);
-                h.0.receiver.take();
-                if h.0.generation.get() == generation && !h.0.destroyed.get() {
-                    h.0.skipped.set(skipped);
-                    h.paint(chunks, generation);
-                }
+                inner.apply.borrow_mut().take();
+                Self(inner).apply_slice(now);
             }
             glib::ControlFlow::Break
-        });
-        self.0.receiver.replace(Some(id));
+        };
+        // Visible lines go ahead of GTK's text validation and redraw: a large file validates
+        // its layout for seconds after loading, and they should be coloured in the next frame.
+        // The rest follows in slices of `APPLY_BUDGET`, `BACKGROUND_GAP` apart.
+        let source = if now {
+            glib::idle_add_local_full(glib::Priority::HIGH_IDLE, run)
+        } else {
+            glib::timeout_add_local(BACKGROUND_GAP, run)
+        };
+        *apply = Some((source, now));
     }
-    fn paint(&self, chunks: Vec<(usize, usize, Vec<Run>)>, generation: u64) {
-        let mut chunks = chunks.into_iter();
+    /// Tags the visible lines that wait and, unless `visible_only`, others for the rest of
+    /// `APPLY_BUDGET`.
+    fn apply_slice(&self, visible_only: bool) {
+        let Some(buffer) = self.0.buffer.upgrade() else {
+            return;
+        };
+        if self.0.destroyed.get() || !self.0.active.get() {
+            return;
+        }
+        let started = Instant::now();
+        self.apply_visible(&buffer);
+        while !visible_only && self.0.queued.get() > 0 && started.elapsed() < APPLY_BUDGET {
+            let Some(line) = self.next_queued() else {
+                break;
+            };
+            self.apply_line(&buffer, line);
+        }
+        self.0
+            .max_batch
+            .set(self.0.max_batch.get().max(started.elapsed()));
+        if self.0.queued.get() > 0 {
+            self.schedule_apply(false);
+        }
+        self.update_pending();
+    }
+    fn visible_lines(&self) -> Option<(usize, usize)> {
+        let view = self.0.view.upgrade()?;
+        let rect = view.visible_rect();
+        if rect.height() <= 0 {
+            return None;
+        }
+        let (top, _) = view.line_at_y(rect.y());
+        let (bottom, _) = view.line_at_y(rect.y() + rect.height());
+        let count = self.0.lines.borrow().len();
+        Some((
+            (top.line().max(0) as usize).saturating_sub(VISIBLE_MARGIN),
+            (bottom.line().max(0) as usize + VISIBLE_MARGIN + 1).min(count),
+        ))
+    }
+    fn apply_visible(&self, buffer: &gtk::TextBuffer) {
+        let Some((top, bottom)) = self.visible_lines() else {
+            return;
+        };
+        for line in top..bottom {
+            if self.0.lines.borrow().get(line).is_some_and(|s| s.queued) {
+                self.apply_line(buffer, line);
+            }
+        }
+    }
+    fn next_queued(&self) -> Option<usize> {
+        let slots = self.0.lines.borrow();
+        let from = self.0.cursor.get().min(slots.len());
+        let line = (from..slots.len())
+            .chain(0..from)
+            .find(|&line| slots[line].queued)?;
+        self.0.cursor.set(line + 1);
+        Some(line)
+    }
+    /// Replaces the tags of `line`: removes the kinds it may carry, applies its runs.
+    fn apply_line(&self, buffer: &gtk::TextBuffer, line: usize) {
+        let (runs, kinds) = match self.0.lines.borrow().get(line) {
+            Some(Slot {
+                runs: Some(runs),
+                kinds,
+                queued: true,
+                ..
+            }) => (runs.clone(), *kinds),
+            _ => return,
+        };
+        if line >= buffer.line_count() as usize {
+            return;
+        }
+        let start = buffer.iter_at_line(line as i32);
+        let mut end = start;
+        if !end.forward_line() {
+            end = buffer.end_iter();
+        }
+        for (index, tag) in self.0.tags.iter().enumerate() {
+            if kinds & (1 << index) != 0 {
+                buffer.remove_tag(tag, &start, &end);
+            }
+        }
+        let (mut at, mut offset) = (start, 0);
+        for run in runs.iter() {
+            at.forward_chars(run.start.saturating_sub(offset) as i32);
+            offset = run.start;
+            if at >= end {
+                break;
+            }
+            let mut stop = at;
+            stop.forward_chars((run.end - run.start) as i32);
+            if stop > end {
+                stop = end;
+            }
+            buffer.apply_tag(&self.0.tags[usize::from(run.kind)], &at, &stop);
+        }
+        let mut slots = self.0.lines.borrow_mut();
+        if let Some(slot) = slots.get_mut(line) {
+            slot.kinds = kinds_of(&runs);
+            slot.applied = Some(runs);
+            if std::mem::take(&mut slot.queued) {
+                self.0.queued.set(self.0.queued.get() - 1);
+            }
+        }
+    }
+    /// Tags lines scrolled into view at once, before they are drawn.
+    fn track_scrolling(&self, view: &gtk::TextView) {
+        let Some(adjustment) = view.vadjustment() else {
+            return;
+        };
         let weak = Rc::downgrade(&self.0);
-        let id = glib::idle_add_local(move || {
+        let id = adjustment.connect_value_changed(move |_| {
             let Some(inner) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
+                return;
             };
-            let h = Self(inner);
-            if h.0.generation.get() != generation || h.0.destroyed.get() {
-                return glib::ControlFlow::Break;
+            if inner.destroyed.get() || !inner.active.get() || inner.queued.get() == 0 {
+                return;
             }
-            let Some(buffer) = h.0.buffer.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let started = Instant::now();
-            loop {
-                let Some((a, b, runs)) = chunks.next() else {
-                    h.0.max_batch
-                        .set(h.0.max_batch.get().max(started.elapsed()));
-                    h.0.pending.set(false);
-                    h.0.ready.store(true, Ordering::Relaxed);
-                    h.0.source.take();
-                    return glib::ControlFlow::Break;
-                };
-                let first = buffer.iter_at_offset(a as i32);
-                let last = buffer.iter_at_offset(b as i32);
-                for tag in &h.0.tags {
-                    buffer.remove_tag(tag, &first, &last);
-                    if h.0.generation.get() != generation {
-                        return glib::ControlFlow::Break;
-                    }
-                }
-                for (a, b, k) in runs {
-                    if let Some(index) = KINDS.iter().position(|x| *x == k) {
-                        buffer.apply_tag(
-                            &h.0.tags[index],
-                            &buffer.iter_at_offset(a as i32),
-                            &buffer.iter_at_offset(b as i32),
-                        );
-                        if h.0.generation.get() != generation {
-                            return glib::ControlFlow::Break;
-                        }
-                    }
-                }
-                if h.0.generation.get() != generation {
-                    return glib::ControlFlow::Break;
-                }
-                if started.elapsed() >= Duration::from_millis(3) {
-                    break;
-                }
+            if let Some(buffer) = inner.buffer.upgrade() {
+                Self(inner).apply_visible(&buffer);
             }
-            h.0.max_batch
-                .set(h.0.max_batch.get().max(started.elapsed()));
-            glib::ControlFlow::Continue
         });
-        self.0.source.replace(Some(id));
+        self.0.adjustment.replace(Some((adjustment, id)));
+    }
+}
+impl Inner {
+    fn shutdown(&self) {
+        submit(Job::Close { id: self.id });
+        if let Some((source, _)) = self.apply.take() {
+            source.remove();
+        }
+        if let Some(source) = self.receiver.take() {
+            source.remove();
+        }
+        if let Some(buffer) = self.buffer.upgrade() {
+            for id in self.handlers.take() {
+                buffer.disconnect(id);
+            }
+        }
+        if let Some((adjustment, id)) = self.adjustment.take() {
+            adjustment.disconnect(id);
+        }
     }
 }
 impl Drop for Inner {
     fn drop(&mut self) {
-        self.cancel.get_mut().store(true, Ordering::Relaxed);
-        if let Some(id) = self.source.get_mut().take() {
-            id.remove();
-        }
-        if let Some(id) = self.receiver.get_mut().take() {
-            id.remove();
-        }
-        if let (Some(b), Some(id)) = (self.buffer.upgrade(), self.handler.get_mut().take()) {
-            b.disconnect(id);
+        if !self.destroyed.get() {
+            self.shutdown();
         }
     }
 }
+/// The text of `count` buffer lines from `first`, without line endings.
+fn buffer_lines(buffer: &gtk::TextBuffer, first: usize, count: usize) -> Vec<String> {
+    let mut start = buffer.iter_at_line(first as i32);
+    (0..count)
+        .map(|_| {
+            let mut end = start;
+            if !end.ends_line() {
+                end.forward_to_line_end();
+            }
+            let text = buffer
+                .text(&start, &end, true)
+                .unwrap_or_default()
+                .to_string();
+            start.forward_line();
+            text
+        })
+        .collect()
+}
 
 #[cfg(test)]
-mod cache_tests {
+mod worker_tests {
     use super::*;
+
+    fn lines(text: &str) -> Vec<String> {
+        text.split('\n').map(str::to_owned).collect()
+    }
+    type Results = Vec<Option<Vec<LineRun>>>;
+    /// Keeps the lines of `batch` as the GTK side does.
+    fn keep(batch: Batch, out: &mut Results) {
+        for (offset, runs) in batch.runs.into_iter().enumerate() {
+            out[batch.first + offset] = Some(runs);
+        }
+    }
+    fn finish(doc: &mut Doc, out: &mut Results) {
+        doc.active = true;
+        while doc.busy() {
+            keep(doc.slice(), out);
+        }
+    }
+    fn edit(doc: &mut Doc, out: &mut Results, first: usize, removed: usize, new: &str) {
+        let new = lines(new);
+        out.splice(first..first + removed, vec![None; new.len()]);
+        doc.edit(first, removed, new);
+    }
+    fn fresh(language: &str, text: &str) -> Vec<Vec<LineRun>> {
+        let mut doc = Doc::new(language, lines(text));
+        let mut out = vec![None; doc.lines.len()];
+        finish(&mut doc, &mut out);
+        out.into_iter()
+            .map(|runs| runs.expect("every line lexed"))
+            .collect()
+    }
+    fn check(doc: &Doc, out: &Results, language: &str) {
+        let current: Vec<_> = out
+            .iter()
+            .map(|runs| runs.clone().expect("every line lexed"))
+            .collect();
+        assert_eq!(current, fresh(language, &doc.lines.join("\n")));
+    }
+
     #[test]
-    fn incremental_checkpoints_match_fresh_lexing() {
-        let original = "value = compute(123, \"😀\")  # comment\n".repeat(200);
-        let cancel = AtomicBool::new(false);
-        let first = lex_cached("Python", &original, &cancel, None);
-        let mut cache = LexCache {
-            language: "Python".into(),
-            text: original.clone(),
-            runs: first.runs,
-            checkpoints: first.checkpoints,
-        };
-        let cases = [
-            format!("# new\n{original}"),
-            original.replacen("compute", "other", 1),
-            format!("\"\"\"\n{original}"),
-            original.clone(),
-            original.replacen("😀", "hello\nworld", 1),
-        ];
-        for text in cases {
-            let result = lex_cached("Python", &text, &cancel, Some(&cache));
-            assert_eq!(result.runs, tokenize("Python", &text));
-            cache = LexCache {
-                language: "Python".into(),
-                text,
-                runs: result.runs,
-                checkpoints: result.checkpoints,
-            };
+    fn edits_relex_until_the_parser_state_converges() {
+        let text = "value = compute(123, \"😀\")  # comment\n".repeat(200);
+        let mut doc = Doc::new("Python", lines(&text));
+        let mut out = vec![None; doc.lines.len()];
+        finish(&mut doc, &mut out);
+        for (first, removed, new) in [
+            (0, 1, "# new\nvalue = 1"),
+            (100, 1, "value = other(1)"),
+            (5, 1, "\"\"\"open"),
+            (5, 1, "closed = 1"),
+            (50, 3, "x = 'a\nb'"),
+            (150, 2, "s = \"hello\nworld\""),
+        ] {
+            edit(&mut doc, &mut out, first, removed, new);
+            finish(&mut doc, &mut out);
+            check(&doc, &out, "Python");
         }
     }
     #[test]
-    fn markdown_fence_checkpoints_match_fresh_lexing() {
-        let text = format!(
-            "# Heading\n```python\n{}\n```\nEnd\n",
-            "x = 1\n".repeat(150)
-        );
-        let cancel = AtomicBool::new(false);
-        let first = lex_cached("Markdown", &text, &cancel, None);
-        let cache = LexCache {
-            language: "Markdown".into(),
-            text: text.clone(),
-            runs: first.runs,
-            checkpoints: first.checkpoints,
+    fn an_edit_behind_a_running_pass_resumes_it() {
+        let text = "def f(a):\n    return a + 1  # c\n".repeat(1500);
+        let mut doc = Doc::new("Python", lines(&text));
+        let mut out = vec![None; doc.lines.len()];
+        finish(&mut doc, &mut out);
+        // Open a string at the top: every line after it changes. Interrupt that pass twice.
+        edit(&mut doc, &mut out, 0, 1, "\"\"\"\ndef f(a):");
+        keep(doc.slice(), &mut out);
+        edit(&mut doc, &mut out, 0, 1, "\"\"\" x");
+        keep(doc.slice(), &mut out);
+        keep(doc.slice(), &mut out);
+        edit(&mut doc, &mut out, 2, 1, "    return 2");
+        finish(&mut doc, &mut out);
+        check(&doc, &out, "Python");
+        // Close it again while the pass back is under way.
+        edit(&mut doc, &mut out, 0, 1, "x = 1");
+        keep(doc.slice(), &mut out);
+        edit(&mut doc, &mut out, 1, 1, "def g(a):");
+        finish(&mut doc, &mut out);
+        check(&doc, &out, "Python");
+    }
+    #[test]
+    fn line_results_match_whole_text_tokens() {
+        let python = "value = compute(123, \"😀\")  # comment\n".repeat(20);
+        let markdown = format!("# Heading\n```python\n{}\n```\nEnd\n", "x = 1\n".repeat(30));
+        for (language, text) in [
+            ("Python", python.as_str()),
+            ("Markdown", markdown.as_str()),
+            ("Rust", "fn main() {\n    let s = \"a\";\n}\n"),
+        ] {
+            let mut merged = Vec::new();
+            let mut offset = 0;
+            for (line, runs) in text.split('\n').zip(fresh(language, text)) {
+                for run in runs {
+                    push_run(
+                        &mut merged,
+                        offset + run.start as usize,
+                        offset + run.end as usize,
+                        KINDS[usize::from(run.kind)],
+                    );
+                }
+                offset += line.chars().count() + 1;
+            }
+            assert_eq!(merged, tokenize(language, text), "{language}");
+        }
+    }
+    #[test]
+    fn size_limits_skip_and_resume() {
+        let mut doc = Doc::new("Python", lines("x = 1"));
+        let mut out = vec![None; 1];
+        finish(&mut doc, &mut out);
+        doc.edit(0, 1, vec![format!("y = \"{}\"", "a".repeat(MAX_LINE + 1))]);
+        assert!(doc.skipped && !doc.busy());
+        doc.edit(0, 1, vec!["def g(): pass".into()]);
+        assert!(!doc.skipped && doc.busy());
+        out[0] = None;
+        finish(&mut doc, &mut out);
+        check(&doc, &out, "Python");
+    }
+    #[test]
+    fn remap_follows_replaced_lines() {
+        let map = Remap {
+            first: 3,
+            removed: 2,
+            inserted: 4,
         };
-        let changed = text.replacen("x = 1", "x = \"open", 1);
-        assert_eq!(
-            lex_cached("Markdown", &changed, &cancel, Some(&cache)).runs,
-            tokenize("Markdown", &changed)
-        );
+        assert_eq!(map.line(2), Some(2));
+        assert_eq!(map.line(3), None);
+        assert_eq!(map.line(4), None);
+        assert_eq!(map.line(5), Some(7));
+        assert_eq!((map.start(3), map.start(4), map.start(6)), (3, 3, 8));
+        assert_eq!((map.end(3), map.end(4), map.end(5)), (3, 7, 7));
     }
 }

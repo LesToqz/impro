@@ -259,7 +259,7 @@ fn test_tags_are_applied_to_an_opened_file() {
         h.settled();
         assert_eq!(
             h.panel.status().text(),
-            "Ln 3, Col 1  |  UTF-8  |  LF  |  Python"
+            "Ln 1, Col 1  |  UTF-8  |  LF  |  Python"
         );
         for (needle, expected) in [
             ("def", "keyword"),
@@ -549,7 +549,9 @@ fn test_destroyed_highlighter_is_inert() {
         t.buffer.insert(&mut t.buffer.start_iter(), "# ");
         pump(150);
         assert!(!t.highlighter.pending());
-        assert_eq!(tag(&t, 3), None);
+        // Whatever was coloured before stays as it was: the new comment is not coloured.
+        assert_eq!(tag(&t, 0), None);
+        assert_ne!(tag(&t, 3), Some("hl-comment".into()));
     });
 }
 #[test]

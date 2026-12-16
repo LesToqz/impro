@@ -15,6 +15,9 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
     crate::launch::seed(launch.state.clone());
     // Read preferences before GTK starts dispatching UI events; no startup file IO in callbacks.
     let preferences = crate::preferences::load_values();
+    let theme = preferences.get("theme").and_then(|v| v.as_str());
+    let dark = impro_core::themes::get_theme(theme).dark;
+    let preselected = impro_ui::style::preselect_dark_variant(dark);
     timing("preferences", started);
     let qa_path = std::env::var_os(identity::QA_SCREENSHOT_ENV).map(PathBuf::from);
     // Windows is deployed without a session bus. NON_UNIQUE disables bus-name
@@ -29,7 +32,10 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
     timing("application-new", started);
     let app = gtk::Application::new(Some(identity::APP_ID), flags);
     timing("application", started);
-    app.connect_startup(move |_| timing("gtk-startup", started));
+    app.connect_startup(move |_| {
+        impro_ui::style::gtk_started(preselected);
+        timing("gtk-startup", started);
+    });
     // Split "application" .. "gtk-startup": registering the application is where
     // GLib/GIO set up the platform backend. Timing runs only; a failure here
     // is left to run_with_args to report as before.
@@ -81,6 +87,12 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
         timing("shown", started);
         window.present();
         timing("presented", started);
+        if timing_enabled() {
+            trace_frames(window, started);
+            if std::env::var_os("IMPRO_QA_DRAW_PROFILE").is_some() {
+                profile_draws(window.upcast_ref());
+            }
+        }
         crate::launch::start_background(launch.record_target());
         open_startup_files(&owner.editor, launch.files.clone());
     });
@@ -149,12 +161,26 @@ fn install_screenshot_helper_when(
             };
             window.display().sync();
             let elapsed = started.elapsed();
+            // Read before the capture, which renders the window once more.
+            let (process_cpu, main_cpu) = (
+                impro_core::perf::process_cpu(),
+                impro_core::perf::thread_cpu(),
+            );
             if let Err(error) = capture_window(&window, &path) {
                 eprintln!("impro: screenshot failed: {error}");
                 failed.set(true);
             }
             if std::env::var_os(identity::QA_TIMING_ENV).is_some() {
                 println!("first-paint-ms={:.3}", elapsed.as_secs_f64() * 1000.0);
+                // Whole process (GIO's start-up threads included) and the GTK thread alone.
+                println!(
+                    "first-paint-cpu-ms={:.3}",
+                    impro_core::perf::ms(process_cpu)
+                );
+                println!(
+                    "first-paint-main-cpu-ms={:.3}",
+                    impro_core::perf::ms(main_cpu)
+                );
             }
             if let Some(app) = window.application() {
                 app.quit();
@@ -206,6 +232,102 @@ fn capture_offscreen(window: &gtk::Widget, path: &Path) -> Result<(), String> {
     let pixbuf = gdk::pixbuf_get_from_surface(&surface, 0, 0, pw, ph)
         .ok_or("cannot convert the surface to a pixbuf")?;
     pixbuf.savev(path, "png", &[]).map_err(|e| e.to_string())
+}
+
+/// QA timing: when each of the first frames starts, finishes layout and finishes painting,
+/// and how long the toplevel's draw handler ran.
+fn trace_frames(window: &gtk::ApplicationWindow, started: Instant) {
+    let Some(clock) = window.frame_clock() else {
+        return;
+    };
+    let frame = Rc::new(Cell::new(0u32));
+    let count = frame.clone();
+    clock.connect_before_paint(move |_| {
+        count.set(count.get() + 1);
+        if count.get() <= 8 {
+            timing(&format!("frame{}-start", count.get()), started);
+        }
+    });
+    for (phase, signal) in [("layout", "layout"), ("painted", "paint")] {
+        let count = frame.clone();
+        clock.connect_local(signal, false, move |_| {
+            if count.get() <= 8 {
+                timing(&format!("frame{}-{phase}", count.get()), started);
+            }
+            None
+        });
+    }
+    let drawing = Rc::new(Cell::new(None::<Instant>));
+    let (begin, count) = (drawing.clone(), frame.clone());
+    window.connect_draw(move |_, _| {
+        if count.get() <= 8 {
+            begin.set(Some(Instant::now()));
+        }
+        glib::Propagation::Proceed
+    });
+    window.connect_local("draw", true, move |_| {
+        if let Some(begin) = drawing.take() {
+            println!(
+                "app-frame{}-draw-took-ms={:.3}",
+                frame.get(),
+                begin.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        Some(false.to_value())
+    });
+}
+
+/// QA profiling: inclusive draw time of every widget in the tree during the first two
+/// toplevel draws, printed as the 40 slowest with their depth, type, name and classes.
+fn profile_draws(root: &gtk::Widget) {
+    type Times = Rc<RefCell<Vec<(usize, String, f64, Option<Instant>)>>>;
+    fn walk(widget: &gtk::Widget, depth: usize, times: &Times) {
+        let index = times.borrow().len();
+        let classes = widget
+            .style_context()
+            .list_classes()
+            .iter()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(".");
+        let label = format!(
+            "{}#{}.{}",
+            widget.type_().name(),
+            widget.widget_name(),
+            classes
+        );
+        times.borrow_mut().push((depth, label, 0.0, None));
+        let begin = times.clone();
+        widget.connect_draw(move |_, _| {
+            begin.borrow_mut()[index].3 = Some(Instant::now());
+            glib::Propagation::Proceed
+        });
+        let end = times.clone();
+        widget.connect_local("draw", true, move |_| {
+            let mut times = end.borrow_mut();
+            if let Some(at) = times[index].3.take() {
+                times[index].2 += at.elapsed().as_secs_f64() * 1000.0;
+            }
+            Some(false.to_value())
+        });
+        if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+            container.forall(|child| walk(child, depth + 1, times));
+        }
+    }
+    let times: Times = Rc::new(RefCell::new(Vec::new()));
+    walk(root, 0, &times);
+    let draws = Rc::new(Cell::new(0));
+    root.connect_local("draw", true, move |_| {
+        draws.set(draws.get() + 1);
+        if draws.get() == 2 {
+            let mut rows = times.borrow().clone();
+            rows.sort_by(|a, b| b.2.total_cmp(&a.2));
+            for (depth, label, ms, _) in rows.iter().take(40) {
+                println!("draw-profile depth={depth} ms={ms:.2} {label}");
+            }
+        }
+        Some(false.to_value())
+    });
 }
 
 fn timing_enabled() -> bool {
