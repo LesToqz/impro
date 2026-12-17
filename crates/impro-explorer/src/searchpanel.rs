@@ -81,6 +81,8 @@ struct NameJob {
 }
 
 struct Widgets {
+    /// The entry and its toggles, above the content or the results.
+    row: gtk::Box,
     entry: gtk::SearchEntry,
     case_button: gtk::ToggleButton,
     regex_button: gtk::ToggleButton,
@@ -221,6 +223,10 @@ impl SearchPanel {
             button.style_context().add_class("impro-search-toggle");
             row.pack_start(button, false, false, 0);
         }
+        // Visibility is the owner's call (`set_row_visible`), not `show_all`'s. Show the row
+        // and its controls first: `show_all` does nothing once `no_show_all` is set.
+        row.show_all();
+        row.set_no_show_all(true);
         self.pack_start(&row, false, false, 0);
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::None);
@@ -278,11 +284,13 @@ impl SearchPanel {
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(&tree);
         results_box.pack_start(&scroll, true, true, 0);
         stack.add_named(&results_box, "results");
         self.pack_start(&stack, true, true, 0);
         let widgets = Widgets {
+            row,
             entry,
             case_button,
             regex_button,
@@ -492,6 +500,15 @@ impl SearchPanel {
         }
         w.tree.columns_autosize();
         w.tree.queue_resize();
+    }
+
+    /// Show or hide the search row (the entry and its toggles).
+    pub fn set_row_visible(&self, visible: bool) {
+        self.w().row.set_visible(visible);
+    }
+
+    pub fn row_visible(&self) -> bool {
+        self.w().row.is_visible()
     }
 
     pub fn focus_search(&self) {

@@ -32,13 +32,38 @@ tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
 .impro-editor textview, .impro-editor textview text { background-color: {ui['bg']};
     color: {ui['editor_fg']}; caret-color: {ui['cursor']}; font-family: monospace; font-size: 11pt; }
 .impro-editor textview text selection { background-color: {ui['editor_selection']}; color: {ui['selection_fg']}; }
-.md-toggle { background: {ui['sidebar_bg']}; border: 1px solid {ui['border']};
-    border-radius: 8px; padding: 2px; }
+/* The Markdown toggle: a square in the editor's top-right corner, ruled off on its left and
+   bottom; the tab strip and the scrollbar lane close its other two sides. */
+.md-toggle { background: {ui['bg']}; border: 0 solid {ui['border']}; border-left-width: 1px;
+    border-bottom-width: 1px; border-radius: 0; padding: 0; margin: 0; }
 .md-toggle button { background: transparent; background-image: none; box-shadow: none;
-    border: 0; border-radius: 6px; -gtk-outline-radius: 6px; color: {ui['muted']};
-    padding: 4px 7px; min-height: 0; min-width: 0; margin: 0; transition: none; }
-.md-toggle button:hover { background: alpha({ui['overlay']}, .067); color: {ui['foreground']}; }
-.md-toggle button:checked { background: alpha({ui['overlay']}, .12); color: {ui['foreground']}; }
+    border: 0; border-radius: 0; -gtk-outline-radius: 0; color: {ui['foreground']};
+    padding: 0; min-height: 30px; min-width: 30px; margin: 0; transition: none; }
+.md-toggle button:hover { background: alpha({ui['overlay']}, .067); }
+.md-toggle button:active { background: alpha({ui['overlay']}, .12); }
+/* Scrollbars, which only the editor shows: classic lanes ruled off from the text by one line,
+   on the editor's own background, with a thumb in the side-panel colour edged at both ends. */
+.impro-editor-scroll > scrollbar { background: {ui['bg']}; border: 0 solid {ui['border']};
+    border-radius: 0; box-shadow: none; padding: 0; margin: 0; min-width: 0; min-height: 0; }
+.impro-editor-scroll > scrollbar.vertical { border-left-width: 1px; }
+.impro-editor-scroll > scrollbar.horizontal { border-top-width: 1px; }
+.impro-editor-scroll > scrollbar contents,
+.impro-editor-scroll > scrollbar trough { background: transparent; border: 0; border-radius: 0;
+    box-shadow: none; padding: 0; margin: 0; min-width: 0; min-height: 0; }
+.impro-editor-scroll > scrollbar.vertical slider,
+.impro-editor-scroll > scrollbar.horizontal slider { background: {ui['sidebar_bg']};
+    border: 0 solid {ui['border']}; border-radius: 0; box-shadow: none; padding: 0; margin: 0;
+    min-width: 12px; min-height: 12px; transition: none; }
+.impro-editor-scroll > scrollbar.vertical slider { border-top-width: 1px; border-bottom-width: 1px;
+    min-height: 34px; }
+.impro-editor-scroll > scrollbar.horizontal slider { border-left-width: 1px; border-right-width: 1px;
+    min-width: 34px; }
+.impro-editor-scroll > scrollbar.vertical slider:hover,
+.impro-editor-scroll > scrollbar.horizontal slider:hover { background: mix({ui['sidebar_bg']}, {ui['overlay']}, 0.04); }
+.impro-editor-scroll > scrollbar.vertical slider:active,
+.impro-editor-scroll > scrollbar.horizontal slider:active { background: mix({ui['sidebar_bg']}, {ui['overlay']}, 0.08); }
+.impro-editor-scroll > junction { background: {ui['bg']}; border: 0 solid {ui['border']};
+    border-left-width: 1px; }
 .impro-empty { color: {ui['muted']}; font-size: 16px; padding: 12px; }
 .impro-find-bar > revealer > box { background: {ui['sidebar_bg']}; border-top: 1px solid {ui['border']};
     border-bottom: 0; box-shadow: none; padding: 8px; }

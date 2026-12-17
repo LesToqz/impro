@@ -1,6 +1,6 @@
 
 headerbar.impro-titlebar, headerbar.impro-titlebar:backdrop {
-    background: {ui['sidebar_bg']}; color: {ui['titlebar_fg']}; min-height: 39px;
+    background: {ui['bg']}; color: {ui['foreground']}; min-height: 31px;
     padding: 0; margin: 0; border: 0; border-bottom: 1px solid {ui['border']}; border-radius: 0;
     box-shadow: none;
 }
@@ -15,15 +15,16 @@ headerbar.impro-titlebar:backdrop { color: {ui['muted']}; }
     border: 0; border-radius: 4px; box-shadow: none; transition: none;
 }
 .impro-titlebar menubar > menuitem:hover {
-    background: {hover}; color: {ui['titlebar_fg']}; box-shadow: none;
+    background: {hover}; color: {ui['foreground']}; box-shadow: none;
 }
 .impro-titlebar button.titlebutton,
 .impro-titlebar button.impro-settings-button {
     background: transparent; color: {ui['muted']}; border: 0; box-shadow: none;
     text-shadow: none; -gtk-icon-shadow: none; margin: 0; transition: none;
 }
+/* The window buttons fill the bar's height: flat, square, with light glyphs; close turns red. */
 .impro-titlebar button.titlebutton {
-    border-radius: 0; min-width: 40px; min-height: 39px; padding: 0;
+    border-radius: 0; min-width: 32px; min-height: 31px; padding: 0; color: {window_glyph};
 }
 .impro-titlebar button.titlebutton image { -gtk-icon-transform: none; }
 .impro-titlebar button.impro-settings-button {
@@ -31,9 +32,10 @@ headerbar.impro-titlebar:backdrop { color: {ui['muted']}; }
 }
 .impro-titlebar button.titlebutton:hover,
 .impro-titlebar button.impro-settings-button:hover { background: {hover}; color: {ui['foreground']}; }
+.impro-titlebar button.titlebutton:hover { color: {window_glyph}; }
 .impro-titlebar button.titlebutton:active,
 .impro-titlebar button.impro-settings-button:checked,
 .impro-titlebar button.impro-settings-button:active { background: {pressed}; color: {ui['foreground']}; }
 .impro-titlebar button.titlebutton.close:hover,
-.impro-titlebar button.titlebutton.close:active { background: {ui['danger']}; color: #ffffff; }
+.impro-titlebar button.titlebutton.close:active { background: {ui['close_hover']}; color: {ui['close_fg']}; }
 .impro-titlebar separator { background: transparent; min-width: 0; margin: 0; }

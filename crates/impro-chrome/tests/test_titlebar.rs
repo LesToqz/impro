@@ -15,7 +15,7 @@ impl Header {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_default_size(900, 600);
         let menu = gtk::MenuBar::new();
-        for name in ["File", "View"] {
+        for name in ["File", "View", "Notes"] {
             let item = gtk::MenuItem::with_label(name);
             let sub = gtk::Menu::new();
             sub.add(&gtk::MenuItem::with_label("Action"));
@@ -53,29 +53,61 @@ fn controls(bar: &TitleBar) -> Vec<gtk::Button> {
     bar.forall(|w| visit(w, &mut out));
     out
 }
+fn glyph(button: &gtk::Button) -> Option<String> {
+    let area = button.child()?.downcast::<gtk::DrawingArea>().ok()?;
+    impro_ui::glyphs::name_of(&area)
+}
 #[test]
-fn test_builder_matches_legacy_dark_plus_and_parses_all_themes() {
+fn test_builder_parses_all_themes() {
     run(|| {
         for t in impro_core::themes::themes() {
             let css = css(&t.ui);
             gtk::CssProvider::new()
                 .load_from_data(css.as_bytes())
                 .unwrap();
-            assert!(css.contains("min-height: 39px"));
-            assert!(css.contains("min-width: 40px"));
+            assert!(css.contains("min-height: 31px"));
+            assert!(css.contains("min-width: 32px"));
         }
     });
 }
 #[test]
-fn test_explorer_and_bottom_dock_toggles_sit_beside_view_and_right_dock() {
+fn test_bar_holds_only_the_menus_and_the_window_buttons() {
     run(|| {
         let h = Header::new();
-        let pos = |w: &gtk::Widget| w.translate_coordinates(&h.bar, 0, 0).unwrap().0;
-        assert!(pos(h.bar.explorer_button().upcast_ref()) > pos(h.menu.upcast_ref()));
-        assert!(
-            pos(h.bar.bottom_dock_button().upcast_ref()) < pos(h.bar.dock_button().upcast_ref())
+        // The centre is an empty box, so GTK shows no title there.
+        let centre = h.bar.custom_title().unwrap();
+        let centre = centre.downcast::<gtk::Box>().unwrap();
+        assert!(centre.children().is_empty());
+        let children: Vec<gtk::Widget> = h
+            .bar
+            .children()
+            .into_iter()
+            .filter(|c| c != centre.upcast_ref::<gtk::Widget>())
+            .collect();
+        assert_eq!(children.len(), 2);
+        assert!(children.contains(h.menu.upcast_ref()));
+        assert!(children.contains(h.bar.window_controls().upcast_ref()));
+        // The toggles, the cog and the title are kept for their API but not shown.
+        for widget in [
+            h.bar.settings_button().upcast::<gtk::Widget>(),
+            h.bar.dock_button().upcast(),
+            h.bar.bottom_dock_button().upcast(),
+            h.bar.explorer_button().upcast(),
+            h.bar.title_label().upcast(),
+        ] {
+            assert!(widget.parent().is_none());
+        }
+        assert!(!h.bar.shows_close_button());
+        let x = |w: &gtk::Widget| w.translate_coordinates(&h.bar, 0, 0).unwrap().0;
+        let buttons = h.bar.window_buttons();
+        assert!(x(h.menu.upcast_ref()) + h.menu.allocated_width() <= x(buttons[0].upcast_ref()));
+        assert!(x(buttons[0].upcast_ref()) < x(buttons[1].upcast_ref()));
+        assert!(x(buttons[1].upcast_ref()) < x(buttons[2].upcast_ref()));
+        // The close button ends at the bar's right edge.
+        assert_eq!(
+            x(buttons[2].upcast_ref()) + buttons[2].allocated_width(),
+            h.bar.allocated_width()
         );
-        assert!(pos(h.bar.dock_button().upcast_ref()) < pos(h.bar.settings_button().upcast_ref()));
     });
 }
 #[test]
@@ -94,28 +126,27 @@ fn test_settings_button_accessibility_and_signal() {
     });
 }
 #[test]
-fn test_settings_immediately_precedes_minimize_in_real_allocations() {
+fn test_hidden_toggles_still_emit_requests_and_sync_silently() {
     run(|| {
         let h = Header::new();
-        let b = h.bar.settings_button();
-        let x = b.translate_coordinates(&h.bar, 0, 0).unwrap().0;
-        let min_x = controls(&h.bar)
-            .iter()
-            .map(|c| c.translate_coordinates(&h.bar, 0, 0).unwrap().0)
-            .min()
-            .unwrap();
-        assert_eq!(x + b.allocated_width() + b.margin_end(), min_x);
-    });
-}
-#[test]
-fn test_settings_button_style_tracks_live_theme_switch() {
-    run(|| {
-        let h = Header::new();
-        let b = h.bar.settings_button();
-        let before = b.style_context().color(gtk::StateFlags::NORMAL);
-        theme("impro-light");
-        pump(20);
-        assert_ne!(before, b.style_context().color(gtk::StateFlags::NORMAL));
+        let count = Rc::new(Cell::new(0));
+        for signal in [
+            "dock-toggle-requested",
+            "bottom-dock-toggle-requested",
+            "explorer-toggle-requested",
+        ] {
+            let c = count.clone();
+            h.bar.connect_request(signal, move |_| c.set(c.get() + 1));
+        }
+        h.bar.set_dock_active(true);
+        h.bar.set_bottom_dock_active(true);
+        h.bar.set_explorer_active(true);
+        assert_eq!(count.get(), 0);
+        assert!(h.bar.dock_button().is_active());
+        h.bar.dock_button().clicked();
+        h.bar.bottom_dock_button().clicked();
+        h.bar.explorer_button().clicked();
+        assert_eq!(count.get(), 3);
     });
 }
 #[test]
@@ -123,7 +154,8 @@ fn test_menus_share_header_and_leave_content() {
     run(|| {
         let h = Header::new();
         assert_eq!(h.menu.parent(), Some(h.bar.clone().upcast()));
-        assert_eq!(h.menu.children().len(), 2);
+        assert_eq!(h.bar.menu_bar(), h.menu);
+        assert_eq!(h.menu.children().len(), 3);
         assert!(h.window.child().unwrap().allocated_height() > 500);
     });
 }
@@ -135,26 +167,16 @@ fn test_title_is_just_the_application_name() {
     });
 }
 #[test]
-fn test_css_parses_and_keeps_title_centered_in_compact_bar() {
-    run(|| {
-        let h = Header::new();
-        let title = h.bar.title_label();
-        let (x, _) = title.translate_coordinates(&h.bar, 0, 0).unwrap();
-        assert!((2 * x + title.allocated_width() - h.bar.allocated_width()).abs() <= 1);
-        assert_eq!(h.bar.allocated_height(), 40);
-    });
-}
-#[test]
-fn test_header_is_39_plus_divider_on_secondary_background() {
+fn test_header_is_31_plus_divider_on_the_editor_background() {
     run(|| {
         let h = Header::new();
         assert_eq!(h.bar.allocated_height(), HEADER_HEIGHT);
+        assert_eq!(HEADER_HEIGHT, 32);
         assert_eq!(
             h.bar.style_context().border(gtk::StateFlags::NORMAL).bottom,
             1
         );
-        let expected =
-            gdk::RGBA::parse(&impro_core::themes::get_theme(None).ui["sidebar_bg"]).unwrap();
+        let expected = gdk::RGBA::parse(&impro_core::themes::get_theme(None).ui["bg"]).unwrap();
         assert_eq!(
             h.bar
                 .style_context()
@@ -166,41 +188,41 @@ fn test_header_is_39_plus_divider_on_secondary_background() {
     });
 }
 #[test]
-fn test_window_buttons_are_flat_40px_with_16px_glyphs_and_overlay_hover() {
+fn test_window_buttons_are_flat_32px_with_vector_glyphs() {
     run(|| {
         let h = Header::new();
         let buttons = controls(&h.bar);
         assert_eq!(buttons.len(), 3);
-        for b in buttons {
-            assert_eq!(b.allocated_width(), 40);
-            assert_eq!(b.allocated_height(), 39);
-            let image = b.child().unwrap().downcast::<gtk::Image>().unwrap();
-            assert_eq!(image.pixel_size(), 32);
+        for (b, (class, name)) in buttons.iter().zip([
+            ("minimize", "window-minimize"),
+            ("maximize", "window-maximize"),
+            ("close", "window-close"),
+        ]) {
+            assert!(b.style_context().has_class(class));
+            assert_eq!(b.allocated_width(), WINDOW_BUTTON_WIDTH);
+            assert_eq!(b.allocated_height(), HEADER_HEIGHT - 1);
+            assert_eq!(glyph(b).as_deref(), Some(name));
+            assert!(!b.can_focus());
         }
     });
 }
 #[test]
-fn test_native_window_glyphs_stay_cog_sized_after_theme_and_decoration_changes() {
+fn test_maximize_button_shows_restore_while_the_window_is_maximized() {
     run(|| {
         let h = Header::new();
-        for id in ["impro-light", "impro-dark"] {
-            theme(id);
-            h.bar.set_decoration_layout(Some(":close"));
-            pump(30);
-            for b in controls(&h.bar) {
-                assert_eq!(
-                    b.child()
-                        .unwrap()
-                        .downcast::<gtk::Image>()
-                        .unwrap()
-                        .pixel_size(),
-                    32
-                );
+        let maximize = h.bar.window_buttons()[1].clone();
+        assert_eq!(glyph(&maximize).as_deref(), Some("window-maximize"));
+        maximize.clicked();
+        pump(200);
+        // Without a window manager (a bare test display) nothing is maximized.
+        if h.window.is_maximized() {
+            assert_eq!(glyph(&maximize).as_deref(), Some("window-restore"));
+            assert_eq!(maximize.tooltip_text().as_deref(), Some("Restore"));
+            maximize.clicked();
+            pump(200);
+            if !h.window.is_maximized() {
+                assert_eq!(glyph(&maximize).as_deref(), Some("window-maximize"));
             }
-            h.bar
-                .set_decoration_layout(Some(":minimize,maximize,close"));
-            pump(30);
-            assert_eq!(controls(&h.bar).len(), 3);
         }
     });
 }
@@ -217,7 +239,7 @@ fn test_window_controls_fit_at_minimum_window_width() {
     });
 }
 #[test]
-fn test_close_hover_is_danger_with_white_glyph() {
+fn test_close_hover_is_red_with_white_glyph() {
     run(|| {
         let h = Header::new();
         let close = controls(&h.bar)
@@ -227,16 +249,17 @@ fn test_close_hover_is_danger_with_white_glyph() {
         close.set_state_flags(gtk::StateFlags::PRELIGHT, false);
         pump(20);
         let context = close.style_context();
+        let ui = &impro_core::themes::get_theme(None).ui;
         assert_eq!(
             context
                 .style_property_for_state("background-color", gtk::StateFlags::PRELIGHT)
                 .get::<gdk::RGBA>()
                 .unwrap(),
-            gdk::RGBA::parse(&impro_core::themes::get_theme(None).ui["danger"]).unwrap()
+            gdk::RGBA::parse(&ui["close_hover"]).unwrap()
         );
         assert_eq!(
             context.color(gtk::StateFlags::PRELIGHT),
-            gdk::RGBA::parse("#ffffff").unwrap()
+            gdk::RGBA::parse(&ui["close_fg"]).unwrap()
         );
     });
 }
@@ -258,39 +281,5 @@ fn test_menubar_items_are_flat_13px_clickable_icons() {
                 (9.75 * pango::SCALE as f64) as i32
             );
         }
-    });
-}
-#[test]
-fn test_title_is_13px_semibold_muted() {
-    run(|| {
-        let h = Header::new();
-        let label = h.bar.title_label();
-        let font = label.style_context().font(gtk::StateFlags::NORMAL);
-        assert_eq!(font.size(), (9.75 * pango::SCALE as f64) as i32);
-        assert_eq!(font.weight(), pango::Weight::Semibold);
-    });
-}
-#[test]
-fn test_settings_cog_is_a_clickable_icon_with_glyph_fade() {
-    run(|| {
-        let h = Header::new();
-        let b = h.bar.settings_button();
-        assert_eq!((b.allocated_width(), b.allocated_height()), (28, 28));
-        assert!((b.child().unwrap().opacity() - 0.85).abs() < 1. / 255.);
-    });
-}
-#[test]
-fn test_settings_glyph_fade_honours_reduced_motion() {
-    run(|| {
-        let h = Header::new();
-        let b = h.bar.settings_button();
-        use glib::translate::*;
-        let mut event = gdk::Event::new(gdk::EventType::EnterNotify);
-        unsafe {
-            let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
-            (*raw).crossing.detail = gdk::NotifyType::Nonlinear.into_glib();
-        }
-        b.emit_by_name::<bool>("enter-notify-event", &[&event]);
-        assert_eq!(b.child().unwrap().opacity(), 1.);
     });
 }

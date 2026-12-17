@@ -114,6 +114,7 @@ impl ExplorerPanel {
         *imp.root.borrow_mut() = root.clone();
         self.refresh_git();
         self.rebuild_clear([root.clone()].into_iter().collect(), None);
+        self.sync_header();
         self.w().search.set_root(&root);
         self.refresh_notes();
     }

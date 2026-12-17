@@ -259,6 +259,7 @@ impl Inner {
         });
         let scroll = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.set_min_content_height(220);
         scroll.set_max_content_height(220);
         scroll.add(&choices);

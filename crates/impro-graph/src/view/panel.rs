@@ -536,7 +536,7 @@ impl Panel {
         let scroller = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scroller.set_propagate_natural_height(true);
-        scroller.set_overlay_scrolling(true);
+        impro_ui::widgets::hide_scrollbars(&scroller);
         scroller.set_min_content_width(px(PANEL_WIDTH) - 2);
         scroller.set_max_content_width(px(PANEL_WIDTH) - 2);
         scroller.set_propagate_natural_width(false);

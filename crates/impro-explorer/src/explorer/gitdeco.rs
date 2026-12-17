@@ -47,8 +47,9 @@ impl ExplorerPanel {
         cell.set_property("foreground-set", colour.is_some());
     }
 
-    /// The name colour Git status gives `path` (a folder's from the files below it), if any.
-    pub(super) fn git_colour(&self, path: &Path, is_dir: bool) -> Option<gdk::RGBA> {
+    /// The theme role of the name colour Git status gives `path` (a folder's from the files
+    /// below it), if any.
+    pub(super) fn git_role(&self, path: &Path, is_dir: bool) -> Option<&'static str> {
         let imp = self.imp();
         if !imp.git_enabled.get() || !imp.git_colors.get() {
             return None;
@@ -62,11 +63,16 @@ impl ExplorerPanel {
             };
             statuses.get(path).copied()
         }?;
-        let role = match status.kind {
+        Some(match status.kind {
             Kind::New => "git_new",
             Kind::Modified => "git_modified",
             Kind::Conflict => "git_conflict",
-        };
+        })
+    }
+
+    /// The name colour Git status gives `path` (a folder's from the files below it), if any.
+    pub(super) fn git_colour(&self, path: &Path, is_dir: bool) -> Option<gdk::RGBA> {
+        let role = self.git_role(path, is_dir)?;
         self.w()
             .tree
             .style_context()
@@ -77,6 +83,7 @@ impl ExplorerPanel {
     pub fn set_git_colors(&self, enabled: bool) {
         self.imp().git_colors.set(enabled);
         self.w().tree.queue_draw();
+        self.sync_header();
     }
 
     pub fn git_colors(&self) -> bool {
@@ -117,6 +124,7 @@ impl ExplorerPanel {
             *imp.git_snapshot.borrow_mut() = Arc::new(Snapshot::default());
             self.set_git_monitor(None);
             self.w().tree.queue_draw();
+            self.sync_header();
         }
         self.refresh_git();
     }
@@ -176,6 +184,7 @@ impl ExplorerPanel {
         self.set_git_monitor(git_dir);
         if changed {
             self.w().tree.queue_draw();
+            self.sync_header();
         }
     }
 

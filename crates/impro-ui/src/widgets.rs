@@ -1,5 +1,6 @@
 //! Reusable compact settings controls; composite handles expose widget() for GTK containers.
 use crate::{motion, scale, style};
+use glib::translate::{from_glib_borrow, from_glib_none, IntoGlib, ToGlibPtr};
 use gtk::prelude::*;
 use impro_core::{settings, themes::UiColors};
 use std::{
@@ -41,6 +42,57 @@ pub fn css(ui: &UiColors) -> String {
 }
 pub fn build_css(ui: &UiColors) -> String {
     css(ui)
+}
+// gtk-rs does not expose this signal because its rectangle argument is mutable.
+// GTK owns both pointers for the duration of the callback; no pointer escapes.
+/// Position overlay children yourself: `callback` gets each child and the rectangle GTK would
+/// use, and returns `true` after setting it. Unlike margins on an end-aligned child, which some
+/// GTK 3.24 releases apply twice, this places the child exactly.
+pub fn connect_child_position(
+    overlay: &gtk::Overlay,
+    callback: impl Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static,
+) {
+    unsafe extern "C" fn trampoline<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool>(
+        _: *mut gtk::ffi::GtkOverlay,
+        child: *mut gtk::ffi::GtkWidget,
+        rect: *mut gdk::ffi::GdkRectangle,
+        data: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        let f = &*(data as *const F);
+        let child: glib::translate::Borrowed<gtk::Widget> = from_glib_borrow(child);
+        let mut value: gdk::Rectangle = from_glib_none(rect);
+        let result = f(&child, &mut value);
+        *rect = *value.to_glib_none().0;
+        result.into_glib()
+    }
+    unsafe fn connect<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static>(
+        overlay: &gtk::Overlay,
+        f: F,
+    ) {
+        glib::signal::connect_raw(
+            overlay.as_ptr() as *mut _,
+            c"get-child-position".as_ptr(),
+            Some(std::mem::transmute::<*const (), unsafe extern "C" fn()>(
+                trampoline::<F> as *const (),
+            )),
+            Box::into_raw(Box::new(f)),
+        );
+    }
+    unsafe {
+        connect(overlay, callback);
+    }
+}
+/// Hide the scrollbars of a scrolled window. Only the editor shows scrollbars; every other
+/// pane scrolls with the wheel, the touchpad and the keyboard alone (`External` keeps the
+/// scrolling and drops the bar). A direction that never scrolls keeps `Never`, so the
+/// content still sizes the window in that direction.
+pub fn hide_scrollbars(scroll: &gtk::ScrolledWindow) {
+    let hidden = |policy| match policy {
+        gtk::PolicyType::Never => gtk::PolicyType::Never,
+        _ => gtk::PolicyType::External,
+    };
+    let (horizontal, vertical) = scroll.policy();
+    scroll.set_policy(hidden(horizontal), hidden(vertical));
 }
 macro_rules! handle {
     ($name:ident,$gtk:ty) => {

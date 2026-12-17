@@ -1,5 +1,6 @@
-//! The docked variant: the same bar packed above the window content, with no window buttons and
-//! no centred title, for windows that keep their native caption.
+//! The docked variant: the same bar packed above the window content. On Windows it stands for
+//! the native caption (which the application removes) and carries the window buttons; where
+//! the window manager keeps its caption it shows the menus alone.
 mod common;
 use common::*;
 use gtk::prelude::*;
@@ -19,7 +20,7 @@ impl Docked {
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
         window.set_default_size(900, 600);
         let menu = gtk::MenuBar::new();
-        for name in ["File", "View"] {
+        for name in ["File", "View", "Notes"] {
             let item = gtk::MenuItem::with_label(name);
             let sub = gtk::Menu::new();
             sub.add(&gtk::MenuItem::with_label("Action"));
@@ -71,28 +72,34 @@ fn window_buttons(bar: &TitleBar) -> usize {
 }
 
 #[test]
-fn test_docked_bar_has_no_window_buttons_and_no_centred_title() {
+fn test_docked_bar_carries_window_buttons_only_on_windows() {
     run(|| {
         let d = Docked::new();
         assert!(d.bar.is_docked());
         assert!(!d.bar.shows_close_button());
-        assert_eq!(window_buttons(&d.bar), 0);
-        assert!(d.bar.custom_title().is_none());
+        assert_eq!(window_buttons(&d.bar), if cfg!(windows) { 3 } else { 0 });
+        assert!(d
+            .bar
+            .custom_title()
+            .is_some_and(|c| c.allocated_width() <= 1));
         assert!(d.bar.title_label().parent().is_none());
         assert!(d.window.titlebar().is_none());
         assert!(d.bar.style_context().has_class("impro-titlebar"));
+        assert!(d.bar.style_context().has_class("impro-titlebar-docked"));
     });
 }
 
 #[test]
-fn test_default_bar_is_not_docked_and_keeps_its_window_buttons() {
+fn test_default_bar_is_not_docked_and_draws_its_own_window_buttons() {
     run(|| {
         theme("impro-dark");
         let bar = TitleBar::new(&gtk::MenuBar::new());
         assert!(!bar.is_docked());
-        assert!(bar.shows_close_button());
+        // GTK's decoration buttons stay off; impro's own three are packed instead.
+        assert!(!bar.shows_close_button());
+        assert_eq!(window_buttons(&bar), 3);
         assert_eq!(bar.title_label().text(), "impro");
-        assert!(bar.custom_title().is_some());
+        assert_ne!(bar.custom_title(), Some(bar.title_label().upcast()));
         assert!(!bar.style_context().has_class("impro-titlebar-docked"));
     });
 }
@@ -107,8 +114,7 @@ fn test_docked_bar_keeps_the_header_styling_and_height() {
             d.bar.style_context().border(gtk::StateFlags::NORMAL).bottom,
             1
         );
-        let expected =
-            gdk::RGBA::parse(&impro_core::themes::get_theme(None).ui["sidebar_bg"]).unwrap();
+        let expected = gdk::RGBA::parse(&impro_core::themes::get_theme(None).ui["bg"]).unwrap();
         assert_eq!(
             d.bar
                 .style_context()
@@ -124,32 +130,22 @@ fn test_docked_bar_keeps_the_header_styling_and_height() {
 }
 
 #[test]
-fn test_docked_controls_keep_their_order_and_the_cog_geometry() {
+fn test_docked_menus_lead_and_the_window_buttons_close_the_bar() {
     run(|| {
         let d = Docked::new();
         assert_eq!(d.menu.parent(), Some(d.bar.clone().upcast()));
-        assert_eq!(d.menu.children().len(), 2);
-        let right = |b: &gtk::Widget| d.x(b) + b.allocated_width();
-        assert!(d.x(&d.bar.explorer_button()) > d.x(&d.menu));
-        assert!(right(d.menu.upcast_ref()) <= d.x(&d.bar.explorer_button()));
-        assert!(d.x(&d.bar.bottom_dock_button()) < d.x(&d.bar.dock_button()));
-        assert!(d.x(&d.bar.dock_button()) < d.x(&d.bar.settings_button()));
-        for b in [
-            d.bar.settings_button().upcast::<gtk::Widget>(),
-            d.bar.dock_button().upcast(),
-            d.bar.bottom_dock_button().upcast(),
-            d.bar.explorer_button().upcast(),
-        ] {
-            // 28px squares; the bottom-dock glyph may round its height up by one pixel.
-            assert_eq!(b.allocated_width(), 28);
-            assert!((28..=29).contains(&b.allocated_height()));
+        assert_eq!(d.menu.children().len(), 3);
+        assert!(d.x(&d.menu) < d.bar.allocated_width() / 4);
+        if cfg!(windows) {
+            let close = d.bar.window_buttons()[2].clone();
+            assert_eq!(
+                d.x(&close) + close.allocated_width(),
+                d.bar.allocated_width()
+            );
+            assert!(d.x(&d.menu) + d.menu.allocated_width() <= d.x(&d.bar.window_controls()));
+        } else {
+            assert!(d.bar.window_controls().parent().is_none());
         }
-        // The cog is the right-most control and stays inside the bar.
-        let cog = d.bar.settings_button();
-        assert_eq!(
-            d.x(&cog) + cog.allocated_width() + cog.margin_end(),
-            d.bar.allocated_width()
-        );
     });
 }
 
@@ -161,15 +157,12 @@ fn test_docked_controls_fit_at_minimum_window_width() {
         pump(40);
         let width = d.bar.allocated_width();
         assert!(width <= 500);
-        for b in [
-            d.bar.settings_button().upcast::<gtk::Widget>(),
-            d.bar.dock_button().upcast(),
-            d.bar.bottom_dock_button().upcast(),
-            d.bar.explorer_button().upcast(),
-        ] {
-            assert!(d.x(&b) >= 0 && d.x(&b) + b.allocated_width() <= width);
+        assert!(d.x(&d.menu) >= 0 && d.x(&d.menu) + d.menu.allocated_width() <= width);
+        if cfg!(windows) {
+            for b in d.bar.window_buttons() {
+                assert!(d.x(&b) >= 0 && d.x(&b) + b.allocated_width() <= width);
+            }
         }
-        assert!(d.x(&d.bar.bottom_dock_button()) >= d.x(&d.menu) + d.menu.allocated_width());
     });
 }
 
@@ -196,12 +189,6 @@ fn test_docked_toggles_and_cog_emit_requests_and_sync_silently() {
         d.bar.bottom_dock_button().clicked();
         d.bar.explorer_button().clicked();
         assert_eq!(count.get(), 4);
-        // Keyboard activation works on a bar that is not the window's titlebar.
-        let toggle = d.bar.dock_button();
-        let before = toggle.is_active();
-        toggle.grab_focus();
-        assert!(toggle.activate());
-        poll(|| toggle.is_active() != before);
     });
 }
 
@@ -213,17 +200,10 @@ fn test_docked_menu_bar_opens_its_menu_and_follows_the_theme() {
         assert!(file.is_sensitive() && file.is_visible());
         let menu_item = file.downcast::<gtk::MenuItem>().unwrap();
         assert!(menu_item.submenu().is_some());
-        let button = d.bar.settings_button();
-        let before = button.style_context().color(gtk::StateFlags::NORMAL);
         theme("impro-light");
         pump(20);
-        assert_ne!(
-            before,
-            button.style_context().color(gtk::StateFlags::NORMAL)
-        );
         let expected =
-            gdk::RGBA::parse(&impro_core::themes::get_theme(Some("impro-light")).ui["sidebar_bg"])
-                .unwrap();
+            gdk::RGBA::parse(&impro_core::themes::get_theme(Some("impro-light")).ui["bg"]).unwrap();
         assert_eq!(
             d.bar
                 .style_context()

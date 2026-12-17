@@ -72,7 +72,7 @@ fn windows_powershell_starts_in_the_plain_path_and_runs_commands() {
         !text.contains("FileSystem::"),
         "provider path in the grid:\n{text}"
     );
-    assert_eq!(panel.header_labels(), ["Windows PowerShell 1"]);
+    assert_eq!(panel.header_labels(), ["PowerShell"]);
 
     // Commands run in that directory, and non-ASCII output arrives intact.
     let terminal = panel.panes()[0].terminal.clone().unwrap();

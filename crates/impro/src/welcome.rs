@@ -589,6 +589,7 @@ fn build(window: &MainWindow) -> Welcome {
     centered.add(&content);
     let scroller = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    impro_ui::widgets::hide_scrollbars(&scroller);
     scroller.set_shadow_type(gtk::ShadowType::None);
     class(&scroller, "impro-welcome");
     scroller.add(&centered);

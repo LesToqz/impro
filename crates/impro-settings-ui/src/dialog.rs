@@ -217,6 +217,7 @@ pub(crate) fn page_of(key: &str) -> Option<&'static str> {
 fn scrolled(child: &impl IsA<gtk::Widget>) -> (gtk::ScrolledWindow, CenteredColumn) {
     let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    impro_ui::widgets::hide_scrollbars(&scroll);
     let column = CenteredColumn::default();
     column.set_focus_vadjustment(&scroll.vadjustment());
     column.add(child);
@@ -805,6 +806,7 @@ impl Inner {
         }
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(nav.widget());
         pane.pack_start(&scroll, true, true, 0);
         root.pack_start(pane, false, false, 0);

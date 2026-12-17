@@ -64,14 +64,23 @@ impro uses compact surfaces,
 one adjustable accent colour, rounded tabs, instant hover/selection feedback and motion only
 where something moves (sliding toggles, notices, terminal panes).
 
-One top bar contains File/View menus, the title **impro**, a settings cog and the
-compact window buttons; the right-dock toggle sits beside the cog (Ctrl+Alt+`). On
-Windows the window uses the native title bar and frame instead (caption buttons,
-snapping, system menu, a caption coloured to match the theme), and the same bar of
-menus and toggles sits directly below it, so the content looks the same on both
-systems. The explorer sidebar starts 300 px wide.
-The explorer on the left has a collapsible Notes section below the file tree, with a draggable divider.
-Its Notes header button shows or hides the section; the tree stays visible above it.
+One top bar holds the File, View and Notes menus on the left and impro's own minimise,
+maximise and close buttons on the right; nothing else. Drag its empty part to move the
+window and double-click it to maximise. On Windows this bar takes the place of the native
+title bar, while the window keeps its native borders, shadow, snapping and system menu
+(Alt+Space). Settings are under File → Settings… (Ctrl+,); the docks are toggled from the
+View menu (Terminal Below, Ctrl+`; Terminal on Right, Ctrl+Alt+`; Toggle Explorer Sidebar,
+Ctrl+B). The explorer sidebar starts 300 px wide.
+
+Only the editor shows scrollbars: square lanes beside the text and along its bottom edge.
+The explorer, terminals and every other pane scroll with the wheel, the touchpad and the
+keyboard, without a scrollbar.
+
+The explorer's header names the project folder (in its Git colour) and ends with a search
+button that shows the search box. The explorer has a collapsible Notes section below the
+file tree, with a draggable divider; Notes → Show notes and Hide notes open and close it,
+and the tree stays visible above it. New File, New Folder and Refresh are in the tree's
+context menu.
 The file tree is laid out like Zed's project panel: full-width rows indented 20 px per
 level, a closed or open folder glyph instead of a disclosure triangle, a file-type glyph
 before each name, indent guides (the one of the selected entry's folder brighter), and a
@@ -194,9 +203,10 @@ web process. Closing the final page shuts down that process.
 
 ## Search in Files
 
-The search box sits at the top of the explorer, directly under the EXPLORER header.
-Press **Ctrl+Shift+F** (or View → Search in Files) to focus it: this shows the
-explorer if it is hidden and leaves terminal fullscreen first. If the editor has
+The search box sits at the top of the explorer, directly under its header, while the
+header's search button is pressed. Press **Ctrl+Shift+F** (or View → Search in Files, or
+the search button) to show and focus it: this shows the explorer if it is hidden and
+leaves terminal fullscreen first. **Esc** clears the box and hides it again. If the editor has
 a non-empty, single-line selection of at most 200 characters, it is copied into the
 box and searched at once; otherwise the previous query stays, selected.
 
@@ -250,8 +260,8 @@ not be written; click one to dismiss it.
 
 ## Settings
 
-The header-bar cog or **Ctrl+,** opens the Settings window (there is no File menu
-entry); **F1** opens it on the Hotkeys page. It is non-modal: changes apply
+File → Settings… or **Ctrl+,** opens the Settings window; **F1** opens it on the
+Hotkeys page. It is non-modal: changes apply
 immediately to open tabs, the explorer and both terminal docks, and are saved at
 once. Search the left pane to filter settings across pages; Esc clears the search,
 then closes the window.

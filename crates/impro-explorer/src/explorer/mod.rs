@@ -1,10 +1,12 @@
 //! Lazy filesystem explorer with theme-driven navigation and removal preferences.
 //!
-//! The panel is a vertical `GtkBox`: a header toolbar, then a vertical paned holding the
-//! search panel (whose idle content is the file tree) and the collapsible Notes section.
+//! The panel is a vertical `GtkBox`: a header naming the project folder (with a search button),
+//! then a vertical paned holding the search panel (whose idle content is the file tree, its
+//! root row kept out of sight under the header) and the collapsible Notes section.
 //! All disk access, Git and process work happens on the worker pool; the panel only owns
 //! GTK models and applies results in time-sliced steps.
 mod actions;
+mod clip;
 mod gitdeco;
 mod guides;
 mod nav;
@@ -24,6 +26,7 @@ pub use tree::{scan_count, scan_dir, scan_dir_folding, set_scan_counting, Entry}
 use crate::gitstatus::Snapshot;
 use crate::searchpanel::{PathTextProvider, SearchPanel};
 use crate::util;
+use clip::TopClip;
 use glib::subclass::Signal;
 use gtk::{prelude::*, subclass::prelude::*};
 use impro_core::fsops::FsOpError;
@@ -84,6 +87,12 @@ pub(crate) struct NotesWidgets {
 
 pub(crate) struct Widgets {
     pub toolbar: gtk::Box,
+    /// The project folder's name in the header.
+    pub root_label: gtk::Label,
+    /// Shows and hides the search row.
+    pub search_button: gtk::ToggleButton,
+    /// Notes toggle, New File, New Folder and Refresh. Not shown (the menus and the tree's
+    /// context menu hold these actions); kept for their handlers and tests.
     pub actions: gtk::Box,
     pub notes_button: gtk::ToggleButton,
     pub header_buttons: Vec<(&'static str, gtk::Button)>,
@@ -91,6 +100,8 @@ pub(crate) struct Widgets {
     pub tree: gtk::TreeView,
     pub text_cell: gtk::CellRendererText,
     pub scroll: gtk::ScrolledWindow,
+    /// Holds `scroll` one row higher than its box, hiding the root row (see clip.rs).
+    pub clip: TopClip,
     /// Pinned folders over the top of the tree (see sticky.rs).
     pub sticky: gtk::DrawingArea,
     pub search: SearchPanel,
@@ -339,13 +350,36 @@ impl ExplorerPanel {
 
     fn build(&self, root: &Path) {
         self.style_context().add_class("impro-explorer");
+        // The header is as tall as the editor's tab strip and ruled off below like it. It shows
+        // the project folder, whose row is the tree's root, and a button for the search row.
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         toolbar.style_context().add_class("impro-explorer-header");
-        toolbar.set_tooltip_text(Some("EXPLORER"));
         set_accessible_name(&toolbar, "EXPLORER");
+        let root_icon = impro_ui::glyphs::image("folder-open", 16);
+        root_icon
+            .style_context()
+            .add_class("impro-explorer-root-icon");
+        // The tree's 6 px between a row's glyph and its name.
+        root_icon.set_margin_end(impro_ui::scale::px(6));
+        toolbar.pack_start(&root_icon, false, false, 0);
+        let root_label = gtk::Label::new(None);
+        root_label.set_xalign(0.0);
+        root_label.set_ellipsize(pango::EllipsizeMode::End);
+        root_label.style_context().add_class("impro-explorer-root");
+        toolbar.pack_start(&root_label, true, true, 0);
+        let search_button = gtk::ToggleButton::new();
+        search_button.set_relief(gtk::ReliefStyle::None);
+        search_button.set_focus_on_click(false);
+        search_button.set_valign(gtk::Align::Center);
+        search_button.set_tooltip_text(Some("Search in files (Ctrl+Shift+F)"));
+        set_accessible_name(&search_button, "Search in files");
+        search_button
+            .style_context()
+            .add_class("impro-explorer-search-button");
+        search_button.add(&impro_ui::glyphs::image("search", 16));
+        toolbar.pack_end(&search_button, false, false, 0);
         let actions = gtk::Box::new(gtk::Orientation::Horizontal, 2);
         actions.set_halign(gtk::Align::Center);
-        toolbar.pack_start(&actions, true, true, 0);
         // This toggle controls the section below the file tree.
         let notes_button = gtk::ToggleButton::with_label("Notes");
         notes_button.set_relief(gtk::ReliefStyle::None);
@@ -365,6 +399,9 @@ impl ExplorerPanel {
             actions.pack_start(&button, false, false, 0);
             header_buttons.push((tooltip, button));
         }
+        // Not in the window, but shown, so the buttons' own visibility still reads as it did
+        // when they sat in the header (the notes feature switch hides the Notes toggle).
+        actions.show_all();
         self.pack_start(&toolbar, false, false, 0);
 
         let store = gtk::TreeStore::new(&[
@@ -418,11 +455,13 @@ impl ExplorerPanel {
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(&tree);
+        let clip = TopClip::new(&scroll);
         // Pinned folders float over the top of the tree.
         let sticky = self.build_sticky();
         let tree_area = gtk::Overlay::new();
-        tree_area.add(&scroll);
+        tree_area.add(&clip);
         tree_area.add_overlay(&sticky);
         // The search row sits directly under the header; the tree is its idle content.
         let search = SearchPanel::new(&tree_area, root);
@@ -435,8 +474,11 @@ impl ExplorerPanel {
         notes.section.set_no_show_all(true);
         notes_split.pack2(&notes.section, false, false);
         self.pack_start(&notes_split, true, true, 0);
+        search.set_row_visible(false);
         let widgets = Widgets {
             toolbar,
+            root_label,
+            search_button,
             actions,
             notes_button,
             header_buttons,
@@ -444,6 +486,7 @@ impl ExplorerPanel {
             tree,
             text_cell,
             scroll,
+            clip,
             sticky,
             search,
             notes_split,
@@ -469,6 +512,12 @@ impl ExplorerPanel {
 
     fn connect_signals(&self) {
         let w = self.w();
+        let weak = self.downgrade();
+        w.search_button.connect_toggled(move |button| {
+            if let Some(panel) = weak.upgrade() {
+                panel.show_search_row(button.is_active());
+            }
+        });
         let weak = self.downgrade();
         w.notes_button.connect_toggled(move |button| {
             if let Some(panel) = weak.upgrade() {
@@ -543,6 +592,8 @@ impl ExplorerPanel {
         w.search.connect_escaped(move |_| {
             if let Some(panel) = weak.upgrade() {
                 panel.emit_by_name::<()>("search-escaped", &[]);
+                // Escape cleared the query: the search row goes away with it.
+                panel.w().search_button.set_active(false);
             }
         });
         let weak = self.downgrade();
@@ -762,6 +813,13 @@ impl ExplorerPanel {
         }
         w.notes.cell.set_fixed_size(-1, 32.max(whole + 8));
         w.search.set_font_size(size);
+        // The root row is one row tall; the header names the folder in the tree's size.
+        w.clip.set_hidden(row);
+        let attributes = pango::AttrList::new();
+        attributes.insert(pango::AttrSize::new(
+            (size * f64::from(pango::SCALE)) as i32,
+        ));
+        w.root_label.set_attributes(Some(&attributes));
     }
 
     /// Provide live (possibly unsaved) text for a path, or `None` to read the disk.
@@ -771,7 +829,9 @@ impl ExplorerPanel {
 
     /// Focus the search entry; a given query replaces its text and runs at once.
     pub fn focus_search(&self, query: Option<&str>) {
-        let search = &self.w().search;
+        let w = self.w();
+        w.search_button.set_active(true);
+        let search = &w.search;
         search.focus_search();
         if let Some(query) = query.filter(|q| !q.is_empty()) {
             search.search_now(Some(query));
@@ -781,6 +841,55 @@ impl ExplorerPanel {
 
     pub fn clear_search(&self) {
         self.w().search.clear();
+    }
+
+    /// Show the search row under the header and put the keyboard in it, or hide it again
+    /// (dropping the query, so the tree comes back).
+    fn show_search_row(&self, visible: bool) {
+        let search = &self.w().search;
+        search.set_row_visible(visible);
+        if visible {
+            search.focus_search();
+        } else if !search.query().is_empty() {
+            search.clear();
+        }
+    }
+
+    /// Whether the search row is shown (test seam).
+    #[doc(hidden)]
+    pub fn search_row_visible(&self) -> bool {
+        self.w().search.row_visible()
+    }
+
+    /// The header: the project folder's name, in the Git colour its row would have.
+    pub(super) fn sync_header(&self) {
+        let w = self.w();
+        let root = self.root();
+        let name = root
+            .file_name()
+            .map_or_else(|| model_path(&root), util::display_name);
+        if w.root_label.text().as_str() != name {
+            w.root_label.set_text(&name);
+        }
+        let role = self.git_role(&root, true);
+        let context = w.root_label.style_context();
+        for (kind, class) in [
+            ("git_new", "git-new"),
+            ("git_modified", "git-modified"),
+            ("git_conflict", "git-conflict"),
+        ] {
+            if role == Some(kind) {
+                context.add_class(class);
+            } else {
+                context.remove_class(class);
+            }
+        }
+    }
+
+    /// The header's project folder name (test seam).
+    #[doc(hidden)]
+    pub fn header_title(&self) -> String {
+        self.w().root_label.text().to_string()
     }
 
     pub fn focus_tree(&self) {

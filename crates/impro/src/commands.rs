@@ -30,7 +30,8 @@ impl MainWindow {
         self.window.add_accel_group(&accelerators);
         let file = gtk::Menu::new();
         let view = gtk::Menu::new();
-        for (label, menu) in [("File", &file), ("View", &view)] {
+        let notes = gtk::Menu::new();
+        for (label, menu) in [("File", &file), ("View", &view), ("Notes", &notes)] {
             let item = gtk::MenuItem::with_label(label);
             item.set_submenu(Some(menu));
             self.menu_bar.append(&item);
@@ -72,6 +73,14 @@ impl MainWindow {
             ),
             (
                 &file,
+                "Settings…",
+                "Settings: Open settings",
+                |w| w.open_settings(None),
+                &["<Control>comma"],
+                true,
+            ),
+            (
+                &file,
                 "Quit",
                 "File: Quit",
                 Self::request_quit,
@@ -93,6 +102,14 @@ impl MainWindow {
                 Self::toggle_terminal_bottom,
                 &["<Control>grave"],
                 false,
+            ),
+            (
+                &view,
+                "Terminal on Right",
+                "View: Terminal on Right",
+                Self::toggle_terminal_right,
+                &["<Control><Alt>grave"],
+                true,
             ),
             (
                 &view,
@@ -156,6 +173,30 @@ impl MainWindow {
                 &["<Control><Alt>h"],
                 false,
             ),
+            (
+                &notes,
+                "New note…",
+                "Notes: New note",
+                Self::new_note,
+                &[],
+                false,
+            ),
+            (
+                &notes,
+                "Show notes",
+                "Notes: Show notes",
+                Self::show_notes,
+                &[],
+                false,
+            ),
+            (
+                &notes,
+                "Hide notes",
+                "Notes: Hide notes",
+                Self::hide_notes,
+                &[],
+                false,
+            ),
         ];
         for (menu, label, command, action, keys, hint) in entries {
             let item = gtk::MenuItem::with_label(label);
@@ -193,16 +234,6 @@ impl MainWindow {
                 "File: Open Recent",
                 Self::open_recent_folder as Action,
                 vec![],
-            ),
-            (
-                "View: Terminal on Right",
-                Self::toggle_terminal_right as Action,
-                vec!["Ctrl+Alt+`"],
-            ),
-            (
-                "Settings: Open settings",
-                |w: &Self| w.open_settings(None),
-                vec!["Ctrl+,"],
             ),
             (
                 "Settings: Show hotkeys",
@@ -243,8 +274,6 @@ impl MainWindow {
                 |w: &Self| w.editor.set_font_size(w.editor.default_font_size()),
                 vec!["Ctrl+0"],
             ),
-            ("Notes: New note", Self::new_note, vec![]),
-            ("Notes: Show notes", Self::show_notes, vec![]),
         ] {
             self.commands.borrow_mut().push(Command::new(
                 label,

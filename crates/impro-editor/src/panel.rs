@@ -228,15 +228,11 @@ impl EditorPanel {
         search_bar.add(&row);
         search_bar.connect_entry(&search_entry);
         self.pack_start(&search_bar, false, false, 0);
+        // The status pill (line, column, encoding, mode) is kept up to date but not shown: the
+        // editor runs to the bottom edge, with its scrollbar there, as in the reference design.
         let status = StatusBar::new();
+        status.widget.set_no_show_all(true);
         overlay.add_overlay(&status.widget);
-        let weak = stack.downgrade();
-        status.widget.connect_size_allocate(move |_, rect| {
-            if let Some(s) = weak.upgrade() {
-                s.set_margin_bottom(rect.height());
-            }
-        });
-        stack.set_margin_bottom(status.widget.preferred_height().1);
         let weak = self.downgrade();
         status.targets[3].set_tooltip_text(Some("Markdown: Toggle source mode (Ctrl+Shift+M)"));
         status.targets[3].connect_button_press_event(move |_, e| {

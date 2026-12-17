@@ -6,6 +6,9 @@
   --ui-font: Inter, "Segoe UI", Cantarell, system-ui, sans-serif;
   --mono-font: "JetBrains Mono", "DejaVu Sans Mono", monospace;
 }
+/* Only the editor shows scrollbars: these pages scroll with the wheel and the keyboard. */
+* { scrollbar-width: none; }
+::-webkit-scrollbar { display: none; width: 0; height: 0; }
 html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
   font: 13px/1.35 var(--ui-font); -webkit-user-select: none; user-select: none; }
 #view { position: absolute; inset: 0; overflow: hidden; }

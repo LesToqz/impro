@@ -812,15 +812,31 @@ fn test_header_icons_accessibility_and_instant_css_for_all_themes() {
             atk::prelude::AtkObjectExt::name(&w.accessible().unwrap()).map(|n| n.to_string())
         };
         assert_eq!(name(header.upcast_ref()).as_deref(), Some("EXPLORER"));
-        assert_eq!(header.tooltip_text().as_deref(), Some("EXPLORER"));
-        let actions = header.children()[0].clone().downcast::<gtk::Box>().unwrap();
-        assert_eq!(actions.halign(), gtk::Align::Center);
-        let labels: Vec<_> = actions
+        // The header names the project folder and ends with the search button; New File, New
+        // Folder and Refresh are in the tree's context menu, the notes in the Notes menu.
+        let root = f.root();
+        let folder = root.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(f.panel.header_title(), folder);
+        let search = header
             .children()
-            .iter()
-            .map(|w| name(w).unwrap())
-            .collect();
-        assert_eq!(labels, ["Notes", "New File", "New Folder", "Refresh"]);
+            .last()
+            .unwrap()
+            .clone()
+            .downcast::<gtk::ToggleButton>()
+            .unwrap();
+        assert_eq!(
+            name(search.upcast_ref()).as_deref(),
+            Some("Search in files")
+        );
+        assert!(!f.panel.search_row_visible());
+        search.set_active(true);
+        assert!(f.panel.search_row_visible());
+        search.set_active(false);
+        assert!(!f.panel.search_row_visible());
+        for label in ["New File", "New Folder", "Refresh"] {
+            let button = f.panel.header_button(label).unwrap();
+            assert!(!button.is_ancestor(&header));
+        }
         for theme in themes::themes() {
             let css = impro_ui::style::build_css(theme);
             impro_ui::style::create_provider(&css).unwrap_or_else(|e| panic!("{}: {e}", theme.id));
@@ -1111,7 +1127,12 @@ fn test_notes_section_keeps_tree_and_lists_markdown_notes() {
             atk::prelude::AtkObjectExt::name(&new_file.accessible().unwrap()).as_deref(),
             Some("New File")
         );
-        assert!(f.panel.header_button("New Folder").unwrap().is_visible());
+        // The header holds the project folder and search; New Folder is in the context menu.
+        assert!(!f
+            .panel
+            .header_button("New Folder")
+            .unwrap()
+            .is_ancestor(&f.panel));
         std::fs::create_dir_all(notes_folder(&f)).unwrap();
         for name in ["b note.md", "A.md", "skip.txt"] {
             std::fs::write(notes_folder(&f).join(name), "x").unwrap();
@@ -1345,13 +1366,14 @@ fn test_sticky_folders_pin_the_parents_of_the_first_visible_row() {
         let top =
             adjustment.value() + f64::from(tree.background_area(Some(&path), Some(&column)).y());
         let panel = f.panel.clone();
-        let (root, folder) = (f.root(), many.clone());
+        let folder = many.clone();
         let scroll = adjustment.clone();
         pump_until("pinned folders", move || {
             if (scroll.value() - top).abs() > 1.0 {
                 scroll.set_value(top);
             }
-            panel.sticky_folders() == vec![root.clone(), folder.clone()]
+            // The header stands for the root: only the folder is pinned.
+            panel.sticky_folders() == vec![folder.clone()]
         });
         // Back at the top nothing is pinned.
         adjustment.set_value(0.0);

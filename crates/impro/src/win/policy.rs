@@ -116,17 +116,19 @@ pub struct CaptionStyle {
     pub border: Option<u32>,
 }
 
-/// The docked bar paints `sidebar_bg` with `titlebar_fg` text and a `border` rule
-/// (see titlebar.css), so the caption must use exactly those keys to meet it seamlessly.
+/// The docked bar paints `bg` with `foreground` text and a `border` rule (see titlebar.css).
+/// The native caption itself is removed (see `hit_test`), but these colours still reach the
+/// system menu, the window border and the first frame before the caption goes, so they use
+/// exactly the bar's keys.
 pub fn caption_style(ui: &UiColors) -> CaptionStyle {
     let color = |key: &str| ui.get(key).map(String::as_str);
-    let caption = color("sidebar_bg");
+    let caption = color("bg");
     CaptionStyle {
         // Whichever of white and black glyphs contrasts better with the caption colour.
         dark: caption
             .is_none_or(|c| themes::contrast("#ffffff", c) >= themes::contrast("#000000", c)),
         caption: caption.and_then(colorref),
-        text: color("titlebar_fg").and_then(colorref),
+        text: color("foreground").and_then(colorref),
         border: color("border").and_then(colorref),
     }
 }
@@ -195,9 +197,125 @@ pub fn fit_default_size(preferred: (i32, i32), work_area: Option<(i32, i32)>) ->
     )
 }
 
+/// A rectangle in client pixels of the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// The bar that stands in for the native caption: its height from the top of the client area
+/// and the parts of it that take clicks themselves (the menus and the window buttons).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CaptionLayout {
+    pub height: i32,
+    pub controls: Vec<Rect>,
+}
+
+/// What a point of the client area stands for, once the native caption is gone: the window's
+/// top resize edge (and its corners), the caption that moves the window, or ordinary content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Client,
+    Caption,
+    Top,
+    TopLeft,
+    TopRight,
+}
+
+/// Hit-test client point (`x`, `y`) of a window `width` pixels wide. The top `border` pixels
+/// resize the window, as the native frame's top edge did (not while maximised); the rest of the
+/// bar moves it, except over its controls.
+pub fn hit_test(
+    x: i32,
+    y: i32,
+    width: i32,
+    layout: &CaptionLayout,
+    border: i32,
+    maximized: bool,
+) -> Hit {
+    if y < 0 {
+        return Hit::Client;
+    }
+    if !maximized && y < border {
+        return if x < 2 * border {
+            Hit::TopLeft
+        } else if x >= width - 2 * border {
+            Hit::TopRight
+        } else {
+            Hit::Top
+        };
+    }
+    if y < layout.height && !layout.controls.iter().any(|rect| rect.contains(x, y)) {
+        return Hit::Caption;
+    }
+    Hit::Client
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn bar() -> CaptionLayout {
+        CaptionLayout {
+            height: 32,
+            controls: vec![
+                Rect {
+                    x: 6,
+                    y: 4,
+                    width: 150,
+                    height: 24,
+                },
+                Rect {
+                    x: 904,
+                    y: 0,
+                    width: 96,
+                    height: 31,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_bar_moves_the_window_except_over_its_menus_and_buttons() {
+        let layout = bar();
+        assert_eq!(hit_test(500, 16, 1000, &layout, 8, false), Hit::Caption);
+        assert_eq!(hit_test(40, 16, 1000, &layout, 8, false), Hit::Client);
+        assert_eq!(hit_test(990, 16, 1000, &layout, 8, false), Hit::Client);
+        // Below the bar is content.
+        assert_eq!(hit_test(500, 32, 1000, &layout, 8, false), Hit::Client);
+        assert_eq!(hit_test(500, 400, 1000, &layout, 8, false), Hit::Client);
+        // Points above the client area (the frame) are not the bar's.
+        assert_eq!(hit_test(500, -1, 1000, &layout, 8, false), Hit::Client);
+    }
+
+    #[test]
+    fn the_top_edge_resizes_unless_maximised() {
+        let layout = bar();
+        assert_eq!(hit_test(500, 0, 1000, &layout, 8, false), Hit::Top);
+        assert_eq!(hit_test(500, 7, 1000, &layout, 8, false), Hit::Top);
+        assert_eq!(hit_test(3, 2, 1000, &layout, 8, false), Hit::TopLeft);
+        assert_eq!(hit_test(995, 2, 1000, &layout, 8, false), Hit::TopRight);
+        // Over the close button the edge still resizes, as the native caption's did.
+        assert_eq!(hit_test(990, 2, 1000, &layout, 8, false), Hit::TopRight);
+        // Maximised, the top pixels belong to the bar and its buttons.
+        assert_eq!(hit_test(500, 0, 1000, &layout, 8, true), Hit::Caption);
+        assert_eq!(hit_test(990, 0, 1000, &layout, 8, true), Hit::Client);
+    }
+
+    #[test]
+    fn an_empty_layout_leaves_everything_to_the_content() {
+        let layout = CaptionLayout::default();
+        assert_eq!(hit_test(500, 16, 1000, &layout, 8, true), Hit::Client);
+    }
 
     #[test]
     fn docked_on_windows_always_and_elsewhere_only_for_the_debug_switch() {
@@ -316,8 +434,8 @@ mod tests {
         for theme in themes::themes() {
             let style = caption_style(&theme.ui);
             let id = &theme.id;
-            assert_eq!(style.caption, colorref(&theme.ui["sidebar_bg"]), "{id}");
-            assert_eq!(style.text, colorref(&theme.ui["titlebar_fg"]), "{id}");
+            assert_eq!(style.caption, colorref(&theme.ui["bg"]), "{id}");
+            assert_eq!(style.text, colorref(&theme.ui["foreground"]), "{id}");
             assert_eq!(style.border, colorref(&theme.ui["border"]), "{id}");
             assert!(style.caption.is_some() && style.text.is_some() && style.border.is_some());
             // Light glyphs exactly for the themes the catalogue calls dark.

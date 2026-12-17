@@ -22,7 +22,7 @@ fn test_label_numbering_and_shell_name() {
         for (shell, kind, expected) in [
             ("bash", "terminal", "bash3"),
             ("zsh", "terminal", "zsh3"),
-            ("", "graph", "Graph view"),
+            ("", "graph", "Graph View"),
             ("", "gitgraph", "Git graph"),
         ] {
             let h = PaneHeader::new(shell, kind);

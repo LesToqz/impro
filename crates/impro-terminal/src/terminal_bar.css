@@ -7,7 +7,7 @@
 .impro-pane-handle:focus .impro-terminal-sep {{ background: {ui['accent']}; }}
 .impro-vte {{ padding: 8px; }}
 .impro-terminal-header {{ background: {ui['sidebar_bg']}; color: {ui['muted']}; border: 0;
-    border-bottom: 1px solid {ui['border']}; box-shadow: none; min-height: 29px; padding: 0 4px 0 0; }}
+    border-bottom: 1px solid {ui['border']}; box-shadow: none; min-height: 31px; padding: 0 4px 0 0; }}
 .impro-terminal-header.corner {{ padding-right: 34px; }}
 .impro-terminal-header.active {{ color: {ui['foreground']}; }}
 .impro-terminal-header button, .impro-terminal-add {{ background: transparent; color: {ui['muted']};

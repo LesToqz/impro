@@ -208,6 +208,7 @@ impl Prompt {
         frame.pack_start(&entry, false, false, 0);
         let scroller = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroller);
         scroller.set_propagate_natural_height(true);
         scroller.style_context().add_class("impro-prompt-scroller");
         let list = gtk::ListBox::new();

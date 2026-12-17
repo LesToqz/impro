@@ -173,7 +173,7 @@ sit behind seams chosen with `cfg`:
 | Concern | Linux | Windows |
 | --- | --- | --- |
 | Terminal (`impro-vte`) | `unix.rs`: safe wrapper over libvte-2.91 (`impro-vte-sys`) | `windows/`: ConPTY pseudo console (`conpty.rs`), a terminal emulator (`emu/`) and a GTK widget (`widget.rs`) behind the same `Terminal`/`Pty` API |
-| Window frame | CSD `GtkHeaderBar` set with `set_titlebar` (menus, toggles, title and window buttons in one bar) | Native frame; the same bar is docked at the top of the content (`TitleBar::new_docked`, no window buttons, no title) and `win/` colours the caption through DWM |
+| Window frame | CSD `GtkHeaderBar` set with `set_titlebar` (menus and impro's window buttons in one bar) | Native frame without its caption; the same bar is docked at the top of the content (`TitleBar::new_docked`) and `win/` removes the caption and makes the bar act as one |
 | Git pages (`impro-gitviews`) | `gitviews.rs`: WebKitGTK hosts | `gitviews_windows.rs`: WebView2 host, with `windows_policy.rs` (navigation policy), `windows_diag.rs` (diagnostics) and `notice.rs` (fallback page when WebView2 is unavailable) |
 
 The page assets, protocol and Git data code are shared. `impro-vte` also has a

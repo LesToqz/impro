@@ -285,7 +285,7 @@ impl ExplorerPanel {
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         scroll.style_context().add_class("impro-notes-scroll");
-        scroll.set_overlay_scrolling(true);
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(&tree);
         let stack = gtk::Stack::new();
         stack.add_named(&scroll, "list");

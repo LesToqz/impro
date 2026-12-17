@@ -6,14 +6,27 @@
 @define-color impro_git_modified {ui['git_modified']};
 @define-color impro_git_conflict {ui['git_conflict']};
 @define-color impro_explorer_icon {ui['muted']};
-@define-color impro_indent_guide alpha({ui['foreground']}, 0.12);
+@define-color impro_indent_guide alpha({ui['foreground']}, 0.16);
 @define-color impro_indent_guide_active alpha({ui['foreground']}, 0.36);
 @define-color impro_explorer_focus alpha({ui['accent']}, 0.8);
 @define-color impro_explorer_sticky_bg {ui['sidebar_bg']};
 @define-color impro_explorer_sticky_hover alpha({ui['overlay']}, 0.045);
 .impro-explorer, .impro-explorer viewport, .impro-explorer scrolledwindow,
 .impro-explorer treeview {{ background: {ui['sidebar_bg']}; color: {ui['foreground']}; }}
-.impro-explorer-header {{ background: {ui['sidebar_bg']}; min-height: 24px; padding: 8px; }}
+.impro-explorer-clip {{ background: {ui['sidebar_bg']}; }}
+/* The header: as tall as the editor's tab strip (32 px with its rule), the project folder at
+   the tree's icon and name columns, and the search button at the right. */
+.impro-explorer-header {{ background: {ui['sidebar_bg']}; min-height: 31px; padding: 0 4px 0 7px;
+    border-bottom: 1px solid {ui['border']}; }}
+.impro-explorer-header .impro-explorer-root-icon {{ color: {ui['muted']}; }}
+.impro-explorer-root {{ color: {ui['foreground']}; }}
+.impro-explorer-root.git-new {{ color: {ui['git_new']}; }}
+.impro-explorer-root.git-modified {{ color: {ui['git_modified']}; }}
+.impro-explorer-root.git-conflict {{ color: {ui['git_conflict']}; }}
+.impro-explorer-header button.impro-explorer-search-button {{ min-height: 24px; min-width: 24px;
+    padding: 0; margin: 0; color: {ui['foreground']}; }}
+.impro-explorer-header button.impro-explorer-search-button:checked {{
+    background: alpha({ui['overlay']}, 0.12); color: {ui['foreground']}; }}
 .impro-explorer-header button {{ background: transparent; border: 0; border-radius: 4px;
     box-shadow: none; color: {ui['muted']}; min-height: 16px; min-width: 16px; padding: 4px 6px; }}
 .impro-explorer-header button:checked {{ background: alpha({ui['overlay']}, 0.12); color: {ui['foreground']}; }}

@@ -140,14 +140,20 @@ impl MainWindow {
         sidebar.pack2(&dock, true, false);
         sidebar.set_position(px(300));
         let menu_bar = gtk::MenuBar::new();
-        // Docked (Windows): the native caption stays and the bar sits above the overlay host, so
-        // overlays keep the geometry they have under the client-side header bar.
+        // Docked (Windows): the bar sits above the overlay host, so overlays keep the geometry
+        // they have under the client-side header bar, and it replaces the native caption.
         let docked = crate::win::policy::docked_titlebar();
         let titlebar = if docked {
-            // The native caption is outside the client area, so the docked bar takes its height
-            // from the workspace; grow the window by it to keep the workspace at 1200x750.
+            // The docked bar takes its height from the workspace; grow the window by it to
+            // keep the workspace at 1200x750.
             window.set_default_size(px(1200), px(750 + impro_chrome::HEADER_HEIGHT));
-            TitleBar::new_docked(&menu_bar)
+            let bar = TitleBar::new_docked(&menu_bar);
+            crate::win::install_caption(
+                &window,
+                bar.upcast_ref(),
+                vec![bar.menu_bar().upcast(), bar.window_controls().upcast()],
+            );
+            bar
         } else {
             TitleBar::new(&menu_bar)
         };
@@ -501,6 +507,10 @@ impl MainWindow {
         self.restore_terminal_fullscreen();
         Self::set_visible(&self.explorer, true);
         self.explorer.focus_notes();
+    }
+    /// Notes → Hide notes: close the explorer's notes section (Show notes opens it again).
+    pub fn hide_notes(&self) {
+        self.explorer.show_notes_section(false);
     }
     pub fn new_note(&self) {
         if !self.require_feature("notes") || !self.require_feature("explorer") {

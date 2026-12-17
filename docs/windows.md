@@ -78,16 +78,19 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
 
 ## Behaviour as a Windows application
 
-- **Window frame.** The main window uses the native Windows title bar and frame, so
-  the caption buttons, resize borders, snapping, the system menu (`Alt+Space`) and
-  the caption icon are the system's. The bar with the File/View menus and the dock
-  toggles is part of the window content, directly under the caption, with the same
-  styling as on Linux. The caption reads `<folder> - impro`.
-- **Colours.** The caption follows the theme. On Windows 10 (1809 and newer) it is a
-  dark or light caption to match the theme's brightness. On Windows 11 (build 22000
-  and newer) the caption, text and border colours are also set to the theme's bar
-  colours so the caption and the bar form one surface, and the corners are rounded.
-  Anything the running Windows does not support is skipped without an error.
+- **Window frame.** The main window keeps the native Windows frame (resize borders,
+  shadow, rounded corners, snapping, the system menu on `Alt+Space` or a right click on
+  the bar) but not its caption: `crates/impro/src/win` subclasses the window, gives the
+  caption's rows to the client area (`WM_NCCALCSIZE`) and answers `WM_NCHITTEST` so that
+  impro's bar acts as the caption. That bar holds the File/View/Notes menus and impro's
+  own minimise, maximise/restore and close buttons; its empty part moves the window,
+  a double click maximises it, and its top edge resizes it as the native caption's did.
+  Windows 11's Snap Layouts pop-up on the maximise button is not offered (Win+Z still
+  works). The window title, shown in the taskbar, reads `<folder> - impro`.
+- **Colours.** The frame follows the theme. On Windows 10 (1809 and newer) it is dark or
+  light to match the theme's brightness. On Windows 11 (build 22000 and newer) the border
+  colour is set to the theme's and the corners are rounded. Anything the running Windows
+  does not support is skipped without an error.
 - **Taskbar.** The process and the shortcuts share the AppUserModelID
   `dev.impro.impro`, so a pinned shortcut and the running window group together.
 - **First run.** With no `settings.json` yet, impro starts in a light theme when
@@ -108,7 +111,7 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   150 percent) to every pixel length in its style sheets, to icon images, to the default window
   and sidebar size, to the start page and Settings layout, and to the graph controls panel (its
   width, switches and icon buttons; at a fixed 100 percent width the larger title ran under the
-  panel's buttons). Interface glyphs (dock toggles, the settings cog, explorer and tab icons)
+  panel's buttons). Interface glyphs (window buttons, explorer and tab icons)
   are drawn as vectors at the scaled size, so they need no icon theme. At 200 percent and above GDK
   scales the window itself and impro's own factor is 1. `IMPRO_UI_SCALE` overrides the factor
   (`1` turns it off). The factor is read once at startup.
@@ -120,8 +123,8 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   prompt as `PS Microsoft.PowerShell.Core\FileSystem::\\?\C:\...` there. Paths the application
   shows and stores use the plain form too, except paths longer than `MAX_PATH` or with names
   Win32 would reinterpret (`CON`, a trailing dot), which keep the prefix. Terminal tabs are
-  named the way Windows names its shells: `PowerShell 1` (PowerShell 7), `Windows PowerShell
-  1`, `Command Prompt 1`.
+  named plainly after the shell, `PowerShell` (PowerShell 7 or Windows PowerShell) or
+  `Command Prompt`, and numbered from the second pane on (`PowerShell 2`).
 
 The default window is 1200 x 790 pixels of client area. Windows only trims an oversized
 window to a little more than the screen, so on a small or heavily scaled display it
@@ -168,7 +171,7 @@ cause is not confirmed in this documentation.
 
 | Part | Location |
 | --- | --- |
-| Native window frame (DWM caption colours, taskbar identity, first-run theme and reduce-motion from the system) | `crates/impro/src/win` (pure decisions in `policy.rs`, OS calls in `sys.rs` and `frame.rs`), docked bar in `crates/impro-chrome/src/titlebar.rs` |
+| Native window frame (caption removal and hit-testing, DWM colours, taskbar identity, first-run theme and reduce-motion from the system) | `crates/impro/src/win` (pure decisions in `policy.rs`, OS calls in `sys.rs` and `frame.rs`), docked bar in `crates/impro-chrome/src/titlebar.rs` |
 | Launch resolution, recent folders, start page | `crates/impro/src/launch.rs`, `crates/impro/src/welcome.rs` |
 | ConPTY terminal (pseudo console plus a terminal emulator and GTK widget) | `crates/impro-vte/src/windows`, `crates/impro-vte/src/emu` |
 | WebView2 Git pages | `crates/impro-gitviews/src/gitviews_windows.rs` (navigation policy `windows_policy.rs`, diagnostics `windows_diag.rs`) |

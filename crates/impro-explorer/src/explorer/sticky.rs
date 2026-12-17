@@ -4,7 +4,9 @@
 //! with it. A click on a pinned folder scrolls the tree back to that folder.
 //!
 //! The rows are painted on a drawing area laid over the tree's scrolled window, from the same
-//! glyphs, text and indent guides as the tree.
+//! glyphs, text and indent guides as the tree. The root folder is never pinned: the panel
+//! header shows it, and its row is kept out of sight above the visible part of the tree
+//! (see clip.rs), so the visible top is one row below the top of the tree's own view.
 use super::*;
 use gtk::cairo;
 
@@ -216,16 +218,20 @@ impl ExplorerPanel {
             folders.push(parent.clone());
         }
         folders.reverse();
-        if folders.is_empty() {
-            return empty;
-        }
-        let drift = if drifting {
+        // Positions below are in the tree's view, whose top row (the root's place) is hidden:
+        // counting the root there keeps them right for the visible rows under it.
+        let drift = if drifting && !folders.is_empty() {
             let area = tree.background_area(Some(&anchor_path), Some(&column));
             let bottom = area.y() + area.height();
             (bottom - height * folders.len() as i32).min(0)
         } else {
             0
         };
+        // The header stands for the root.
+        folders.retain(|path| path.depth() > 1);
+        if folders.is_empty() {
+            return empty;
+        }
         let rows = folders
             .into_iter()
             .filter_map(|path| {
@@ -291,7 +297,8 @@ impl ExplorerPanel {
         let adjustment = w.scroll.vadjustment();
         let area = w.tree.background_area(Some(&path), Some(&column));
         let top = adjustment.value() + f64::from(area.y());
-        let value = top - f64::from(height * index as i32) - 1.0;
+        // `index` pinned rows sit above it, and the hidden root row above those.
+        let value = top - f64::from(height * (index as i32 + 1)) - 1.0;
         let max = adjustment.upper() - adjustment.page_size();
         adjustment.set_value(value.clamp(adjustment.lower(), max.max(adjustment.lower())));
     }

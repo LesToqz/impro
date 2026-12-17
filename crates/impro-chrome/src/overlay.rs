@@ -1,6 +1,5 @@
 //! Transparent prompt catcher and top-right, bounded notice stack.
 use crate::{prompt::SHADOW_MARGINS, prompt_geometry, Prompt};
-use glib::translate::*;
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -163,7 +162,7 @@ impl OverlayHost {
             .catcher
             .connect_scroll_event(|_, _| glib::Propagation::Stop);
         let weak = Rc::downgrade(&this.0);
-        connect_position(&this.0.widget, move |child, rect| {
+        impro_ui::widgets::connect_child_position(&this.0.widget, move |child, rect| {
             weak.upgrade()
                 .is_some_and(|inner| OverlayHost(inner).position(child, rect))
         });
@@ -532,42 +531,6 @@ impl OverlayHost {
             y += (h + NOTICE_GAP) as f64 * (1. - n.collapse());
         }
         false
-    }
-}
-// gtk-rs does not expose this signal because its rectangle argument is mutable.
-// GTK owns both pointers for the duration of the callback; no pointer escapes.
-fn connect_position(
-    overlay: &gtk::Overlay,
-    callback: impl Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static,
-) {
-    unsafe extern "C" fn trampoline<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool>(
-        _: *mut gtk::ffi::GtkOverlay,
-        child: *mut gtk::ffi::GtkWidget,
-        rect: *mut gdk::ffi::GdkRectangle,
-        data: glib::ffi::gpointer,
-    ) -> glib::ffi::gboolean {
-        let f = &*(data as *const F);
-        let child: Borrowed<gtk::Widget> = from_glib_borrow(child);
-        let mut value: gdk::Rectangle = from_glib_none(rect);
-        let result = f(&child, &mut value);
-        *rect = *value.to_glib_none().0;
-        result.into_glib()
-    }
-    unsafe fn connect<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static>(
-        overlay: &gtk::Overlay,
-        f: F,
-    ) {
-        glib::signal::connect_raw(
-            overlay.as_ptr() as *mut _,
-            c"get-child-position".as_ptr(),
-            Some(std::mem::transmute::<*const (), unsafe extern "C" fn()>(
-                trampoline::<F> as *const (),
-            )),
-            Box::into_raw(Box::new(f)),
-        );
-    }
-    unsafe {
-        connect(overlay, callback);
     }
 }
 pub fn css(ui: &impro_core::themes::UiColors) -> String {
