@@ -8,8 +8,10 @@
 //!
 //! Everything that decides is a pure function over injected values, so Windows rules run
 //! in unit tests on any host. The small persisted state (`state.json` next to
-//! `settings.json`) lives here too; it never touches the settings schema.
+//! `settings.json`) lives here too, with what the updater remembers; it never touches the
+//! settings schema.
 use impro_core::{identity, platform};
+use impro_update::Remembered;
 use serde_json::{json, Value};
 use std::{
     cell::RefCell,
@@ -270,11 +272,12 @@ pub fn folder_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// Persisted launch state: the last used folder and a short most-recent-first list.
+/// Persisted state: the last used folder, a short most-recent-first list, and the updater's memory.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct State {
     pub last_folder: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
+    pub updates: Remembered,
 }
 
 impl State {
@@ -306,9 +309,19 @@ impl State {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
         };
+        let updates = map.get("updates");
         let mut state = Self {
             last_folder: map.get("last_folder").and_then(path),
             recent: Vec::new(),
+            updates: Remembered {
+                checked: updates
+                    .and_then(|u| u["checked"].as_i64())
+                    .unwrap_or_default(),
+                found: updates
+                    .and_then(|u| u["found"].as_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            },
         };
         for entry in map
             .get("recent")
@@ -356,6 +369,7 @@ impl State {
             "version": 1,
             "last_folder": self.last_folder.as_ref().and_then(text),
             "recent": self.recent.iter().filter_map(text).collect::<Vec<_>>(),
+            "updates": {"checked": self.updates.checked, "found": self.updates.found},
         })
     }
 
@@ -516,15 +530,42 @@ fn notify() {
     });
 }
 
-/// Read-modify-write `state.json`; a failure (read-only profile, full disk) is ignored.
-fn persist(path: &Path, folder: Option<&Path>) -> State {
+/// Read-modify-write `state.json`: `change` returns whether there is something to write. A failure
+/// (read-only profile, full disk) is ignored.
+fn rewrite(path: &Path, change: impl FnOnce(&mut State) -> bool) -> State {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut state = State::load_from(path);
-    if let Some(folder) = folder {
-        state.record(folder);
+    if change(&mut state) {
         let _ = state.save_to(path);
     }
     state
+}
+
+fn persist(path: &Path, folder: Option<&Path>) -> State {
+    rewrite(path, |state| {
+        if let Some(folder) = folder {
+            state.record(folder);
+        }
+        folder.is_some()
+    })
+}
+
+/// What the updater remembered when impro started.
+pub fn updates() -> Remembered {
+    SHARED.with(|s| s.borrow().state.updates.clone())
+}
+
+/// What the updater remembers now, in any window. Reads a file: not for GTK's thread.
+pub fn load_updates() -> Remembered {
+    rewrite(&State::path(), |_| false).updates
+}
+
+/// Keep what the updater remembers. Writes a file: not for GTK's thread.
+pub fn save_updates(updates: &Remembered) {
+    rewrite(&State::path(), |state| {
+        state.updates = updates.clone();
+        true
+    });
 }
 
 fn spawn_persist(folder: Option<PathBuf>, check_missing: bool) {
@@ -1270,6 +1311,40 @@ mod tests {
         fs::remove_file(&path).unwrap();
         persist(&path, None);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn folders_and_updates_are_kept_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let folder = if cfg!(windows) { r"C:\mine" } else { "/mine" };
+        let updates = Remembered {
+            checked: 1_800_000_000_000,
+            found: "1.0.1".into(),
+        };
+        let kept = updates.clone();
+        rewrite(&path, |state| {
+            state.updates = kept;
+            true
+        });
+        // Another window records its folder, and then the updater looks again.
+        let state = persist(&path, Some(Path::new(folder)));
+        assert_eq!(state.updates, updates);
+        let state = rewrite(&path, |state| {
+            state.updates.found.clear();
+            true
+        });
+        assert_eq!(state.last_folder, Some(p(folder)));
+        assert_eq!(State::load_from(&path), state);
+        // Text and numbers of another kind count as nothing remembered.
+        for bytes in [
+            &br#"{"updates": 5}"#[..],
+            br#"{"updates": {"checked": "now", "found": 1}}"#,
+            br#"{"updates": {"checked": 1.5}}"#,
+            br#"{"updates": null}"#,
+        ] {
+            assert_eq!(State::parse(bytes), State::default());
+        }
     }
 
     #[test]

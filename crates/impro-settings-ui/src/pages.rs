@@ -1142,6 +1142,14 @@ impl Inner {
                     ..Default::default()
                 },
             ),
+            self.toggle(
+                "update_check",
+                "Check for updates daily",
+                "Asks GitHub (api.github.com) once a day for a newer version; the icon beside the \
+                 window buttons lights up when there is one. Sends nothing about you and downloads \
+                 nothing by itself.",
+                &["update upgrade new release download internet"],
+            ),
             file_row,
             SettingRow::new(
                 "Licenses",

@@ -622,6 +622,7 @@ dependencies = [
  "impro-settings-ui",
  "impro-terminal",
  "impro-ui",
+ "impro-update",
  "impro-vte",
  "javascriptcore-rs",
  "serde_json",
@@ -807,6 +808,22 @@ dependencies = [
  "impro-core",
  "pango",
  "serde_json",
+]
+
+[[package]]
+name = "impro-update"
+version = "1.0.0-rc2"
+dependencies = [
+ "gio",
+ "glib",
+ "gtk",
+ "impro-core",
+ "impro-ui",
+ "pango",
+ "serde_json",
+ "soup3",
+ "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

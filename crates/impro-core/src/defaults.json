@@ -44,5 +44,6 @@
   "terminal_cursor": "block",
   "terminal_blink": true,
   "terminal_scrollback": 10000,
-  "terminal_autostart": true
+  "terminal_autostart": true,
+  "update_check": true
 }

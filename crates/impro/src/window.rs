@@ -64,6 +64,8 @@ pub struct WindowWidgets {
     pub(crate) quitting: Cell<bool>,
     pub(crate) allocation_us: Cell<u128>,
     pub(crate) startup_shell_pending: Cell<bool>,
+    /// None in tests and tools, which do not look for updates (see `crate::updates`).
+    pub(crate) updates: RefCell<Option<Rc<crate::updates::Updates>>>,
 }
 
 impl Deref for MainWindow {
@@ -151,7 +153,11 @@ impl MainWindow {
             crate::win::install_caption(
                 window.upcast_ref(),
                 bar.upcast_ref(),
-                vec![bar.menu_bar().upcast(), bar.window_controls().upcast()],
+                vec![
+                    bar.menu_bar().upcast(),
+                    bar.update_button().upcast(),
+                    bar.window_controls().upcast(),
+                ],
             );
             bar
         } else {
@@ -211,6 +217,7 @@ impl MainWindow {
             quitting: Cell::new(false),
             allocation_us: Cell::new(0),
             startup_shell_pending: Cell::new(false),
+            updates: RefCell::new(None),
         }));
         trace("skeleton");
         this.build_commands();
@@ -779,6 +786,7 @@ impl MainWindow {
         if self.closed.replace(true) {
             return;
         }
+        self.stop_updates();
         if let Some(source) = self.palette_cache_idle.borrow_mut().take() {
             source.remove();
         }

@@ -212,7 +212,7 @@ pub(crate) fn page_of(key: &str) -> Option<&'static str> {
         | "confirm_delete"
         | "delete_mode"
         | "ignored_folders" => "files",
-        "settings_file" => "about",
+        "settings_file" | "update_check" => "about",
         _ => return None,
     })
 }

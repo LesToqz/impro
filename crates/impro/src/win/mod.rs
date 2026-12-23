@@ -48,6 +48,17 @@ pub fn refresh_frame(window: &gtk::Window) {
     let _ = window;
 }
 
+/// The native handle of a realized window, for a program to open in front of it; 0 off Windows.
+pub fn native_handle(window: &gtk::Window) -> isize {
+    #[cfg(windows)]
+    return sys::hwnd(window).map_or(0, |handle| handle as isize);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        0
+    }
+}
+
 /// `AppsUseLightTheme` of the current user: `Some(true)` when apps should be light.
 pub fn system_apps_use_light_theme() -> Option<bool> {
     #[cfg(windows)]

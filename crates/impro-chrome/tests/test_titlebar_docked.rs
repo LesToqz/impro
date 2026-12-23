@@ -167,6 +167,25 @@ fn test_docked_controls_fit_at_minimum_window_width() {
 }
 
 #[test]
+fn test_docked_update_icon_leaves_room_for_the_window_buttons() {
+    run(|| {
+        let d = Docked::new();
+        d.bar.show_update(None);
+        d.window.resize(500, 400);
+        pump(40);
+        let update = d.bar.update_button();
+        let right = d.x(&update) + update.allocated_width();
+        if cfg!(windows) {
+            assert_eq!(right, d.x(&d.bar.window_controls()));
+        } else {
+            assert_eq!(right, d.bar.allocated_width());
+        }
+        assert!(d.x(&d.menu) + d.menu.allocated_width() <= d.x(&update));
+        assert_eq!(d.bar.allocated_height(), HEADER_HEIGHT);
+    });
+}
+
+#[test]
 fn test_docked_toggles_and_cog_emit_requests_and_sync_silently() {
     run(|| {
         let d = Docked::new();

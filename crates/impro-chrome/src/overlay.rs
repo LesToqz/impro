@@ -1,4 +1,4 @@
-//! Transparent prompt catcher and top-right, bounded notice stack.
+//! Transparent prompt catcher, top-right, bounded notice stack, and the popup of a bar button.
 use crate::{prompt_geometry, Prompt};
 use gtk::prelude::*;
 use std::{
@@ -106,12 +106,23 @@ impl Drop for NoticeInner {
     }
 }
 type PromptCallback = Rc<dyn Fn(&Prompt)>;
+/// The popup that is open.
+struct Popup {
+    widget: gtk::Widget,
+    anchor: glib::WeakRef<gtk::Widget>,
+    /// Had the keyboard before the popup was opened.
+    previous: Option<glib::WeakRef<gtk::Widget>>,
+    /// Sees every press in the window.
+    presses: Option<gtk::GestureMultiPress>,
+}
 struct Inner {
     widget: gtk::Overlay,
     catcher: gtk::EventBox,
     prompt: RefCell<Option<Prompt>>,
     cached_prompt: RefCell<Option<Prompt>>,
     previous: RefCell<Option<glib::WeakRef<gtk::Widget>>>,
+    popup: RefCell<Option<Popup>>,
+    popup_hidden: RefCell<Vec<Rc<dyn Fn()>>>,
     notices: RefCell<Vec<Notice>>,
     shown: RefCell<Vec<PromptCallback>>,
     hidden: RefCell<Vec<PromptCallback>>,
@@ -140,6 +151,8 @@ impl OverlayHost {
             prompt: RefCell::new(None),
             cached_prompt: RefCell::new(None),
             previous: RefCell::new(None),
+            popup: RefCell::new(None),
+            popup_hidden: RefCell::new(vec![]),
             notices: RefCell::new(vec![]),
             shown: RefCell::new(vec![]),
             hidden: RefCell::new(vec![]),
@@ -164,6 +177,7 @@ impl OverlayHost {
             if let Some(inner) = weak.upgrade() {
                 let host = OverlayHost(inner);
                 host.hide_prompt();
+                host.hide_popup();
                 host.clear_notices();
             }
         });
@@ -221,6 +235,7 @@ impl OverlayHost {
     }
 
     pub fn show_prompt(&self, prompt: &Prompt) {
+        self.hide_popup();
         if self.prompt().is_some_and(|p| p.widget() == prompt.widget()) {
             prompt.focus_input();
             return;
@@ -320,6 +335,98 @@ impl OverlayHost {
     }
     pub fn connect_prompt_hidden(&self, callback: impl Fn(&Prompt) + 'static) {
         self.0.hidden.borrow_mut().push(Rc::new(callback));
+    }
+    /// The popup that is open.
+    pub fn popup(&self) -> Option<gtk::Widget> {
+        self.0.popup.borrow().as_ref().map(|p| p.widget.clone())
+    }
+    /// Open `popup` at the top of the content, its right edge under that of `anchor`, a button of
+    /// the bar above. It stays while the person works in it, and until `hide_popup`: a press anywhere
+    /// else in the window calls that too, and still does what it would have done. A press on
+    /// `anchor` is left to the button. The keyboard stays where it is.
+    pub fn show_popup(&self, popup: &impl IsA<gtk::Widget>, anchor: &impl IsA<gtk::Widget>) {
+        self.hide_prompt();
+        self.hide_popup();
+        let popup = popup.upcast_ref::<gtk::Widget>();
+        let window = self
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok());
+        let presses = window.as_ref().map(|window| {
+            let presses = gtk::GestureMultiPress::new(window);
+            presses.set_propagation_phase(gtk::PropagationPhase::Capture);
+            presses.set_button(0);
+            let weak = Rc::downgrade(&self.0);
+            presses.connect_pressed(move |_, _, x, y| {
+                if let Some(inner) = weak.upgrade() {
+                    OverlayHost(inner).pressed(x, y);
+                }
+            });
+            presses
+        });
+        *self.0.popup.borrow_mut() = Some(Popup {
+            widget: popup.clone(),
+            anchor: anchor.upcast_ref::<gtk::Widget>().downgrade(),
+            previous: window
+                .and_then(|w| GtkWindowExt::focused_widget(&w))
+                .map(|w| w.downgrade()),
+            presses,
+        });
+        self.add_overlay(popup);
+        for n in self.all_notices() {
+            self.reorder_overlay(n.widget(), -1);
+        }
+        raise_above_native(popup);
+        popup.show();
+    }
+    /// Close the popup; false when none was open.
+    pub fn hide_popup(&self) -> bool {
+        let Some(popup) = self.0.popup.borrow_mut().take() else {
+            return false;
+        };
+        let focused = popup
+            .widget
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok())
+            .and_then(|w| GtkWindowExt::focused_widget(&w))
+            .is_some_and(|w| w == popup.widget || w.is_ancestor(&popup.widget));
+        if popup.widget.parent().as_ref() == Some(self.widget().upcast_ref()) {
+            self.remove(&popup.widget);
+        }
+        if focused {
+            let previous = popup.previous.and_then(|w| w.upgrade());
+            if let Some(w) = previous.filter(|w| w.is_mapped() && w.is_sensitive()) {
+                w.grab_focus();
+            }
+        }
+        // This may run in a handler of the gesture itself.
+        glib::idle_add_local_once(move || drop(popup.presses));
+        let callbacks = self.0.popup_hidden.borrow().clone();
+        for f in callbacks {
+            f();
+        }
+        true
+    }
+    pub fn connect_popup_hidden(&self, callback: impl Fn() + 'static) {
+        self.0.popup_hidden.borrow_mut().push(Rc::new(callback));
+    }
+    /// A press at a point of the window.
+    fn pressed(&self, x: f64, y: f64) {
+        let inside = |widget: &gtk::Widget| {
+            let origin = widget
+                .toplevel()
+                .and_then(|window| widget.translate_coordinates(&window, 0, 0));
+            origin.is_some_and(|(left, top)| {
+                let (x, y) = (x - f64::from(left), y - f64::from(top));
+                (0.0..f64::from(widget.allocated_width())).contains(&x)
+                    && (0.0..f64::from(widget.allocated_height())).contains(&y)
+            })
+        };
+        let elsewhere = self.0.popup.borrow().as_ref().is_some_and(|popup| {
+            !inside(&popup.widget) && !popup.anchor.upgrade().is_some_and(|w| inside(&w))
+        });
+        if elsewhere {
+            self.hide_popup();
+        }
     }
     fn all_notices(&self) -> Vec<Notice> {
         self.0.notices.borrow().clone()
@@ -495,6 +602,23 @@ impl OverlayHost {
             *rect = gdk::Rectangle::new(x, y, w, min.max(natural.min(max_h)));
             return true;
         }
+        let anchor = self
+            .0
+            .popup
+            .borrow()
+            .as_ref()
+            .filter(|popup| popup.widget == *child)
+            .map(|popup| popup.anchor.upgrade());
+        if let Some(anchor) = anchor {
+            let right = anchor
+                .and_then(|w| w.translate_coordinates(self.widget(), w.allocated_width(), 0))
+                .map_or(width, |(x, _)| x);
+            let (min, natural) = child.preferred_width();
+            let w = natural.min(width).max(min);
+            let h = child.preferred_height_for_width(w).1;
+            *rect = gdk::Rectangle::new((right - w).max(0), 0, w, h);
+            return true;
+        }
         let mut y = NOTICE_PADDING as f64;
         let mut index = 0;
         loop {
@@ -518,6 +642,22 @@ impl OverlayHost {
         false
     }
 }
+/// On Windows the Git pages are native child windows, which cover whatever GTK draws in the main
+/// window and take its clicks. A native window of its own, on top of theirs, spares a popup that.
+fn raise_above_native(popup: &gtk::Widget) {
+    #[cfg(windows)]
+    if let Some(window) = popup.parent_window() {
+        window.ensure_native();
+        // GDK activates a window that accepts the focus instead of raising it, which leaves a child
+        // window where it was made: at the bottom.
+        window.set_accept_focus(false);
+        window.raise();
+        window.set_accept_focus(true);
+    }
+    #[cfg(not(windows))]
+    let _ = popup;
+}
+
 pub fn css(ui: &impro_core::themes::UiColors) -> String {
     impro_ui::render_css(include_str!("overlay.css"), ui)
 }

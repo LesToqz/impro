@@ -74,9 +74,15 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   `Win+R`, then `impro` works without a `PATH` entry; and impro in the "Open with"
   list for common text and source files. impro never becomes the default program for
   any file type.
+- **Update:** click the update icon beside the minimise button ([manual](MANUAL.md#updates)), or
+  run a newer installer over the installed version. Both keep your settings and the tasks chosen
+  before. Versions up to 1.0.0-rc2 have no such icon: install the next one over them by hand once.
+  The icon's downloads are in `%LOCALAPPDATA%\impro\updates`; the daily look removes an installer
+  once its version runs. A portable copy is not replaced: the installer installs impro beside it.
 - **Uninstall:** Settings, Apps, or `unins000.exe` in the install directory. The
   uninstaller removes the files, shortcuts, registry entries above and the `PATH` entry.
-  Settings and recent folders under `%APPDATA%\impro` are not touched.
+  Settings and recent folders under `%APPDATA%\impro`, and downloads and caches under
+  `%LOCALAPPDATA%\impro`, are not touched.
 - **Portable:** unzip and run `impro.exe [path ...]`. Settings are stored per user as described under Settings; the font cache is
   created by the GTK stack.
 
@@ -86,8 +92,8 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   shadow, snapping, the system menu on `Alt+Space` or a right click on
   the bar) but not its caption: `crates/impro/src/win` subclasses the window, gives the
   caption's rows to the client area (`WM_NCCALCSIZE`) and answers `WM_NCHITTEST` so that
-  impro's bar acts as the caption. That bar holds the File/View/Notes menus and impro's
-  own minimise, maximise/restore and close buttons; its empty part moves the window,
+  impro's bar acts as the caption. That bar holds the File/View/Notes menus, the update icon and
+  impro's own minimise, maximise/restore and close buttons; its empty part moves the window,
   a double click maximises it, and its top edge resizes it as the native caption's did.
   Windows 11's Snap Layouts pop-up on the maximise button is not offered (Win+Z still
   works). The window title, shown in the taskbar, reads `<folder> - impro`. The Settings
@@ -168,8 +174,8 @@ cause is not confirmed in this documentation.
 
 `%APPDATA%\impro\settings.json` (the roaming profile; the fallback is
 `%USERPROFILE%\AppData\Roaming`). On Linux the file is under `XDG_CONFIG_HOME` or
-`~/.config`. The format is identical. The last folder and the recent folders are in
-`state.json` next to it.
+`~/.config`. The format is identical. The last folder, the recent folders and what the last look
+for updates found are in `state.json` next to it.
 
 ## Where the Windows-specific code lives
 
@@ -179,6 +185,8 @@ cause is not confirmed in this documentation.
 | Launch resolution, recent folders, start page | `crates/impro/src/launch.rs`, `crates/impro/src/welcome.rs` |
 | ConPTY terminal (pseudo console plus a terminal emulator and GTK widget) | `crates/impro-vte/src/windows`, `crates/impro-vte/src/emu` |
 | WebView2 Git pages | `crates/impro-gitviews/src/gitviews_windows.rs` (navigation policy `windows_policy.rs`, diagnostics `windows_diag.rs`) |
+| Updates: HTTPS through WinHTTP, starting the installer, opening the browser | `crates/impro-update/src/platform/windows.rs` |
+| Popup of the update icon above the WebView2 pages, which are native child windows | `OverlayHost::show_popup` in `crates/impro-chrome/src/overlay.rs` |
 | Executable resources (icon, version info, manifest) | `crates/impro/build.rs`, `crates/impro/windows/` |
 | Platform directories, plain-path `canonicalize`, default font families, process spawning, executable lookup | `crates/impro-core/src/{platform,process,exec}.rs` |
 | Display scaling (style sheet pixels, icon images, sizes in code) | `crates/impro-ui/src/scale.rs` |
@@ -196,6 +204,7 @@ See [Architecture](ARCHITECTURE.md#platform-backends) for the seams.
 | `IMPRO_GIT_DIAG=1` | Echo the Git page diagnostics timeline to stderr (also used by the test harness). |
 | `IMPRO_QA_TIMING=1` | Print startup phases and `first-paint-ms` (with the screenshot helper). |
 | `IMPRO_QA_SCREENSHOT=path.png` | Capture the first complete paint to a PNG and exit. |
+| `IMPRO_UPDATE_VERSION=1.0.0-rc1` | Debug builds only: the version the updater takes for the running one, to try an update with the releases on GitHub. |
 | `IMPRO_UI_SCALE` | Interface scale factor, 0.5 to 4 (`1` turns impro's own scaling off). Default: the Windows display scale. With `IMPRO_QA_TIMING=1` the chosen factor is printed (`impro: ui-scale=...`). |
 
 `impro.exe` is a GUI-subsystem program; it re-attaches to the parent console for
@@ -242,6 +251,8 @@ See [Architecture](ARCHITECTURE.md#platform-backends) for the seams.
 | Notice appears although WebView2 is installed | `IMPRO_GIT_PAGES=notice` is set in the environment. |
 | Git graph empty or git features unavailable | Install Git for Windows and restart impro so it sees the new `PATH`. |
 | Terminal opens the wrong shell | Set the shell in the settings, otherwise the order is PowerShell 7, Windows PowerShell, `cmd.exe`. |
+| The update icon says that GitHub did not answer | No internet connection, or a proxy or firewall blocks `api.github.com`. impro uses the Windows proxy settings. Try again, or download the installer from the [releases](https://github.com/LesToqz/impro/releases). |
+| "Windows could not start the installer" | Smart App Control and similar policies block unsigned installers. The installer is in `%LOCALAPPDATA%\impro\updates`. |
 | Slow first start | One-time font cache; later starts are faster (see First launch). |
 | impro opens the wrong folder from a shortcut | A shortcut that starts in your user profile, the install directory or the Windows directory reopens the last folder you used. Start `impro.exe C:\path\to\folder` (or use "Open folder in impro") to choose a folder explicitly. |
 | "Open with impro" does nothing | Needs the build that accepts file arguments (`impro [path ...]`); older builds reject a file path and exit with status 2. |

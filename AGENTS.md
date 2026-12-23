@@ -22,6 +22,7 @@ See `README.md` for install and usage.
 | `impro-gitviews` | Read-only Git history pages |
 | `impro-terminal`, `impro-vte` | Terminal: VTE 2.91 on Linux, ConPTY on Windows |
 | `impro-settings-ui` | Settings dialog |
+| `impro-update` | In-app updates from the GitHub releases and the popup of the update icon |
 
 Other folders: `packaging/` (Linux `.desktop`, metainfo, Debian files,
 `install.sh`; `packaging/windows/` for the Windows installer and portable zip),
@@ -88,6 +89,14 @@ Resource notes for agents:
   feat|fix|test|docs|refactor|chore.
 - Commit with the GitHub noreply email configured for this repo; GitHub rejects
   pushes that expose a private address.
+
+## Releases and in-app updates
+- Installed copies find updates by this repository's address, the tag `v<version>` and the file name
+  `impro-<version>-x64-setup.exe`. Never change one of them, and never put another installer under a
+  published version. The steps are in `docs/packaging.md`, "Publishing a release"; publish only when
+  the user asks for it.
+- The rules for the updater's code are in `docs/ARCHITECTURE.md`, "Updates". Its tests use canned
+  answers, never the network.
 
 ## Licensing
 - Impro is MIT. Do not copy code from other projects without checking its

@@ -10,6 +10,9 @@ pub const NOTES_DIR: &str = ".impro/Notes";
 pub const REDUCE_MOTION_ENV: &str = "IMPRO_REDUCE_MOTION";
 /// Debug builds only: `1` docks the menu/toggle bar inside the window (the Windows layout) on any platform.
 pub const DOCKED_TITLEBAR_ENV: &str = "IMPRO_DOCKED_TITLEBAR";
+/// Debug builds only: the version the updater takes for the running one, to try an update with the
+/// releases on GitHub.
+pub const UPDATE_VERSION_ENV: &str = "IMPRO_UPDATE_VERSION";
 pub const QA_SCREENSHOT_ENV: &str = "IMPRO_QA_SCREENSHOT";
 pub const GRAPH_QA_ENV: &str = "IMPRO_GRAPH_QA";
 pub const ENV_PREFIX: &str = "IMPRO_";

@@ -11,7 +11,9 @@
 //!   `settings_button`, `dock_button`, `bottom_dock_button`, `explorer_button` and
 //!   `title_label` expose GTK widgets. `set_dock_active`, `set_bottom_dock_active`
 //!   and `set_explorer_active` synchronize active state without emitting requests.
-//!   All normal HeaderBar/Widget APIs remain available.
+//!   All normal HeaderBar/Widget APIs remain available. `show_update(offered)` shows the
+//!   update icon beside the window buttons, `update_button` is that icon and
+//!   `set_update_open` joins it to its popup.
 //! - [`titled_bar`] is the same bar for another window, with its name in place of
 //!   the menus. [`frame_dialog`] gives a GTK dialog that bar, with Close alone, and
 //!   the flat look. [`bar_menu`] prepares the menu of a menu bar item.
@@ -20,12 +22,14 @@
 //!   focus restoration. `cache_prompt(&Prompt)` pre-realises one hidden prompt
 //!   after the host window is realised and retains it across opens.
 //!   `connect_prompt_shown` and `connect_prompt_hidden` receive
-//!   the prompt. `notify(text, timeout_ms, level)` returns `Result<Notice, String>`;
-//!   `notify_default(text, level)` uses the shared hold duration. Use zero for sticky
-//!   notices and info, success,
-//!   warning or error for the level. `notices`, `dismiss` and `clear_notices` manage
-//!   the bounded stack. `Notice` exposes `text`, `level`, `label`, `box_widget`,
-//!   `offset`, `collapse`, `leaving`, `timer_active`, `stop_timer` and `widget`.
+//!   the prompt. `show_popup(&widget, &anchor)` opens one popup under a button of the bar,
+//!   `hide_popup()`, a press elsewhere or a prompt closes it, `popup()` is the open one and
+//!   `connect_popup_hidden` tells when it closes. `notify(text, timeout_ms, level)` returns
+//!   `Result<Notice, String>`; `notify_default(text, level)` uses the shared hold duration. Use
+//!   zero for sticky notices and info, success, warning or error for the level. `notices`,
+//!   `dismiss` and `clear_notices` manage the bounded stack. `Notice` exposes `text`, `level`,
+//!   `label`, `box_widget`, `offset`, `collapse`, `leaving`, `timer_active`, `stop_timer` and
+//!   `widget`.
 //! - [`Command::new`] takes a label, callback and shortcut strings. Public `id`
 //!   defaults to the label; `label`, `callback` and `hotkey` remain accessible.
 //!   [`CommandPalette::new`] takes a command provider, reloaded on every open.

@@ -64,8 +64,9 @@ impro is drawn as flat boxes: square corners, thin dividing lines and one adjust
 colour, without shadows. Hover and selection feedback is instant, and motion is used only
 where something moves (sliding toggles, notices, terminal panes).
 
-One top bar holds the File, View and Notes menus on the left and impro's own minimise,
-maximise and close buttons on the right; nothing else. Drag its empty part to move the
+One top bar holds the File, View and Notes menus on the left, and the update icon
+([Updates](#updates)) beside impro's own minimise, maximise and close buttons on the right;
+nothing else. Drag its empty part to move the
 window and double-click it to maximise. On Windows this bar takes the place of the native
 title bar, while the window keeps its native borders, shadow, snapping and system menu
 (Alt+Space). The Settings window and the dialogs have the same bar, with their name in it.
@@ -251,7 +252,7 @@ matching (matched letters are bold); **Up/Down** move, **Enter** chooses.
   recently active and open files come first. Enter opens the file in the editor.
 - **Command Palette** — **Ctrl+Shift+P** (View → Command Palette…). Every File and
   View menu action plus Open settings, Show hotkeys, Next theme, Toggle Markdown
-  preview and editor zoom in/out/reset, each with its shortcut.
+  preview, Check for updates and editor zoom in/out/reset, each with its shortcut.
   Recently run commands are listed first.
 
 Ctrl+P, Ctrl+O and F1 are left to a focused terminal (readline, vim, mc and htop
@@ -273,7 +274,8 @@ off dims its remaining settings. Notes includes live Markdown preview, slash com
 toolbar and sorting. Terminal includes a shell override and a per-dock pane limit
 (default 6, range 1–8), counting terminals, graph and Git graph panes together.
 Graph view includes display preferences; Git graph includes orientation, history
-limits, branch visibility and timestamp formatting.
+limits, branch visibility and timestamp formatting. About names the running version and
+switches the daily look for a newer one ([Updates](#updates)).
 
 | Key | Default | Values / bounds |
 | --- | --- | --- |
@@ -323,6 +325,7 @@ limits, branch visibility and timestamp formatting.
 | `terminal_blink` | `true` | boolean |
 | `terminal_scrollback` | `10000` | 1000–100000 |
 | `terminal_autostart` | `true` | boolean |
+| `update_check` | `true` | boolean |
 
 Graph display, forces, filters, groups and zoom are stored in the `graph` object;
 see [Graph view](graph-view.md). The embedded defaults and validation rules
@@ -338,6 +341,40 @@ Ctrl+0 returns to and what new sessions start with.
 
 **Reduce motion** (or `IMPRO_REDUCE_MOTION=1`, or GTK's *enable animations* turned
 off) makes toggles, notices and terminal pane changes instant.
+
+## Updates
+
+The icon beside the minimise button is for updates. While it shows two arrows in a circle, no
+newer version is known: click it to look for one now. The box below it then says that you are
+up to date, with the version you have, or offers the newer one. **What's new** opens the newest
+version's page on GitHub in the browser, and **Try again** looks once more. A click on the icon,
+on the cross or anywhere else in the window closes the box, and so does **Esc** unless a terminal
+has the keyboard. From the keyboard, **Updates: Check for updates** in the Command Palette opens
+it.
+
+impro also looks by itself, at most once a day: shortly after it starts, and when you come back
+to a window that stayed open. When there is a newer version, the icon turns into a download arrow
+in the accent colour and stays so until that version is installed.
+
+Either way impro asks GitHub (`api.github.com`). The question holds nothing about you or your
+files; GitHub sees the internet address it comes from, as any website does. **Check for updates
+daily** in Settings → About switches the daily look off; a click on the icon still works. Without
+an internet connection the daily look says nothing and is made up for later; a click says that it
+did not work. When impro last looked, and what it found, is kept in `state.json`.
+
+To update on Windows, click the lit icon:
+
+1. The box names the new version. **What's new** tells what is in it.
+2. **Update now** downloads the installer (about 20 MB) and shows the progress; **Cancel** stops
+   it. You can close the box and go on working: a notice says when the installer is there. It is
+   kept only when its size and SHA-256 are the ones GitHub gives for the release.
+3. Save your files and click **Start installer**.
+4. When the installer is open, close impro and go on in the installer. Then open impro again. If
+   you closed the installer before it was done, click the icon and start it again: it is not
+   downloaded a second time.
+
+Nothing is downloaded or installed until you say so. On Linux there is no installer to start: the
+box opens the release's page, which says how to get the new version.
 
 ## Markdown live preview
 
@@ -438,7 +475,7 @@ These are app bindings; GTK text editing and shell bindings also apply.
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo (editor) |
 | Ctrl+F | Find in the current file (editor); Enter finds next match |
 | Ctrl+Shift+M | Toggle Markdown live preview / source (`.md`, `.markdown` tabs) |
-| Esc | Close the Quick Switcher / Command Palette; in the explorer search box or results: clear the query, back to the editor |
+| Esc | Close the Quick Switcher / Command Palette / update box; in the explorer search box or results: clear the query, back to the editor |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous editor tab |
 | Ctrl+PageDown / Ctrl+PageUp | Next / previous editor tab |
 | Ctrl+/ | Toggle line comments (Python, shell, TOML, YAML, conf) |

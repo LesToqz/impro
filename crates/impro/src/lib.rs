@@ -8,6 +8,7 @@ pub mod launch;
 mod preferences;
 mod startup_icons;
 pub mod style;
+pub mod updates;
 mod views;
 pub mod welcome;
 pub mod win;

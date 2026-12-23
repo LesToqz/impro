@@ -14,8 +14,8 @@ their source SVGs and are licensed under the same terms as those SVGs.
 ## Icon path data in code
 
 `crates/impro-ui/src/glyphs.rs` draws the interface glyphs (panel toggles, the settings
-cog, the Markdown preview/code buttons, the tab close button and the file and folder
-glyphs of the explorer) with cairo from SVG path data. The glyphs marked "Lucide" in that
+cog, the Markdown preview/code buttons, the tab close button, the update icon and the file
+and folder glyphs of the explorer) with cairo from SVG path data. The glyphs marked "Lucide" in that
 file follow the path data of the Lucide icon set:
 
 > ISC License

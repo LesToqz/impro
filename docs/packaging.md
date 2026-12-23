@@ -39,7 +39,7 @@ scripts. Control data comes from `packaging/debian/control.in`; the licence file
 `ldd` closure): each soname is resolved with `ldd`, mapped with `dpkg -S`, and the
 `t64` renames use an explicit table with `new | old` alternatives (for example
 `libgtk-3-0t64 | libgtk-3-0`). GTK, GLib, ATK, Pango, Cairo, gdk-pixbuf, WebKitGTK
-4.1, JavaScriptCore, VTE 2.91 and libgcc/libc are covered that way. Four packages are
+4.1, JavaScriptCore, libsoup 3, VTE 2.91 and libgcc/libc are covered that way. Four packages are
 added because they are needed at run time but not linked: `librsvg2-common`,
 `adwaita-icon-theme`, `gsettings-desktop-schemas`, `shared-mime-info`.
 `Recommends: git`. No version constraints are written, deliberately looser than
@@ -159,3 +159,55 @@ The 1.0.0-rc2 installer was built with these steps on Windows 11 (build 26300) w
 portable zip has not been built this way yet.
 
 Unit tests that run on Linux: `python3 -m unittest discover -s packaging/windows -p 'test_*.py' -v`.
+
+## Publishing a release
+
+Installed copies of impro (from the version after 1.0.0-rc2 on) ask GitHub once a day for the
+latest release and show an icon when that is newer (`crates/impro-update`). There is no server of
+our own: publishing the release is what offers it to everyone. A release is offered only when all
+of this is true, and nothing is said when it is not:
+
+- it is published, neither a draft nor marked as a pre-release, and GitHub names it as the latest;
+- its tag is `v<version>`, and the version is higher than the one that asks. Numbers are compared
+  one by one (1.10.0 follows 1.9.2), and a release follows its candidates: 1.0.0-rc2, 1.0.0-rc3,
+  1.0.0-rc10, 1.0.0. The words `alpha`, `beta` and `rc` with a number are understood, nothing else;
+- on Windows, it has the installer as a file named exactly `impro-<version>-x64-setup.exe`, and
+  GitHub's API gives that file's size and SHA-256 (GitHub works both out when it is uploaded).
+
+The repository's address, the tag and the file name are a contract with every installed copy: change
+one, and the versions out there no longer find updates.
+
+1. **Version.** Raise it in `Cargo.toml` (`[workspace.package]`), above every version before, and
+   add it to `packaging/dev.impro.impro.metainfo.xml`. Whoever runs a version is never offered the
+   same one again, so another installer must not go under a published number.
+2. **Test and build** as [above](#building-a-package-locally), install it over the version before
+   and try it. Note the hash: `Get-FileHash dist\out\impro-<version>-x64-setup.exe`.
+3. **Tag** the commit as `v<version>` and push the tag.
+4. **Draft the release** with the installer. "What's new" in impro opens this page, so its text is
+   what users read there.
+
+   ```powershell
+   gh release create v<version> dist\out\impro-<version>-x64-setup.exe dist\out\SHA256SUMS.txt --repo LesToqz/impro --verify-tag --draft --title "Impro <version>" --notes-file <text>.md
+   ```
+
+5. **Publish it** as the latest release, only once the installer is attached. This holds for release
+   candidates too: marked as a pre-release, one is offered to nobody.
+
+   ```powershell
+   gh release edit v<version> --repo LesToqz/impro --draft=false --prerelease=false --latest
+   ```
+
+6. **Check what impro sees.** This must print the tag, `false`, `false`, the installer's name, its
+   size, and `sha256:` with the hash from step 2.
+
+   ```powershell
+   gh api repos/LesToqz/impro/releases/latest --jq '.tag_name, .draft, .prerelease, (.assets[] | .name, .size, .digest)'
+   ```
+
+   Then click the update icon of the version before. A debug build takes any version for its own
+   (`IMPRO_UPDATE_VERSION=1.0.0-rc1`), so it can try the download without an old copy.
+7. **Links.** The website and the README name a version, its installer and its SHA-256.
+
+**Taking a release back:** `gh release edit v<version> --repo LesToqz/impro --prerelease` makes the
+one before it the latest again, and the icon goes away with the next daily look. Whoever has
+installed it keeps it until there is a higher version, so publish the correction under a new number.

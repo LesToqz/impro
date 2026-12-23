@@ -20,6 +20,7 @@ impro-settings-ui = { path = "../impro-settings-ui" }
 impro-markdown = { path = "../impro-markdown" }
 impro-terminal = { path = "../impro-terminal" }
 impro-graph = { path = "../impro-graph" }
+impro-update = { path = "../impro-update" }
 serde_json.workspace = true
 
 [target.'cfg(unix)'.dependencies]

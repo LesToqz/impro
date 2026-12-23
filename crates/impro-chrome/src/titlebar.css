@@ -21,6 +21,7 @@ headerbar.impro-titlebar:backdrop { color: {ui['muted']}; }
     box-shadow: none;
 }
 .impro-titlebar button.titlebutton,
+.impro-titlebar button.impro-update-button,
 .impro-titlebar button.impro-settings-button {
     background: transparent; color: {ui['muted']}; border: 0; box-shadow: none;
     text-shadow: none; -gtk-icon-shadow: none; margin: 0; transition: none;
@@ -33,12 +34,29 @@ headerbar.impro-titlebar:backdrop { color: {ui['muted']}; }
 .impro-titlebar button.impro-settings-button {
     min-width: 16px; min-height: 16px; padding: 6px;
 }
+/* The update icon is one of them, until there is a newer version: then it is lit. While its popup is
+   open it looks like an open menu's item: in the popup's colour, ruled off left and right. */
+.impro-titlebar button.impro-update-button {
+    min-width: 30px; min-height: 31px; padding: 0; color: {window_glyph};
+    border-style: solid; border-color: transparent; border-width: 0 1px;
+}
 .impro-titlebar button.titlebutton:hover,
+.impro-titlebar button.impro-update-button:hover,
 .impro-titlebar button.impro-settings-button:hover { background: {hover}; color: {ui['foreground']}; }
-.impro-titlebar button.titlebutton:hover { color: {window_glyph}; }
+.impro-titlebar button.titlebutton:hover,
+.impro-titlebar button.impro-update-button:hover { color: {window_glyph}; }
 .impro-titlebar button.titlebutton:active,
+.impro-titlebar button.impro-update-button:active,
 .impro-titlebar button.impro-settings-button:checked,
 .impro-titlebar button.impro-settings-button:active { background: {pressed}; color: {ui['foreground']}; }
+.impro-titlebar button.impro-update-button.impro-lit,
+.impro-titlebar button.impro-update-button.impro-lit:hover,
+.impro-titlebar button.impro-update-button.impro-lit:active { color: {ui['accent_text']}; }
+.impro-titlebar button.impro-update-button.impro-open,
+.impro-titlebar button.impro-update-button.impro-open:hover,
+.impro-titlebar button.impro-update-button.impro-open:active {
+    background: {ui['sidebar_bg']}; border-color: {ui['border']};
+}
 .impro-titlebar button.titlebutton.close:hover,
 .impro-titlebar button.titlebutton.close:active { background: {ui['close_hover']}; color: {ui['close_fg']}; }
 .impro-titlebar separator { background: transparent; min-width: 0; margin: 0; }

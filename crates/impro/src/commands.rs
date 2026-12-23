@@ -636,9 +636,15 @@ impl MainWindow {
             self.toggle_markdown_view();
             return true;
         }
-        if state.is_empty() && key == k::Escape && self.overlay.prompt().is_some() {
-            self.overlay.hide_prompt();
-            return true;
+        if state.is_empty() && key == k::Escape {
+            if self.overlay.prompt().is_some() {
+                self.overlay.hide_prompt();
+                return true;
+            }
+            // Programs in the terminal use Escape themselves.
+            if !self.terminal_focused() && self.overlay.hide_popup() {
+                return true;
+            }
         }
         false
     }

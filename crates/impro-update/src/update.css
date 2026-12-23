@@ -1,0 +1,23 @@
+/* What the update icon opens: a box like an open menu. The bar's rule is its line at the top, left
+   out below the icon (see `TitleBar::set_update_open`). Its buttons fill the row below from line to
+   line, like a dialog's. */
+.impro-update { background: {sidebar_bg}; color: {foreground}; border-style: solid;
+    border-color: {border}; border-width: 0 1px 1px; font-size: 13px; }
+.impro-update-heading { font-weight: 600; }
+.impro-update-version { color: {accent_text}; }
+.impro-update-problem { color: {warning}; }
+.impro-update progressbar trough, .impro-update progressbar progress {
+    min-height: 4px; min-width: 0; margin: 0; padding: 0; border: 0; box-shadow: none; }
+.impro-update progressbar trough { background: {border}; }
+.impro-update progressbar progress { background: {accent}; }
+.impro-update-buttons { border-top: 1px solid {border}; }
+.impro-update-buttons button { background: transparent; box-shadow: none; border: 0;
+    border-left: 1px solid {border}; min-height: 31px; padding: 0 12px; font-size: 13px; }
+.impro-update-buttons button:first-child { border-left: 0; }
+.impro-update-buttons button:hover { background: alpha({overlay}, 0.045); }
+.impro-update-buttons button:active { background: alpha({overlay}, 0.095); }
+.impro-update-buttons button:disabled { background: transparent; }
+.impro-update-buttons button:focus { outline: 1px solid alpha({accent}, 0.8);
+    outline-offset: -1px; }
+button.impro-update-action { color: {accent_text}; font-weight: 600; }
+button.impro-update-action:disabled { color: {faint}; }

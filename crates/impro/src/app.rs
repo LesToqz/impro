@@ -60,6 +60,9 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
         let owner = MainWindow::with_values(app, &launch.root, preferences.borrow().clone());
         timing("window-shell", started);
         crate::welcome::install(&owner);
+        if qa_path.is_none() {
+            crate::updates::install(&owner);
+        }
         timing("window-built", started);
         let window = &owner.window;
         let state = preferences.clone();

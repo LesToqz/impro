@@ -22,6 +22,7 @@ releases. Cargo jobs are limited to three; run one Cargo operation at a time.
 | impro-settings-ui | Searchable settings dialog and hotkeys | core, ui |
 | impro-gitviews | Git data, Git graph and commit WebKit hosts/assets | core, ui |
 | impro-graph | Independent native graph engine and GTK view | core, ui |
+| impro-update | In-app updates from the GitHub releases: the look, the checked download, the installer, the popup | core, ui |
 | impro | Binary, application, window and feature integration | All feature crates, core, ui |
 
 Direction is `impro → feature crates → impro-ui → impro-core`; VTE is a sibling
@@ -34,7 +35,8 @@ the crate also contains its native GTK view. No async runtime is used.
 | Module in `crates/impro/src` | Responsibility |
 | --- | --- |
 | `main.rs`, `cli.rs` | Argument parsing (`impro [path ...]`), logging panic hook and process exit |
-| `launch.rs` | Pure launch resolution (project root and files from the arguments, "ambient launch" detection) and the `state.json` store of the last and recent folders |
+| `launch.rs` | Pure launch resolution (project root and files from the arguments, "ambient launch" detection) and the `state.json` store of the last and recent folders and of what the updater remembers |
+| `updates.rs` | The update icon and its popup in the window, the daily look, the notice when a download ends |
 | `welcome.rs` | Start page shown while no tab is open: actions with their real shortcuts and recent folders, installed through `EditorPanel::set_empty_widget` |
 | `win/` | Window-frame seam. `policy.rs` holds the pure decisions (title, DWM attribute list, first-run theme, reduce motion) and is tested on Linux; `sys.rs` and `frame.rs` make the Windows OS calls and compile to no-ops elsewhere |
 | `lib.rs` | Library exports used by the binary, integration tests and QA examples |
@@ -72,6 +74,10 @@ Project epochs reject responses from a previous Open Folder operation.
    and measurement proceed in slices, one native widget operation per dispatch;
    `OverlayHost::cache_prompt` retains the hidden prompt for fast reopening.
    The idle source removes itself when finished or the window closes.
+
+6. Five seconds after the window was made, take the day's look for a newer version if it is due
+   (`updates.rs`). Its thread starts with that first look; the popup is built when it is first
+   opened. Tests and QA runs have no updater and never use the network.
 
 Expensive features are lazy: quick-switcher enumeration starts on demand,
 syntect loads syntax data in a worker on first use, graph workers start on graph
@@ -116,8 +122,9 @@ roles. Editor highlighting maps syntect scopes to these roles off-thread.
 Filesystem operations return structured errors, protect project/filesystem roots,
 and do not silently replace a failed trash operation with permanent deletion.
 
-The last and recent folders are kept apart from settings in `state.json` next to
-`settings.json` (see `launch.rs`), so the settings schema is untouched.
+The last and recent folders, and when impro last looked for updates and what it found, are kept
+apart from settings in `state.json` next to `settings.json` (see `launch.rs`), so the settings
+schema is untouched.
 Settings resolve to `$XDG_CONFIG_HOME/impro/settings.json`, or
 `~/.config/impro/settings.json`. Defaults, ranges and choices are embedded in
 `crates/impro-core/src/{defaults,limits,choices}.json`. Invalid input falls back
@@ -134,6 +141,23 @@ for saving, find, copy, undo and cursor reporting. Source mode is available thro
 Ctrl+Shift+M. Table grids are built lazily through `TableHost`, retain stable block
 marks, forward history to the editor and fill visible cells between loop yields.
 Slash commands and the selection toolbar share pure note-edit commands from core.
+
+## Updates
+
+`impro_update::Updater` goes from a look at GitHub's latest release to an installed version, one
+`Step` at a time, on a thread of its own. The network, the clock, the installer and the state file
+come with its `Setup`, so tests give it canned answers. Rules to keep when you change it:
+
+- Run nothing that is not proven: with a missing or wrong size or SHA-256 the file is deleted. An
+  installer is checked again right before it starts, and held so that nobody can replace it.
+- Take the installer only from this repository's release address over HTTPS. GitHub redirects from
+  there to its file store; every step stays HTTPS, and the system checks the certificates.
+- Download and start nothing until the person clicks.
+- Never work on GTK's thread, and let a closing window go at once, also in the middle of a download
+  or while the installer is open.
+- No tests on the network. A safeguard gets a test that fails without it.
+- The names are a contract with every installed copy; see
+  [Publishing a release](packaging.md#publishing-a-release).
 
 ## Threading, borrows and safety
 
@@ -158,10 +182,11 @@ Use `Cell` for scalar flags, weak owners for callbacks and `try_borrow*` where
 re-entry is expected. User documents, paths and JSON must return errors rather
 than panic. The binary installs a logging panic hook.
 
-Idle has no recurring application timers. Debounce sources exist only for pending
-changes; animation uses a shared frame-clock callback only while active. Unmapping
-or destroying a widget cancels its animation. A hidden graph pauses; a settled
-graph detaches its tick callback. VTE or WebKit may perform their own housekeeping.
+Idle has no recurring application timers: on the days after the start, the look for updates comes
+when the window gets the focus. Debounce sources exist only for pending changes; animation uses a
+shared frame-clock callback only while active. Unmapping or destroying a widget cancels its
+animation. A hidden graph pauses; a settled graph detaches its tick callback. VTE or WebKit may
+perform their own housekeeping.
 Reduce motion, `IMPRO_REDUCE_MOTION=1`, or disabled GTK animations finish new tweens
 immediately. Notice lifetimes use one-shot timers while notices are visible.
 
@@ -174,6 +199,7 @@ sit behind seams chosen with `cfg`:
 | --- | --- | --- |
 | Terminal (`impro-vte`) | `unix.rs`: safe wrapper over libvte-2.91 (`impro-vte-sys`) | `windows/`: ConPTY pseudo console (`conpty.rs`), a terminal emulator (`emu/`) and a GTK widget (`widget.rs`) behind the same `Terminal`/`Pty` API |
 | Window frame | CSD `GtkHeaderBar` set with `set_titlebar` (menus and impro's window buttons in one bar) | Native frame without its caption; the same bar is docked at the top of the content (`TitleBar::new_docked`) and `win/` removes the caption and makes the bar act as one. Settings does the same with `titled_bar`; dialogs (`frame_dialog`) use a CSD bar on both platforms |
+| Updates (`impro-update`) | libsoup, which WebKitGTK brings along; a newer version is pointed out and its page opened, as there is no installer to start | WinHTTP; the installer is downloaded, checked against GitHub's size and SHA-256, and started |
 | Git pages (`impro-gitviews`) | `gitviews.rs`: WebKitGTK hosts | `gitviews_windows.rs`: WebView2 host, with `windows_policy.rs` (navigation policy), `windows_diag.rs` (diagnostics) and `notice.rs` (fallback page when WebView2 is unavailable) |
 
 The page assets, protocol and Git data code are shared. `impro-vte` also has a

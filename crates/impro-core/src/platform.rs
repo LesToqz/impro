@@ -1,7 +1,8 @@
 //! Per-user directories with platform conventions, kept free of GTK/GLib.
 //!
 //! Unix follows XDG (`XDG_CONFIG_HOME`, else `~/.config`); Windows uses `%APPDATA%`
-//! (the roaming profile), falling back to `%USERPROFILE%\AppData\Roaming`. The lookups
+//! (the roaming profile), falling back to `%USERPROFILE%\AppData\Roaming`. What can be made
+//! again goes to `XDG_CACHE_HOME`, else `~/.cache`, or to `%LOCALAPPDATA%`. The lookups
 //! take an environment getter so both rules are unit-testable on any host.
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,29 @@ fn windows_config_root(get: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
         })
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn unix_cache_root(get: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    non_empty(get, "XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            unix_home_dir(get)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".cache")
+        })
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_cache_root(get: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    non_empty(get, "LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            windows_home_dir(get)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join("AppData")
+                .join("Local")
+        })
+}
+
 fn env(key: &str) -> Option<OsString> {
     std::env::var_os(key)
 }
@@ -65,6 +89,15 @@ pub fn config_root() -> PathBuf {
     return windows_config_root(&env);
     #[cfg(not(windows))]
     return unix_config_root(&env);
+}
+
+/// The directory that holds per-application folders for what can be made or fetched again, on this
+/// computer only (not in a roaming profile).
+pub fn cache_root() -> PathBuf {
+    #[cfg(windows)]
+    return windows_cache_root(&env);
+    #[cfg(not(windows))]
+    return unix_cache_root(&env);
 }
 
 /// Expands a leading `~` / `~/…` (and `~\…` on Windows) with [`home_dir`]; any other
@@ -218,6 +251,28 @@ mod tests {
         assert_eq!(
             windows_config_root(&getter(&[])),
             PathBuf::from(".").join("AppData").join("Roaming")
+        );
+    }
+
+    #[test]
+    fn caches_stay_on_this_computer() {
+        let env = getter(&[("XDG_CACHE_HOME", "/c"), ("HOME", "/h")]);
+        assert_eq!(unix_cache_root(&env), PathBuf::from("/c"));
+        let env = getter(&[("XDG_CACHE_HOME", ""), ("HOME", "/h")]);
+        assert_eq!(unix_cache_root(&env), PathBuf::from("/h/.cache"));
+        assert_eq!(unix_cache_root(&getter(&[])), PathBuf::from("./.cache"));
+        let env = getter(&[
+            ("LOCALAPPDATA", "C:/Users/a/AppData/Local"),
+            ("APPDATA", "C:/Users/a/AppData/Roaming"),
+        ]);
+        assert_eq!(
+            windows_cache_root(&env),
+            PathBuf::from("C:/Users/a/AppData/Local")
+        );
+        let env = getter(&[("LOCALAPPDATA", ""), ("USERPROFILE", "C:/u")]);
+        assert_eq!(
+            windows_cache_root(&env),
+            PathBuf::from("C:/u").join("AppData").join("Local")
         );
     }
 
