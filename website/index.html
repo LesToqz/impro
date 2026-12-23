@@ -1,81 +1,159 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Impro — A small Rust IDE for Linux and Windows</title>
-<meta name="description" content="Explore code, live Markdown, project graphs and terminals in Impro, an MIT-licensed desktop IDE built in Rust.">
-<link rel="icon" href="impro.png">
+<title>Impro: a small IDE for Linux and Windows</title>
+<meta name="description" content="Impro is a small, free IDE for Linux and Windows, written in Rust: an editor, live Markdown notes, terminals, a project graph and Git history in one window. Try it in the browser.">
+<meta name="theme-color" content="#282c34">
+<link rel="canonical" href="https://lestoqz.github.io/impro/">
+<link rel="icon" href="icon.png" type="image/png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Impro: a small IDE for Linux and Windows">
+<meta property="og:description" content="An editor, live Markdown notes, terminals, a project graph and Git history in one window. Free, written in Rust.">
+<meta property="og:url" content="https://lestoqz.github.io/impro/">
+<meta property="og:image" content="https://lestoqz.github.io/impro/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="style.css">
-<header>
-  <a class="brand" href="./"><img src="impro.png" alt="" width="40" height="40">Impro</a>
-  <nav><a href="#keys">Shortcuts</a><a href="#install">Install</a><a href="https://github.com/LesToqz/impro">GitHub ↗</a></nav>
+<noscript><style>.tour, .themes, .win, .live { display: none; }</style></noscript>
+<script src="themes.js"></script>
+<script src="orbit.js" defer></script>
+<script src="impro.js" defer></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0Z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><path d="M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0Z"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-window-minimize" viewBox="0 0 24 24"><path d="M2.5 12h19"/></symbol>
+  <symbol id="i-window-maximize" viewBox="0 0 24 24"><path d="M3.5 3.5h17v17h-17Z"/></symbol>
+  <symbol id="i-window-restore" viewBox="0 0 24 24"><path d="M7.5 3.5h13v13"/><path d="M3.5 7.5h13v13h-13Z"/></symbol>
+  <symbol id="i-window-close" viewBox="0 0 24 24"><path d="M4 4 20 20"/><path d="M20 4 4 20"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></symbol>
+  <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M4.5 7.5h12"/><path d="M4.5 12h15"/><path d="M4.5 16.5h9"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+  <symbol id="i-braces" viewBox="0 0 24 24"><path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/></symbol>
+  <symbol id="i-git" viewBox="0 0 24 24"><path d="M6 3v12"/><path d="M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0Z"/><path d="M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0Z"/><path d="M18 9a9 9 0 0 1-9 9"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></symbol>
+  <symbol id="i-close-ring" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.500Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0Z"/><path d="M12 7v5l-3-2"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><path d="M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2Z"/><path d="M4 16c-1.100 0-2-.9-2-2V4c0-1.100.9-2 2-2h10c1.100 0 2 .9 2 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-graph" viewBox="0 0 24 24"><path d="M9.500 6a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"/><path d="M20.500 8a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"/><path d="M13 18.500a3 3 0 1 1-6 0a3 3 0 1 1 6 0Z"/><path d="m9.500 6.500 5 1"/><path d="m16 10.500-4.500 6"/><path d="m7 9 2.500 6.500"/></symbol>
+  <symbol id="i-tag" viewBox="0 0 24 24"><path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.420 0l6.580-6.580a2.426 2.426 0 0 0 0-3.420z"/><path d="M7 7.500h.01"/></symbol>
+  <symbol id="i-js" viewBox="0 0 24 24"><path d="M6 3.5h12a2.5 2.5 0 0 1 2.5 2.5v12a2.5 2.5 0 0 1-2.5 2.5H6a2.5 2.5 0 0 1-2.5-2.5V6a2.5 2.5 0 0 1 2.5-2.5Z"/><text x="12" y="15.200" text-anchor="middle" fill="currentColor" stroke="none" font-family="sans-serif" font-size="9" font-weight="600">JS</text></symbol>
+</svg>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <a class="brand" href="./"><img src="icon.png" width="24" height="24" alt="">Impro</a>
+  <nav aria-label="On this page">
+    <a href="#try">Try it</a>
+    <a href="#features">Features</a>
+    <a href="#install">Install</a>
+  </nav>
+  <nav class="away" aria-label="Elsewhere">
+    <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc3/docs/MANUAL.md">Manual</a>
+    <a href="https://github.com/LesToqz/impro">GitHub</a>
+  </nav>
 </header>
-<main>
+
+<main id="main">
   <section class="hero">
     <div>
-      <a class="release" href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc3">●　1.0-rc3　/　Release notes ↗</a>
-      <h1>Code with<br><em>context.</em></h1>
-      <p>Keep notes, a terminal and a map of your project beside your code. Impro is a small desktop IDE built in Rust for Linux and Windows.</p>
-      <a class="cta" href="#install">Get Impro ↓</a>
-      <a href="https://github.com/LesToqz/impro/tree/v1.0.0-rc3#readme">Read the docs ↗</a>
-    </div>
-    <figure aria-label="Illustrative workspace preview">
-      <div class="bar"><img src="impro.png" width="20" height="20" alt="">orbit — Impro <span>─　□　×</span></div>
-      <div class="workspace">
-        <aside>PROJECT<br><br>⌄ orbit<br>　⌄ src<br>　　 main.rs<br>　 NOTES.md<br>　 Cargo.toml</aside>
-        <div class="editor">
-          <input type="radio" name="view" id="rust" checked><label for="rust">main.rs</label>
-          <input type="radio" name="view" id="note"><label for="note">NOTES.md</label>
-          <input type="radio" name="view" id="graph"><label for="graph">Graph</label>
-          <pre><b>fn</b> <i>main</i>() {
-    <b>let</b> moons = [
-        <q>Io</q>, <q>Europa</q>,
-        <q>Ganymede</q>, <q>Callisto</q>
-    ];
-    <b>for</b> moon <b>in</b> moons {
-        <i>print!</i>(<q>{moon} </q>);
-    }
-}</pre>
-          <article><h3>Jupiter’s moons</h3>Four Galilean moons, ordered by distance from Jupiter.<p>✓ List the moons<br>□ Plot their orbits</p></article>
-          <svg viewBox="0 0 300 200" role="img" aria-label="Example links between notes">
-            <path d="M54 48L150 100L235 35M64 165L150 100L230 160" stroke="#9b7062" fill="none"/>
-            <circle cx="150" cy="100" r="8" fill="coral"/><circle cx="54" cy="48" r="5"/><circle cx="235" cy="35" r="5"/><circle cx="64" cy="165" r="5"/><circle cx="230" cy="160" r="5"/>
-            <text x="150" y="125">Jupiter</text><text x="54" y="36">Io</text><text x="235" y="23">Europa</text><text x="64" y="185">Ganymede</text><text x="230" y="180">Callisto</text>
-          </svg>
-        </div>
+      <h1>A small IDE for Linux and Windows</h1>
+      <p>An editor, live Markdown notes, terminals, a project graph and Git history in one window. Written in Rust, free under the MIT licence.</p>
+      <div class="actions">
+        <a class="button main" href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc3/impro-1.0.0-rc3-x64-setup.exe"><svg class="i"><use href="#i-download"/></svg>Download for Windows</a>
+        <a class="button" href="#linux">Build it on Linux</a>
       </div>
-      <div class="shell">TERMINAL<br><br><i>orbit ❯</i> cargo run -q<br>Io　Europa　Ganymede　Callisto</div>
-      <figcaption>Workspace preview · Select a tab to explore</figcaption>
+      <p class="facts">1.0.0-rc3 · Windows 10 (1809+) and 11, x64 · 20 MB · <a href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc3">What's new</a></p>
+    </div>
+    <img src="mark.webp" width="208" height="208" alt="">
+  </section>
+
+  <section class="try" id="try" aria-labelledby="try-title">
+    <h2 id="try-title">Try it here</h2>
+    <p class="live">This window works. It has a small project in it: change the code, run it, follow the links.</p>
+    <noscript><p>With JavaScript switched on, you could use Impro here. This is a picture of it.</p></noscript>
+    <div class="tour" id="tour" role="group" aria-label="Things to try">
+      <button type="button" data-step="run"><svg class="i"><use href="#i-terminal"/></svg><b>Edit and run</b><span>Change a distance, run it again</span></button>
+      <button type="button" data-step="notes"><svg class="i"><use href="#i-book"/></svg><b>Live notes</b><span>Markdown you can tick and click</span></button>
+      <button type="button" data-step="search"><svg class="i"><use href="#i-search"/></svg><b>Search</b><span>All files, while you type</span></button>
+      <button type="button" data-step="graph"><svg class="i"><use href="#i-graph"/></svg><b>Project graph</b><span>What links to what. Drag a dot</span></button>
+      <button type="button" data-step="git"><svg class="i"><use href="#i-git"/></svg><b>Git history</b><span>Click a commit to read it</span></button>
+    </div>
+    <div class="win" id="impro" role="region" aria-label="Impro, working copy for this page"></div>
+    <noscript><img class="shot" src="impro-window.webp" width="1280" height="800" alt="Impro with a commit open: explorer and notes on the left, the changed lines in the middle, a terminal and the Git graph below."></noscript>
+    <div class="themes" id="themes" role="group" aria-label="Themes"></div>
+    <p class="small live">The 14 themes are Impro's own. The window is a copy made for this page, and nothing you type in it leaves your browser.</p>
+  </section>
+
+  <section id="features" aria-labelledby="features-title">
+    <h2 id="features-title">What else is in it</h2>
+    <div class="cells">
+      <div><svg class="i"><use href="#i-code"/></svg><h3>Highlighting for 20+ languages</h3><p>With find, bracket matching, line comments and zoom. Unsaved files ask before they close.</p></div>
+      <div><svg class="i"><use href="#i-terminal"/></svg><h3>Terminals below and beside</h3><p>Up to eight panes in each dock, each with a fullscreen view. VTE on Linux, ConPTY on Windows.</p><kbd>Ctrl+`</kbd></div>
+      <div><svg class="i"><use href="#i-book"/></svg><h3>Notes with slash commands</h3><p>Headings, lists, to-dos, tables, code and Mermaid diagrams, kept as plain Markdown files in your project.</p></div>
+      <div><svg class="i"><use href="#i-search"/></svg><h3>Everything by keyboard</h3><p>Quick Switcher for files, Command Palette for the rest, and a searchable Settings window.</p><kbd>Ctrl+P</kbd><kbd>Ctrl+Shift+P</kbd></div>
+      <div><svg class="i"><use href="#i-git"/></svg><h3>Git history to read</h3><p>Branches, merges and commits, with unified or split changes. Impro only reads your repository.</p><kbd>Ctrl+Alt+H</kbd></div>
+      <div><svg class="i"><use href="#i-refresh"/></svg><h3>Updates when you say so</h3><p>An icon beside the window buttons lights up for a new version. It installs nothing until you click.</p></div>
+    </div>
+    <figure>
+      <img class="shot" src="impro-window.webp" width="1280" height="800" loading="lazy" decoding="async" alt="Impro with a commit open: explorer and notes on the left, the changed lines in the middle, a terminal and the Git graph below.">
+      <figcaption>Impro itself, on Windows 11: a commit, and the Git graph it was opened from.</figcaption>
     </figure>
   </section>
-  <section id="keys">
-    <small>01 / WORKSPACE</small><h2>Stay on the keyboard.</h2>
-    <div class="grid">
-      <div><kbd>Ctrl + Shift + F</kbd><h3>Search across files</h3><p>Find a symbol or phrase across your project and open a match in the editor.</p></div>
-      <div><kbd>Ctrl + Alt + G</kbd><h3>Follow a link</h3><p>See how notes connect in the project graph. Add Shift to focus on the current file’s neighbors.</p></div>
-      <div><kbd>Ctrl + Alt + H</kbd><h3>Read Git history</h3><p>Explore commits in a read-only Git graph while your working tree stays untouched.</p></div>
+
+  <section id="install" aria-labelledby="install-title">
+    <h2 id="install-title">Install</h2>
+    <div class="panes">
+      <article id="windows">
+        <h3>Windows 10 (1809+) and 11, x64</h3>
+        <p>The installer works for your user, without administrator rights. To remove Impro, use Settings › Apps; your settings stay.</p>
+        <p><a class="button main" href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc3/impro-1.0.0-rc3-x64-setup.exe"><svg class="i"><use href="#i-download"/></svg>impro-1.0.0-rc3-x64-setup.exe</a></p>
+        <h4>Windows will warn you</h4>
+        <p>The file is not code-signed. If you see “Windows protected your PC”, choose <b>More info</b>, then <b>Run anyway</b>. Smart App Control in Windows 11 blocks unsigned installers without that choice.</p>
+        <h4>Check the file first</h4>
+        <p>This command must print the number below it, in capitals.</p>
+        <pre data-copy>Get-FileHash .\impro-1.0.0-rc3-x64-setup.exe</pre>
+        <pre class="hash">5c1f22c45f102bce002bb30de1ff9a41c01425e77bd4dc5be2a22f46905ffdd5</pre>
+      </article>
+      <article id="linux">
+        <h3>Linux, from source</h3>
+        <p>There is no package yet. You need Rust 1.88 or newer; these are the libraries on Debian and Ubuntu.</p>
+        <pre data-copy>sudo apt install build-essential pkg-config \
+  libgtk-3-dev libvte-2.91-dev libwebkit2gtk-4.1-dev</pre>
+        <p>This builds Impro and installs it for your user, under <code>~/.local</code>.</p>
+        <pre data-copy>git clone --branch v1.0.0-rc3 https://github.com/LesToqz/impro
+cd impro
+bash packaging/install.sh</pre>
+        <h4>Remove it</h4>
+        <pre data-copy>bash packaging/install.sh --uninstall</pre>
+        <p>To build it on Windows, follow the <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc3/docs/windows.md">Windows guide</a>.</p>
+      </article>
     </div>
   </section>
-  <section id="install">
-    <small>02 / GET IMPRO</small><h2>Install the third candidate.</h2>
-    <p>Impro 1.0.0-rc3 · Windows 10 (1809+) / 11 · x64 · 20 MB</p>
-    <a class="cta" href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc3/impro-1.0.0-rc3-x64-setup.exe">Download for Windows (.exe) ↓</a>
-    <p>Installs for your user, with no administrator rights. An icon beside the window buttons finds and installs later versions. To remove it, use Settings › Apps.</p>
-    <details open><summary>Unsigned installer · Windows will warn you</summary>
-      <p>If you see “Windows protected your PC”, choose <strong>More info</strong>, then <strong>Run anyway</strong>. If Smart App Control is on in Windows 11, it blocks unsigned installers and offers no Run anyway.</p>
-      <p>To check the file first, run <code>Get-FileHash .\impro-1.0.0-rc3-x64-setup.exe</code> in PowerShell. It must print this SHA-256, in capitals:</p>
-      <pre>5c1f22c45f102bce002bb30de1ff9a41c01425e77bd4dc5be2a22f46905ffdd5</pre>
-    </details>
-    <details><summary>Linux · Debian / Ubuntu · build from source</summary>
-      <p>Get the <a href="https://github.com/LesToqz/impro/archive/refs/tags/v1.0.0-rc3.zip">source (.zip)</a>, extract it and open the folder in your terminal. You need Rust 1.88 or newer.</p>
-      <pre>sudo apt install build-essential pkg-config libgtk-3-dev libvte-2.91-dev libwebkit2gtk-4.1-dev
-cargo run --release -p impro -- .</pre>
-    </details>
-    <details><summary>Windows · build from source</summary>
-      <p>Set up GTK 3 in MSYS2 UCRT64 and the Rust x86_64-pc-windows-gnu toolchain using the <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc3/docs/windows.md">Windows guide ↗</a>.</p>
-      <pre>cargo run --release --target x86_64-pc-windows-gnu -p impro -- .</pre>
-    </details>
-  </section>
 </main>
-<footer>Impro · MIT license <a href="https://github.com/LesToqz/impro/issues">Report an issue ↗</a></footer>
+
+<footer>
+  <p><img src="icon.png" width="20" height="20" alt="">Impro, MIT licence</p>
+  <nav aria-label="More about Impro">
+    <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc3/docs/MANUAL.md">Manual</a>
+    <a href="https://github.com/LesToqz/impro/releases">All versions</a>
+    <a href="https://github.com/LesToqz/impro/issues">Report an issue</a>
+  </nav>
+</footer>
+</body>
 </html>

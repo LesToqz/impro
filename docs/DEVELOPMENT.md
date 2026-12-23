@@ -36,10 +36,22 @@ Windows builds use MSYS2 UCRT64 with GTK 3 and the `x86_64-pc-windows-gnu` targe
 
 ## Website
 
-The site at <https://lestoqz.github.io/impro/> is the static `website/` folder. Open
-`website/index.html` locally to preview it. Every push to `main` that changes `website/` is
-published by the **Website** workflow (`.github/workflows/pages.yml`); it can also be run by
-hand from the Actions tab.
+The site at <https://lestoqz.github.io/impro/> is the static `website/` folder: no build step, no
+framework, and nothing loaded from elsewhere. Open `website/index.html` in a browser to preview it.
+Every push to `main` that changes `website/` is published by the **Website** workflow
+(`.github/workflows/pages.yml`); it can also be run by hand from the Actions tab.
+
+| File | What it is |
+| --- | --- |
+| `index.html`, `style.css` | The page and its look, which follows [design-tokens.md](design-tokens.md): flat square boxes, one-pixel lines |
+| `impro.js` | The Impro window on the page: explorer, tabs, editor, notes, search, terminal, both graphs, menus and palette |
+| `orbit.js` | The small project in that window, with its Git history. Its code really runs, in a worker |
+| `themes.js` | The IDE's 14 themes. `python scripts/website-themes.py` writes them after a change to `themes.json` |
+| `impro-window.webp`, `card.png` | A picture of the real IDE, also the fallback without JavaScript, and the card that links to the site show |
+
+The window copies the interface by hand, so a visible change to the IDE needs one here too. A theme,
+a colour or an edited file stays in the visitor's browser; only a click on the update icon asks
+GitHub for the newest version, as in the IDE.
 
 ## Tests and limitations
 

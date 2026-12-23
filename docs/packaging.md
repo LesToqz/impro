@@ -206,7 +206,8 @@ one, and the versions out there no longer find updates.
 
    Then click the update icon of the version before. A debug build takes any version for its own
    (`IMPRO_UPDATE_VERSION=1.0.0-rc1`), so it can try the download without an old copy.
-7. **Links.** The website and the README name a version, its installer and its SHA-256.
+7. **Links.** `README.md` and `website/index.html` name a version, its installer and its SHA-256: change
+   them all. The window on the website takes its version from the download link there.
 
 **Taking a release back:** `gh release edit v<version> --repo LesToqz/impro --prerelease` makes the
 one before it the latest again, and the icon goes away with the next daily look. Whoever has
