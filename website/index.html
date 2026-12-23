@@ -13,11 +13,11 @@
 <main>
   <section class="hero">
     <div>
-      <a class="release" href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc2">●　1.0-rc2　/　Release notes ↗</a>
+      <a class="release" href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc3">●　1.0-rc3　/　Release notes ↗</a>
       <h1>Code with<br><em>context.</em></h1>
       <p>Keep notes, a terminal and a map of your project beside your code. Impro is a small desktop IDE built in Rust for Linux and Windows.</p>
       <a class="cta" href="#install">Get Impro ↓</a>
-      <a href="https://github.com/LesToqz/impro/tree/v1.0.0-rc2#readme">Read the docs ↗</a>
+      <a href="https://github.com/LesToqz/impro/tree/v1.0.0-rc3#readme">Read the docs ↗</a>
     </div>
     <figure aria-label="Illustrative workspace preview">
       <div class="bar"><img src="impro.png" width="20" height="20" alt="">orbit — Impro <span>─　□　×</span></div>
@@ -57,22 +57,22 @@
     </div>
   </section>
   <section id="install">
-    <small>02 / GET IMPRO</small><h2>Install the second candidate.</h2>
-    <p>Impro 1.0.0-rc2 · Windows 10 (1809+) / 11 · x64 · 20 MB</p>
-    <a class="cta" href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc2/impro-1.0.0-rc2-x64-setup.exe">Download for Windows (.exe) ↓</a>
-    <p>Installs for your user, with no administrator rights. To remove it, use Settings › Apps.</p>
+    <small>02 / GET IMPRO</small><h2>Install the third candidate.</h2>
+    <p>Impro 1.0.0-rc3 · Windows 10 (1809+) / 11 · x64 · 20 MB</p>
+    <a class="cta" href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc3/impro-1.0.0-rc3-x64-setup.exe">Download for Windows (.exe) ↓</a>
+    <p>Installs for your user, with no administrator rights. An icon beside the window buttons finds and installs later versions. To remove it, use Settings › Apps.</p>
     <details open><summary>Unsigned installer · Windows will warn you</summary>
       <p>If you see “Windows protected your PC”, choose <strong>More info</strong>, then <strong>Run anyway</strong>. If Smart App Control is on in Windows 11, it blocks unsigned installers and offers no Run anyway.</p>
-      <p>To check the file first, run <code>Get-FileHash .\impro-1.0.0-rc2-x64-setup.exe</code> in PowerShell. It must print this SHA-256, in capitals:</p>
-      <pre>71bcac8b195b99dbabd11132304d31020b6c56886593bab4abe37bda9f8704f6</pre>
+      <p>To check the file first, run <code>Get-FileHash .\impro-1.0.0-rc3-x64-setup.exe</code> in PowerShell. It must print this SHA-256, in capitals:</p>
+      <pre>5c1f22c45f102bce002bb30de1ff9a41c01425e77bd4dc5be2a22f46905ffdd5</pre>
     </details>
     <details><summary>Linux · Debian / Ubuntu · build from source</summary>
-      <p>Get the <a href="https://github.com/LesToqz/impro/archive/refs/tags/v1.0.0-rc2.zip">source (.zip)</a>, extract it and open the folder in your terminal. You need Rust 1.88 or newer.</p>
+      <p>Get the <a href="https://github.com/LesToqz/impro/archive/refs/tags/v1.0.0-rc3.zip">source (.zip)</a>, extract it and open the folder in your terminal. You need Rust 1.88 or newer.</p>
       <pre>sudo apt install build-essential pkg-config libgtk-3-dev libvte-2.91-dev libwebkit2gtk-4.1-dev
 cargo run --release -p impro -- .</pre>
     </details>
     <details><summary>Windows · build from source</summary>
-      <p>Set up GTK 3 in MSYS2 UCRT64 and the Rust x86_64-pc-windows-gnu toolchain using the <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc2/docs/windows.md">Windows guide ↗</a>.</p>
+      <p>Set up GTK 3 in MSYS2 UCRT64 and the Rust x86_64-pc-windows-gnu toolchain using the <a href="https://github.com/LesToqz/impro/blob/v1.0.0-rc3/docs/windows.md">Windows guide ↗</a>.</p>
       <pre>cargo run --release --target x86_64-pc-windows-gnu -p impro -- .</pre>
     </details>
   </section>

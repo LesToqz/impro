@@ -98,7 +98,7 @@ and `addtopath` (on by default). It also registers the Start Menu shortcut (work
 directory: the user profile; AppUserModelID `dev.impro.impro`), an App Paths entry and
 the "Open with" list entry. The full table is in `packaging/windows/README.md`.
 File names: `impro-<version>-x64-setup.exe`, `impro-<version>-x64-portable.zip` and
-`SHA256SUMS.txt`. The 1.0.0-rc2 release has the installer and its checksum only.
+`SHA256SUMS.txt`. The 1.0.0-rc3 release has the installer and its checksum only.
 
 ### Smoke test
 
@@ -154,9 +154,9 @@ Back in the MSYS2 shell, `make-portable-zip.sh dist/impro <version> dist/out` ma
 portable zip and `write-checksums.sh dist/out <version>` the checksums of both files. For
 an installer without the zip, write `SHA256SUMS.txt` with `sha256sum`.
 
-The 1.0.0-rc2 installer was built with these steps on Windows 11 (build 26300) with Rust
-1.100.0 and GTK 3.24.52 from MSYS2, Inno Setup 7.1.1 and Windows PowerShell 5.1. The
-portable zip has not been built this way yet.
+The installers of 1.0.0-rc2 and 1.0.0-rc3 were built with these steps on Windows 11 (build
+26300) with Rust 1.100.0 and GTK 3.24.52 from MSYS2, Inno Setup 7.1.1 and Windows
+PowerShell 5.1. The portable zip has not been built this way yet.
 
 Unit tests that run on Linux: `python3 -m unittest discover -s packaging/windows -p 'test_*.py' -v`.
 

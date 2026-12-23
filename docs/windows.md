@@ -9,7 +9,9 @@ the Linux window frame is unchanged.
 **Status:** the 1.0.0-rc2 installer and the application it installs were tested in a
 Windows 11 virtual machine (build 26300): the wizard and a silent install for the current
 user, everything the installer registers, opening a folder, a terminal, the Git graph,
-installing again over it, and the uninstall. No workflow builds or tests impro on Windows.
+installing again over it, and the uninstall. 1.0.0-rc3 was installed over it in the same machine,
+and its update icon, a terminal and the Git graph were tried in the packaged application. No
+workflow builds or tests impro on Windows.
 
 Much of this page was written earlier, against a GitHub Actions workflow that has since
 been removed. It built, installed and launched the application on Windows Server 2025
@@ -42,7 +44,7 @@ Both contain `impro.exe`, the GTK/GLib/Pango/Cairo DLLs it imports, GLib schemas
 gdk-pixbuf loaders, the Adwaita and hicolor icons, `WebView2Loader.dll`, the licences
 and `bundle-manifest.txt`. The layout and the reason it is flat are in
 [docs/packaging.md](packaging.md), with the steps to build the packages by hand. The
-1.0.0-rc2 release has the installer and its checksum, not the portable zip.
+1.0.0-rc3 release has the installer and its checksum, not the portable zip.
 
 ## Requirements
 
