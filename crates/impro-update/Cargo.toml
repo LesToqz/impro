@@ -1,0 +1,31 @@
+[package]
+name = "impro-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gtk.workspace = true
+glib.workspace = true
+pango.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+impro-core.workspace = true
+impro-ui.workspace = true
+
+# HTTPS comes from what each platform already has: libsoup, which WebKitGTK brings along, and WinHTTP.
+[target.'cfg(unix)'.dependencies]
+gio.workspace = true
+soup = { package = "soup3", version = "0.5" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }

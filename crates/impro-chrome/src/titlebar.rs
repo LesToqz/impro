@@ -10,13 +10,16 @@
 //! `bar_menu` fills the bar with menus whose popups join their item, and `titled_bar` is the same bar
 //! for a secondary window, with the window's name in place of the menus.
 //!
+//! Left of the window buttons there is room for the update icon, which stays hidden until the
+//! application, which knows about updates, calls `show_update`.
+//!
 //! The dock toggles, the settings cog and the title label are no longer shown. They are still
 //! built, unparented, so the request signals and the state synchronisation used by the menus
 //! and shortcuts keep one implementation.
 use glib::subclass::prelude::*;
 use gtk::{cairo, prelude::*, subclass::prelude::*};
 use std::{
-    cell::{OnceCell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     sync::OnceLock,
 };
 /// Height of the bar, its bottom rule included, in logical pixels.
@@ -26,13 +29,14 @@ pub const WINDOW_BUTTON_WIDTH: i32 = 32;
 /// Edge of the window button glyphs.
 pub const WINDOW_ICON_SIZE: i32 = 18;
 pub const GLYPH_OPACITY: f64 = 0.85;
-/// Edge of the dock toggle and settings glyphs in logical pixels (before display scaling).
+/// Edge of the dock toggle, settings and update glyphs in logical pixels (before display scaling).
 pub const GLYPH_SIZE: i32 = 16;
 mod imp {
     use super::*;
     #[derive(Default)]
     pub struct TitleBar {
         pub controls: OnceCell<Controls>,
+        pub update_open: Cell<bool>,
     }
     #[glib::object_subclass]
     impl ObjectSubclass for TitleBar {
@@ -56,7 +60,15 @@ mod imp {
             })
         }
     }
-    impl WidgetImpl for TitleBar {}
+    impl WidgetImpl for TitleBar {
+        fn draw(&self, cr: &cairo::Context) -> glib::Propagation {
+            let drawn = self.parent_draw(cr);
+            if let Some(controls) = self.controls.get().filter(|_| self.update_open.get()) {
+                join_to_popup(self.obj().upcast_ref(), &controls.update, cr);
+            }
+            drawn
+        }
+    }
     impl ContainerImpl for TitleBar {}
     impl HeaderBarImpl for TitleBar {}
 }
@@ -69,6 +81,7 @@ pub struct Controls {
     title: gtk::Label,
     docked: bool,
     menu_bar: gtk::MenuBar,
+    update: gtk::Button,
     window_controls: gtk::Box,
     window_buttons: [gtk::Button; 3],
 }
@@ -86,21 +99,38 @@ fn glyph(button: &impl IsA<gtk::Button>, name: &str) {
         child.set_opacity(GLYPH_OPACITY);
     }
 }
-/// A flat window button with a vector glyph that acts on the window it is in: `minimize`,
-/// `maximize` (restore while maximised) or `close`.
-fn window_button(kind: &'static str, glyph: &str, tooltip: &str) -> gtk::Button {
+/// A flat button as tall as the bar, showing a vector glyph.
+fn bar_button(glyph: &str, size: i32) -> gtk::Button {
     let button = gtk::Button::new();
     button.set_relief(gtk::ReliefStyle::None);
     button.set_focus_on_click(false);
     button.set_can_focus(false);
     button.set_valign(gtk::Align::Fill);
-    button.style_context().add_class("titlebutton");
-    button.style_context().add_class(kind);
+    button.add(&impro_ui::glyphs::image(glyph, size));
+    button
+}
+/// Name a button for the pointer and for screen readers.
+fn name_button(button: &gtk::Button, tooltip: &str, name: &str) {
     button.set_tooltip_text(Some(tooltip));
     if let Some(a) = button.accessible() {
-        a.set_name(tooltip);
+        a.set_name(name);
     }
-    button.add(&impro_ui::glyphs::image(glyph, WINDOW_ICON_SIZE));
+}
+fn set_glyph(button: &gtk::Button, glyph: &str) {
+    if let Some(image) = button
+        .child()
+        .and_then(|w| w.downcast::<gtk::DrawingArea>().ok())
+    {
+        impro_ui::glyphs::set_name(&image, glyph);
+    }
+}
+/// A flat window button with a vector glyph that acts on the window it is in: `minimize`,
+/// `maximize` (restore while maximised) or `close`.
+fn window_button(kind: &'static str, glyph: &str, tooltip: &str) -> gtk::Button {
+    let button = bar_button(glyph, WINDOW_ICON_SIZE);
+    button.style_context().add_class("titlebutton");
+    button.style_context().add_class(kind);
+    name_button(&button, tooltip, tooltip);
     button.connect_clicked(move |button| {
         let Some(window) = button
             .toplevel()
@@ -166,16 +196,8 @@ fn show_maximized(button: &gtk::Button, maximized: bool) {
     } else {
         ("window-maximize", "Maximize")
     };
-    if let Some(image) = button
-        .child()
-        .and_then(|w| w.downcast::<gtk::DrawingArea>().ok())
-    {
-        impro_ui::glyphs::set_name(&image, glyph);
-    }
-    button.set_tooltip_text(Some(tooltip));
-    if let Some(a) = button.accessible() {
-        a.set_name(tooltip);
-    }
+    set_glyph(button, glyph);
+    name_button(button, tooltip, tooltip);
 }
 /// What every bar of the application has in common, whatever it carries.
 fn style_bar(bar: &gtk::HeaderBar, docked: bool) {
@@ -288,6 +310,23 @@ fn join_to_item(menu: &gtk::Menu, item: &gtk::MenuItem, cr: &cairo::Context) {
         );
     }
 }
+/// Paint an open button's background over the bar's rule below it, so that it runs into its popup.
+fn join_to_popup(bar: &gtk::Widget, button: &gtk::Button, cr: &cairo::Context) {
+    let Some((x, _)) = button.translate_coordinates(bar, 0, 0) else {
+        return;
+    };
+    let context = button.style_context();
+    let edges = context.border(button.state_flags());
+    let rule = i32::from(bar.style_context().border(bar.state_flags()).bottom);
+    gtk::render_background(
+        &context,
+        cr,
+        f64::from(x + i32::from(edges.left)),
+        f64::from(bar.allocated_height() - rule),
+        f64::from(button.allocated_width() - i32::from(edges.left) - i32::from(edges.right)),
+        f64::from(rule),
+    );
+}
 /// Position of a widget's top-left corner on the screen.
 fn on_screen(widget: &impl IsA<gtk::Widget>) -> Option<(i32, i32)> {
     let toplevel = widget.toplevel()?;
@@ -364,6 +403,17 @@ impl TitleBar {
         if !docked || cfg!(windows) {
             this.pack_end(&window_controls);
         }
+        let update = bar_button("refresh", GLYPH_SIZE);
+        update.style_context().add_class("impro-update-button");
+        update.show_all();
+        update.hide();
+        update.set_no_show_all(true);
+        // Not in the bar itself: GTK holds on to the style classes that a child of a header bar had,
+        // so the icon would stay lit, and look open after its popup has closed.
+        let update_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        update_box.pack_start(&update, false, false, 0);
+        update_box.show();
+        this.pack_end(&update_box);
         let _ = this.imp().controls.set(Controls {
             settings,
             dock,
@@ -373,6 +423,7 @@ impl TitleBar {
             title,
             docked,
             menu_bar: menu_bar.clone(),
+            update,
             window_controls,
             window_buttons,
         });
@@ -401,6 +452,39 @@ impl TitleBar {
     /// The menu bar the window supplied.
     pub fn menu_bar(&self) -> gtk::MenuBar {
         self.controls().menu_bar.clone()
+    }
+    /// The update icon, left of the window buttons. Hidden until `show_update`.
+    pub fn update_button(&self) -> gtk::Button {
+        self.controls().update.clone()
+    }
+    /// Show the update icon: two arrows in a circle, as quiet as the window buttons, which look for
+    /// a newer version, or, while version `offered` is newer than the running one, the download
+    /// arrow in the accent colour.
+    pub fn show_update(&self, offered: Option<&str>) {
+        let button = &self.controls().update;
+        let context = button.style_context();
+        if let Some(version) = offered {
+            context.add_class("impro-lit");
+            set_glyph(button, "download");
+            name_button(button, &format!("impro {version} is available"), "Update");
+        } else {
+            context.remove_class("impro-lit");
+            set_glyph(button, "refresh");
+            name_button(button, "Check for updates", "Check for updates");
+        }
+        button.show();
+    }
+    /// While its popup is open the update icon and the popup are one box, like an open menu and its
+    /// item: the bar's rule is left out between them.
+    pub fn set_update_open(&self, open: bool) {
+        let context = self.controls().update.style_context();
+        if open {
+            context.add_class("impro-open");
+        } else {
+            context.remove_class("impro-open");
+        }
+        self.imp().update_open.set(open);
+        self.queue_draw();
     }
     /// The box holding the window buttons (unparented on a docked bar outside Windows).
     pub fn window_controls(&self) -> gtk::Box {
@@ -470,6 +554,8 @@ mod tests {
             "window-maximize",
             "window-restore",
             "window-close",
+            "refresh",
+            "download",
         ] {
             assert!(impro_ui::glyphs::exists(name), "{name}");
         }

@@ -234,6 +234,7 @@ impl MainWindow {
                     view.apply_prefs(value);
                 }
             }
+            crate::updates::SETTING => self.look_for_updates(),
             key if key.starts_with("feature_") => self.sync_features(&key[8..]),
             key if key.starts_with("gitgraph_") => {
                 for view in self.gitgraph_views() {

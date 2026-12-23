@@ -22,6 +22,7 @@ pub fn init() {
         impro_graph::init();
         impro_gitviews::init();
         impro_settings_ui::init();
+        impro_update::init();
         impro_markdown::init();
         // Registered after feature CSS; user font overrides are appended later
         // by apply_theme and retain precedence over these Windows defaults.

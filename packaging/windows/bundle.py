@@ -46,7 +46,8 @@ SYSTEM_DLLS = frozenset(
         "dwmapi.dll uxtheme.dll usp10.dll opengl32.dll glu32.dll d3d11.dll dxgi.dll d2d1.dll "
         "dwrite.dll secur32.dll rpcrt4.dll psapi.dll shcore.dll normaliz.dll wldap32.dll "
         "dbghelp.dll msimg32.dll hid.dll dinput8.dll cfgmgr32.dll powrprof.dll "
-        "gdiplus.dll msvcp_win.dll bcryptprimitives.dll wintrust.dll ncrypt.dll vcruntime140.dll"
+        "gdiplus.dll msvcp_win.dll bcryptprimitives.dll wintrust.dll ncrypt.dll vcruntime140.dll "
+        "winhttp.dll"
     ).split()
 )
 SYSTEM_PREFIXES = ("api-ms-win-", "ext-ms-win-")

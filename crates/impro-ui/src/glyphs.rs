@@ -40,6 +40,26 @@ const GLYPHS: &[(&str, Paths)] = &[
     // Lucide `x`, `plus`.
     ("close", &["M18 6 6 18", "m6 6 12 12"]),
     ("plus", &["M5 12h14", "M12 5v14"]),
+    // Lucide `refresh-cw`, `arrow-down-to-line`, `share`: looking for updates, a newer version to
+    // download, and a page that opens in the browser.
+    (
+        "refresh",
+        &[
+            "M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8",
+            "M21 3v5h-5",
+            "M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16",
+            "M8 16H3v5",
+        ],
+    ),
+    ("download", &["M12 17V3", "m6 11 6 6 6-6", "M19 21H5"]),
+    (
+        "share",
+        &[
+            "M12 2v13",
+            "m16 6-4-4-4 4",
+            "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
+        ],
+    ),
     // Lucide `search`.
     ("search", &["M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0Z", "m21 21-4.3-4.3"]),
     // Window caption buttons, drawn for impro: a long dash, a square, two stacked squares

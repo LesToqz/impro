@@ -55,7 +55,7 @@ class ClosureTests(unittest.TestCase):
         self.assertNotIn("libmissing.dll", self.run_closure())
 
     def test_is_system_dll(self):
-        for n in ("KERNEL32.dll", "api-ms-win-crt-heap-l1-1-0.dll", "Ext-MS-Win-x.dll", "USER32.DLL"):
+        for n in ("WINHTTP.dll", "KERNEL32.dll", "api-ms-win-crt-heap-l1-1-0.dll", "Ext-MS-Win-x.dll", "USER32.DLL"):
             self.assertTrue(bundle.is_system_dll(n), n)
         self.assertFalse(bundle.is_system_dll("libglib-2.0-0.dll"))
 

@@ -114,6 +114,7 @@ that every document, graph or Git page has been compared. For reproduction, see
 | `IMPRO_QA_TIMING=1`                         | Print startup phases and `first-paint-ms` with the screenshot helper          |
 | `IMPRO_QA_TRACE=1`                          | Trace startup phases to stderr                                                |
 | `IMPRO_EDITOR_TRACE=1`                      | Print editor/highlighting diagnostic timings                                  |
+| `IMPRO_UPDATE_VERSION=1.0.0-rc1`            | Debug builds: take this for the running version, to try an in-app update      |
 | `IMPRO_INSTALL_BINARY=/absolute/path/impro` | Install an existing executable without rebuilding                             |
 
 QA examples also accept capture and fixture variables documented in
@@ -137,6 +138,7 @@ always uses its native renderer.
 | `crates/impro-settings-ui` | Searchable settings dialog and hotkeys                               |
 | `crates/impro-graph`       | Native graph engine, layout, renderer and controls                   |
 | `crates/impro-gitviews`    | Git history/diff data and embedded WebKit pages                      |
+| `crates/impro-update`      | In-app updates from the GitHub releases, and their popup             |
 | `docs`                     | Architecture, Windows, packaging, CI, graph behaviour, design tokens |
 | `packaging`                | Linux user installer, `.deb` metadata, Windows installer, icons      |
 | `scripts`                  | Test wrappers and startup measurement helper                         |

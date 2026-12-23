@@ -74,6 +74,9 @@ fn test_builder_parses_all_themes() {
 fn test_bar_holds_only_the_menus_and_the_window_buttons() {
     run(|| {
         let h = Header::new();
+        // The update icon waits for an application that knows about updates.
+        let update = h.bar.update_button();
+        assert!(!update.is_visible());
         // The centre is an empty box, so GTK shows no title there.
         let centre = h.bar.custom_title().unwrap();
         let centre = centre.downcast::<gtk::Box>().unwrap();
@@ -83,6 +86,7 @@ fn test_bar_holds_only_the_menus_and_the_window_buttons() {
             .children()
             .into_iter()
             .filter(|c| c != centre.upcast_ref::<gtk::Widget>())
+            .filter(|c| Some(c) != update.parent().as_ref())
             .collect();
         assert_eq!(children.len(), 2);
         assert!(children.contains(h.menu.upcast_ref()));
@@ -281,6 +285,112 @@ fn test_menubar_items_are_flat_13px_clickable_icons() {
                 (9.75 * pango::SCALE as f64) as i32
             );
         }
+    });
+}
+#[test]
+fn test_update_icon_stands_beside_minimize_and_lights_up_for_a_newer_version() {
+    run(|| {
+        let h = Header::new();
+        let update = h.bar.update_button();
+        let colour = |state| update.style_context().color(state);
+        h.bar.show_update(None);
+        pump(20);
+        assert!(update.is_visible() && update.child().unwrap().is_mapped());
+        assert_eq!(glyph(&update).as_deref(), Some("refresh"));
+        assert_eq!(update.tooltip_text().as_deref(), Some("Check for updates"));
+        // As large as the window buttons, and next to the first of them.
+        assert_eq!(update.allocated_width(), WINDOW_BUTTON_WIDTH);
+        assert_eq!(update.allocated_height(), HEADER_HEIGHT - 1);
+        assert!(!update.can_focus());
+        let minimize = h.bar.window_buttons()[0].clone();
+        let x = |w: &gtk::Button| w.translate_coordinates(&h.bar, 0, 0).unwrap().0;
+        assert_eq!(x(&update) + update.allocated_width(), x(&minimize));
+        let normal = gtk::StateFlags::NORMAL;
+        assert_eq!(colour(normal), minimize.style_context().color(normal));
+        h.bar.show_update(Some("1.0.1"));
+        pump(20);
+        assert_eq!(glyph(&update).as_deref(), Some("download"));
+        assert_eq!(
+            update.tooltip_text().as_deref(),
+            Some("impro 1.0.1 is available")
+        );
+        assert_eq!(
+            update.accessible().unwrap().name().as_deref(),
+            Some("Update")
+        );
+        let accent = impro_ui::current_theme().unwrap().ui["accent_text"].clone();
+        for state in [normal, gtk::StateFlags::PRELIGHT, gtk::StateFlags::BACKDROP] {
+            assert_eq!(colour(state), gdk::RGBA::parse(&accent).unwrap());
+        }
+        assert_eq!(
+            colour(update.state_flags()),
+            gdk::RGBA::parse(&accent).unwrap()
+        );
+        // Once that version runs, or was taken back, the icon is as quiet as before. The state it is
+        // in matters here: for any other one GTK works the style out anew.
+        h.bar.show_update(None);
+        pump(20);
+        assert_eq!(glyph(&update).as_deref(), Some("refresh"));
+        assert_eq!(
+            colour(update.state_flags()),
+            minimize.style_context().color(minimize.state_flags())
+        );
+        assert_eq!(
+            update.accessible().unwrap().name().as_deref(),
+            Some("Check for updates")
+        );
+    });
+}
+#[test]
+fn test_open_update_icon_runs_into_its_popup() {
+    run(|| {
+        let h = Header::new();
+        h.bar.show_update(None);
+        pump(20);
+        let update = h.bar.update_button();
+        let (left, _) = update.translate_coordinates(&h.bar, 0, 0).unwrap();
+        // The bar as it is painted: the colours of its rule below the icon and beside it, and those
+        // of the icon's left edge and of its background.
+        let painted = || {
+            let (width, height) = (h.bar.allocated_width(), h.bar.allocated_height());
+            let image =
+                gtk::cairo::ImageSurface::create(gtk::cairo::Format::Rgb24, width, height).unwrap();
+            h.bar.draw(&gtk::cairo::Context::new(&image).unwrap());
+            let stride = image.stride();
+            let data = image.take_data().unwrap();
+            let at = |x: i32, y: i32| {
+                let start = (y * stride + x * 4) as usize;
+                format!(
+                    "#{:02x}{:02x}{:02x}",
+                    data[start + 2],
+                    data[start + 1],
+                    data[start]
+                )
+            };
+            let middle = left + update.allocated_width() / 2;
+            let rule = height - 1;
+            [
+                at(middle, rule),
+                at(left, rule),
+                at(left - 9, rule),
+                at(left, 5),
+                at(left + 4, 5),
+            ]
+        };
+        let ui = impro_core::themes::get_theme(None).ui.clone();
+        let (line, popup, bar) = (&ui["border"], &ui["sidebar_bg"], &ui["bg"]);
+        for _ in 0..2 {
+            assert_eq!(painted(), [line, line, line, bar, bar].map(String::as_str));
+            h.bar.set_update_open(true);
+            pump(20);
+            assert_eq!(
+                painted(),
+                [popup, line, line, line, popup].map(String::as_str)
+            );
+            h.bar.set_update_open(false);
+            pump(20);
+        }
+        assert_eq!(painted(), [line, line, line, bar, bar].map(String::as_str));
     });
 }
 #[test]
