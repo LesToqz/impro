@@ -1,7 +1,6 @@
-//! The panel's 40 × 22 toggle switch: a pill with a sliding 16 px thumb.
+//! The panel's 40 × 22 toggle switch: a box with a sliding 18 px thumb, like those in Settings.
 
 use std::cell::{Cell, RefCell};
-use std::f64::consts::TAU;
 use std::rc::Rc;
 
 use atk::prelude::*;
@@ -16,8 +15,8 @@ pub fn notify_state(object: &atk::Object, state: atk::StateType, value: bool) {
     let bit: u64 = 1u64 << (state.into_glib() as u32);
     object.notify_state_change(bit, value);
 }
-const THUMB: f64 = 16.0;
-const INSET: f64 = 3.0;
+const THUMB: f64 = 18.0;
+const INSET: f64 = 2.0;
 const TRAVEL: f64 = 18.0;
 const DURATION_MS: i32 = 120;
 
@@ -82,66 +81,34 @@ impl Switch {
             let inner = switch.inner.clone();
             area.connect_draw(move |area, cr| {
                 let ctx = area.style_context();
+                let input = color(&ctx, "impro_graph_input", (0.11, 0.15, 0.19));
                 let track = color(&ctx, "impro_graph_track", (0.31, 0.4, 0.47));
+                let muted = color(&ctx, "impro_graph_muted", (0.6, 0.7, 0.8));
                 let accent = color(&ctx, "impro_graph_accent", (0.39, 0.7, 0.93));
+                let text = color(&ctx, "impro_graph_text", (0.9, 0.93, 0.96));
+                let white = gdk::RGBA::new(1.0, 1.0, 1.0, 1.0);
                 let t = inner.position.get();
-                let (r, g, b) = mix(&track, &accent, t);
                 let (w, h) = (
                     area.allocated_width() as f64,
                     area.allocated_height() as f64,
                 );
-                let radius = h / 2.0;
-                cr.new_sub_path();
-                cr.arc(
-                    radius,
-                    radius,
-                    radius,
-                    std::f64::consts::FRAC_PI_2,
-                    3.0 * std::f64::consts::FRAC_PI_2,
-                );
-                cr.arc(
-                    w - radius,
-                    radius,
-                    radius,
-                    -std::f64::consts::FRAC_PI_2,
-                    std::f64::consts::FRAC_PI_2,
-                );
-                cr.close_path();
-                cr.set_source_rgb(r, g, b);
-                let _ = cr.fill();
+                let fill = |(r, g, b): (f64, f64, f64), x: f64, y: f64, w: f64, h: f64| {
+                    cr.set_source_rgb(r, g, b);
+                    cr.rectangle(x, y, w, h);
+                    let _ = cr.fill();
+                };
+                // The 1 px line, which also shows the focus, then the box inside it.
+                let line = if area.has_focus() {
+                    (text.red(), text.green(), text.blue())
+                } else {
+                    mix(&track, &accent, t)
+                };
+                fill(line, 0.0, 0.0, w, h);
+                fill(mix(&input, &accent, t), 1.0, 1.0, w - 2.0, h - 2.0);
                 // Drawn for SIZE; the display scale enlarges the area (see `impro_ui::scale`).
                 let k = h / f64::from(SIZE.1);
-                let thumb = THUMB * k;
-                let x = (INSET + THUMB / 2.0 + TRAVEL * t) * k;
-                let y = h / 2.0;
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.3);
-                cr.arc(x, y + k, thumb / 2.0 + 0.5, 0.0, TAU);
-                let _ = cr.fill();
-                cr.set_source_rgb(1.0, 1.0, 1.0);
-                cr.arc(x, y, thumb / 2.0, 0.0, TAU);
-                let _ = cr.fill();
-                if area.has_focus() {
-                    let text = color(&ctx, "impro_graph_text", (0.9, 0.93, 0.96));
-                    cr.set_source_rgba(text.red(), text.green(), text.blue(), 1.0);
-                    cr.set_line_width(2.0);
-                    cr.new_sub_path();
-                    cr.arc(
-                        radius,
-                        radius,
-                        radius + 1.0,
-                        std::f64::consts::FRAC_PI_2,
-                        3.0 * std::f64::consts::FRAC_PI_2,
-                    );
-                    cr.arc(
-                        w - radius,
-                        radius,
-                        radius + 1.0,
-                        -std::f64::consts::FRAC_PI_2,
-                        std::f64::consts::FRAC_PI_2,
-                    );
-                    cr.close_path();
-                    let _ = cr.stroke();
-                }
+                let (x, thumb) = ((INSET + TRAVEL * t) * k, THUMB * k);
+                fill(mix(&muted, &white, t), x, (h - thumb) / 2.0, thumb, thumb);
                 glib::Propagation::Proceed
             });
         }

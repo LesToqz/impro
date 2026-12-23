@@ -91,9 +91,9 @@ fn test_terminal_palette_rejects_invalid_ansi() {
     }
 }
 #[test]
-fn test_impro_mineral_palettes() {
+fn test_impro_palettes() {
     for (id, bg, accent) in [
-        ("impro-dark", "#182126", "#72b9ad"),
+        ("impro-dark", "#282c34", "#61afef"),
         ("impro-light", "#f4f7f5", "#356e60"),
     ] {
         let t = get_theme(Some(id));

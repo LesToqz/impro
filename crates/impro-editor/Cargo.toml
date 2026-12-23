@@ -12,6 +12,7 @@ gio.workspace = true
 pango.workspace = true
 impro-core.workspace = true
 impro-ui.workspace = true
+impro-chrome = { path = "../impro-chrome" }
 impro-markdown = { path = "../impro-markdown" }
 syntect.workspace = true
 cairo-rs.workspace = true

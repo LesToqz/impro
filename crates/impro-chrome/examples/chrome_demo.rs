@@ -15,15 +15,12 @@ fn main() {
     window.set_default_size(900, 600);
     let menus = gtk::MenuBar::new();
     for name in ["File", "View"] {
-        let item = gtk::MenuItem::with_label(name);
-        let menu = gtk::Menu::new();
+        let menu = bar_menu(&menus, name);
         menu.append(&gtk::MenuItem::with_label(if name == "File" {
             "Quick Switcher…"
         } else {
             "Command Palette…"
         }));
-        item.set_submenu(Some(&menu));
-        menus.append(&item);
     }
     let bar = TitleBar::new(&menus);
     window.set_titlebar(Some(&bar));

@@ -348,7 +348,7 @@ fn test_shortcuts() {
 }
 
 #[test]
-fn test_search_box_under_header_and_forwarding() {
+fn test_search_row_and_forwarding() {
     run(|| {
         let f = setup();
         let children = f.panel.children();
@@ -361,7 +361,11 @@ fn test_search_box_under_header_and_forwarding() {
         );
         let search = f.panel.search();
         let row = search.children()[0].clone().downcast::<gtk::Box>().unwrap();
-        assert_eq!(row.children()[0], search.entry().upcast::<gtk::Widget>());
+        assert_eq!(
+            row.children()[0],
+            search.close_button().upcast::<gtk::Widget>()
+        );
+        assert_eq!(row.children()[1], search.entry().upcast::<gtk::Widget>());
         let received = Rc::new(RefCell::new(Vec::new()));
         let sink = received.clone();
         f.panel
@@ -812,15 +816,42 @@ fn test_header_icons_accessibility_and_instant_css_for_all_themes() {
             atk::prelude::AtkObjectExt::name(&w.accessible().unwrap()).map(|n| n.to_string())
         };
         assert_eq!(name(header.upcast_ref()).as_deref(), Some("EXPLORER"));
-        assert_eq!(header.tooltip_text().as_deref(), Some("EXPLORER"));
-        let actions = header.children()[0].clone().downcast::<gtk::Box>().unwrap();
-        assert_eq!(actions.halign(), gtk::Align::Center);
-        let labels: Vec<_> = actions
+        // The header names the project folder and ends with the search button; New File, New
+        // Folder and Refresh are in the tree's context menu, the notes in the Notes menu.
+        let root = f.root();
+        let folder = root.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(f.panel.header_title(), folder);
+        let search = header
             .children()
-            .iter()
-            .map(|w| name(w).unwrap())
-            .collect();
-        assert_eq!(labels, ["Notes", "New File", "New Folder", "Refresh"]);
+            .last()
+            .unwrap()
+            .clone()
+            .downcast::<gtk::ToggleButton>()
+            .unwrap();
+        assert_eq!(
+            name(search.upcast_ref()).as_deref(),
+            Some("Search in files")
+        );
+        assert!(!f.panel.search_row_visible());
+        // The search row takes the header's place, and its magnifier brings the header back.
+        for close_with_magnifier in [false, true] {
+            search.set_active(true);
+            assert!(f.panel.search_row_visible());
+            window.show_all();
+            assert!(!header.is_visible());
+            if close_with_magnifier {
+                f.panel.search().close_button().clicked();
+            } else {
+                search.set_active(false);
+            }
+            assert!(!f.panel.search_row_visible());
+            assert!(header.is_visible());
+        }
+        assert!(!search.is_active());
+        for label in ["New File", "New Folder", "Refresh"] {
+            let button = f.panel.header_button(label).unwrap();
+            assert!(!button.is_ancestor(&header));
+        }
         for theme in themes::themes() {
             let css = impro_ui::style::build_css(theme);
             impro_ui::style::create_provider(&css).unwrap_or_else(|e| panic!("{}: {e}", theme.id));
@@ -879,7 +910,7 @@ fn test_header_actions_create_in_selected_folder_and_refresh() {
 }
 
 #[test]
-fn test_delete_menu_item_inherits_base_padding_radius_and_danger() {
+fn test_delete_menu_item_inherits_base_padding_square_corners_and_danger() {
     run(|| {
         let f = setup();
         let window = show_panel(&f, "impro-dark");
@@ -906,23 +937,15 @@ fn test_delete_menu_item_inherits_base_padding_radius_and_danger() {
             assert_eq!(got, expected);
             #[allow(deprecated)]
             let padding = context.padding(state);
-            let space = &impro_ui::style::TOKENS["spacing"];
-            let (compact, control) = (
-                space["compact"].as_i64().unwrap() as i16,
-                space["control"].as_i64().unwrap() as i16,
-            );
             assert_eq!(
                 (padding.top, padding.right, padding.bottom, padding.left),
-                (compact, control, compact, control)
+                (6, 8, 6, 8)
             );
             let radius: i32 = context
                 .style_property_for_state("border-radius", state)
                 .get()
                 .unwrap();
-            assert_eq!(
-                i64::from(radius),
-                impro_ui::style::TOKENS["radius"]["item"].as_i64().unwrap()
-            );
+            assert_eq!(radius, 0);
         }
         unsafe { menu.destroy() };
         destroy(&window);
@@ -1111,7 +1134,12 @@ fn test_notes_section_keeps_tree_and_lists_markdown_notes() {
             atk::prelude::AtkObjectExt::name(&new_file.accessible().unwrap()).as_deref(),
             Some("New File")
         );
-        assert!(f.panel.header_button("New Folder").unwrap().is_visible());
+        // The header holds the project folder and search; New Folder is in the context menu.
+        assert!(!f
+            .panel
+            .header_button("New Folder")
+            .unwrap()
+            .is_ancestor(&f.panel));
         std::fs::create_dir_all(notes_folder(&f)).unwrap();
         for name in ["b note.md", "A.md", "skip.txt"] {
             std::fs::write(notes_folder(&f).join(name), "x").unwrap();
@@ -1345,13 +1373,14 @@ fn test_sticky_folders_pin_the_parents_of_the_first_visible_row() {
         let top =
             adjustment.value() + f64::from(tree.background_area(Some(&path), Some(&column)).y());
         let panel = f.panel.clone();
-        let (root, folder) = (f.root(), many.clone());
+        let folder = many.clone();
         let scroll = adjustment.clone();
         pump_until("pinned folders", move || {
             if (scroll.value() - top).abs() > 1.0 {
                 scroll.set_value(top);
             }
-            panel.sticky_folders() == vec![root.clone(), folder.clone()]
+            // The header stands for the root: only the folder is pinned.
+            panel.sticky_folders() == vec![folder.clone()]
         });
         // Back at the top nothing is pinned.
         adjustment.set_value(0.0);

@@ -31,8 +31,7 @@
 
   const $ = (id) => document.getElementById(id);
   const canvas = $('gg'), ctx = canvas.getContext('2d');
-  const tipEl = $('tip'), pulseEl = $('pulse'), stateEl = $('state'), barEl = $('bar'), liveEl = $('live');
-  pulseEl.innerHTML = '<i></i><i></i>';
+  const tipEl = $('tip'), stateEl = $('state'), barEl = $('bar'), liveEl = $('live');
 
   // ------------------------------------------------------------ state
   const settings = { reduceMotion: false, showRemote: true, showTags: true, timeFormat: 'relative' };
@@ -63,7 +62,7 @@
   let press = null;
   const pointer = { x: -1, y: -1, inside: false };
   const perf = { frames: 0, layoutMs: 0, labelMs: 0, drawMs: 0, lastFrameTs: 0, revealMs: 0 };
-  let tipTimer = 0, tipFor = null, pulseTimer = 0, refreshTimer = 0, pulseOn = false;
+  let tipTimer = 0, tipFor = null, refreshTimer = 0;
 
   // ------------------------------------------------------------ theme
   const DEFAULT_THEME = {
@@ -100,7 +99,7 @@
     const lane = (c) => {
       const line = G.legible(c, bg, dark ? 3 : 3.2);
       const fill = G.mix(bg, line, dark ? 0.14 : 0.11);
-      return { line, css: G.toHex(line), fill: G.toHex(fill), text: G.toHex(G.legible(line, fill, 4.6)), glow: G.rgba(line, 0.16), halo: G.rgba(line, dark ? 0.2 : 0.16),
+      return { line, css: G.toHex(line), fill: G.toHex(fill), text: G.toHex(G.legible(line, fill, 4.6)),
         soft: G.rgba(line, 0.5), light: G.toHex(G.mix(line, dark ? [255, 255, 255] : [255, 255, 255], dark ? 0.35 : 0.45)), chip: G.rgba(line, dark ? 0.24 : 0.16) };
     };
     const lanes = src.map(lane);
@@ -109,7 +108,7 @@
     return {
       dark, bg, bgCss: G.toHex(bg), text: G.toHex(text), muted: G.toHex(muted), surface: G.toHex(surface), border: G.toHex(border),
       accent: G.toHex(G.legible(accent, bg, 3)), accentText: G.toHex(G.legible(accent, surface, 4.5)),
-      head: G.toHex(headFill), headFg: G.toHex(fgFor(headFill, t.accent_fg)), headGlow: G.rgba(headFill, 0.22),
+      head: G.toHex(headFill), headFg: G.toHex(fgFor(headFill, t.accent_fg)),
       calloutBg: G.rgba(G.mix(bg, text, dark ? 0.07 : 0.03), 0.94), calloutBorder: G.toHex(G.mix(bg, text, dark ? 0.2 : 0.18)),
       calloutText: G.toHex(G.legible(muted, G.mix(bg, text, 0.07), 4.5)),
       tagBg: G.toHex(G.mix(bg, text, dark ? 0.08 : 0.05)), tagBorder: G.toHex(G.mix(bg, text, dark ? 0.22 : 0.2)),
@@ -121,18 +120,14 @@
   }
   function applyCss() {
     const r = document.documentElement.style, p = pal;
-    const acc = G.parseColor(p.accent), bg = p.bg;
+    const acc = G.parseColor(p.accent);
     const set = (k, v) => r.setProperty(k, v);
     set('--bg', p.bgCss); set('--surface', p.surface); set('--border', p.border); set('--text', p.text); set('--muted', p.muted);
-    set('--accent', p.accent); set('--accent-text', p.accentText); set('--head', p.head); set('--accent-fg', p.headFg);
-    set('--shadow', p.dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.14)');
+    set('--accent', p.accent); set('--accent-text', p.accentText); set('--accent-fg', p.headFg);
     set('--hover', G.rgba(G.parseColor(p.text), p.dark ? 0.08 : 0.06));
-    set('--bar-bg', G.rgba(G.parseColor(p.surface), p.dark ? 0.8 : 0.86));
-    set('--accent-55', G.rgba(acc, 0.55)); set('--accent-13', G.rgba(acc, 0.13));
-    set('--accent-45b', G.toHex(G.mix(G.parseColor(p.border), acc, 0.45))); set('--accent-22s', G.toHex(G.mix(G.parseColor(p.surface), acc, 0.22)));
+    set('--accent-13', G.rgba(acc, 0.13));
     set('--ui-font', p.ui); set('--mono-font', p.mono);
     document.body.style.background = p.bgCss;
-    void bg;
   }
   const laneCol = (li) => {
     if (!L || li < 0) return pal.main;
@@ -321,13 +316,6 @@
   }
 
   // ------------------------------------------------------------ drawing primitives
-  function rr(x, y, w, h, r) {
-    r = Math.min(r, h / 2, w / 2);
-    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
-  }
   function addSegs(path, segs) {
     let first = true;
     for (const s of segs) {
@@ -372,7 +360,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = pal.bgCss;
     ctx.fillRect(0, 0, W, H);
-    if (!L || !L.nodes.length || viewState !== 'data') { updateOverlays(now); return; }
+    if (!L || !L.nodes.length || viewState !== 'data') { updateOverlays(); return; }
     const moving = computeDisplay(now);
     const s = cam.s;
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (W / 2 - cam.x * s), dpr * (H / 2 - cam.y * s));
@@ -435,7 +423,7 @@
     if (collapse) drawRunChips(vx0, vx1);
 
     perf.drawMs = performance.now() - t0;
-    updateOverlays(now);
+    updateOverlays();
   }
 
   function drawEdges(cache, vx0, vx1, vy0, vy1, lineW, collapse) {
@@ -458,17 +446,14 @@
       void N;
     }
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const glow = pal.dark && cam.s > 0.3;
     for (const g of groups.values()) {
       const c = laneCol(g.lane);
-      if (glow) { ctx.strokeStyle = c.glow; ctx.lineWidth = lineW * 3.6; ctx.stroke(g.path); }
       ctx.strokeStyle = c.css; ctx.lineWidth = lineW * (collapse ? 1.6 : 1); ctx.stroke(g.path);
     }
     for (const [e, segs, a] of faint) {
       const c = laneCol(e.track);
       ctx.globalAlpha = a;
       const p = new Path2D(); addSegs(p, segs);
-      if (glow) { ctx.strokeStyle = c.glow; ctx.lineWidth = lineW * 3.6; ctx.stroke(p); }
       ctx.strokeStyle = c.css; ctx.lineWidth = lineW; ctx.stroke(p);
       ctx.globalAlpha = 1;
     }
@@ -540,15 +525,12 @@
       if (sc <= 0.01) continue;
       const r = Math.max(dotRadius(i) * shrink, minR) * sc;
       ctx.globalAlpha = D.a[i];
-      if (hv > 0) { ctx.fillStyle = c.halo; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 7 * hv), 0, Math.PI * 2); ctx.fill(); }
       if (i === L.head) {
-        ctx.fillStyle = pal.headGlow; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 8), 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = pal.bgCss; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 5.5), 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = c.soft; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 4), 0, Math.PI * 2); ctx.stroke();
         ctx.strokeStyle = c.css; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r), 0, Math.PI * 2); ctx.stroke();
         ctx.fillStyle = c.light; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r - 3.3), 0, Math.PI * 2); ctx.fill();
       } else if (nd.merge || (nd.tip && !L.lanes[nd.lane].main)) {
-        if (nd.merge) { ctx.fillStyle = c.halo; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 4.5), 0, Math.PI * 2); ctx.fill(); }
         ctx.fillStyle = pal.bgCss; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r + 1.5), 0, Math.PI * 2); ctx.fill();
         ctx.strokeStyle = c.css; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, Math.max(0.01, r - 1), 0, Math.PI * 2); ctx.stroke();
         ctx.fillStyle = nd.merge ? c.light : c.css; ctx.beginPath(); ctx.arc(x, y, Math.max(1, r - 3.6), 0, Math.PI * 2); ctx.fill();
@@ -588,7 +570,7 @@
       ctx.font = '700 ' + fs + 'px ' + pal.ui;
       const w = Math.max(15, ctx.measureText(txt).width + 8), h = 14;
       const bx = tg.x + 5, by = tg.y - 17;
-      ctx.fillStyle = pal.warn; ctx.beginPath(); rr(bx, by, w, h, 7); ctx.fill();
+      ctx.fillStyle = pal.warn; ctx.fillRect(bx, by, w, h);
       ctx.fillStyle = pal.dark ? '#1a1a1a' : '#ffffff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(txt, bx + w / 2, by + h / 2 + 0.5);
       ctx.textAlign = 'left';
@@ -664,7 +646,7 @@
     ctx.stroke();
     ctx.fillStyle = c.fill; ctx.strokeStyle = lb.dashed ? pal.calloutBorder : c.css; ctx.lineWidth = 1;
     if (lb.dashed) ctx.setLineDash([3.5, 2.5]);
-    ctx.beginPath(); rr(x + 0.5, y + 0.5, w - 1, h - 1, 6.5 * k); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.rect(x + 0.5, y + 0.5, w - 1, h - 1); ctx.fill(); ctx.stroke();
     ctx.setLineDash([]);
     const tc = lb.dashed ? pal.muted : c.text;
     branchIcon(x + 9 * k, y + h / 2 - 6.5 * k, 13 * k, tc, 1.35 * k);
@@ -675,7 +657,7 @@
     tx += measure(lb.text, 13 * k, 600) + 6;
     if (lb.extra) {
       const t = '+' + lb.extra, cw = measure(t, 11 * k, 600) + 10, ch = 15 * k;
-      ctx.fillStyle = c.chip; ctx.beginPath(); rr(tx, y + (h - ch) / 2, cw, ch, ch / 2); ctx.fill();
+      ctx.fillStyle = c.chip; ctx.fillRect(tx, y + (h - ch) / 2, cw, ch);
       ctx.fillStyle = tc; ctx.font = '600 ' + (11 * k).toFixed(2) + 'px ' + pal.ui;
       ctx.fillText(t, tx + 5, y + h / 2 + 0.5);
       tx += cw + 6;
@@ -685,10 +667,7 @@
   function drawHead(lb, p) {
     const x = p.x, y = p.y, w = lb.w, h = lb.h;
     const below = lb.side > 0;
-    ctx.fillStyle = pal.head;
-    ctx.shadowColor = pal.dark ? 'rgba(0,0,0,0.45)' : 'rgba(0,0,0,0.18)'; ctx.shadowBlur = 6; ctx.shadowOffsetY = 1.5;
-    ctx.beginPath(); rr(x, y, w, h, 5); ctx.fill();
-    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+    ctx.fillStyle = pal.head; ctx.fillRect(x, y, w, h);
     ctx.fillStyle = pal.headFg; ctx.textAlign = 'center';
     ctx.font = '700 ' + (h * 0.575).toFixed(2) + 'px ' + pal.ui;
     ctx.fillText('HEAD', x + w / 2, y + h / 2 + 0.5);
@@ -710,7 +689,7 @@
     const below = lb.side > 0;
     if (lb.vertical) {
       ctx.fillStyle = pal.calloutBg; ctx.strokeStyle = pal.calloutBorder; ctx.lineWidth = 1;
-      ctx.beginPath(); rr(x, y, w, h, 6); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
       const ex = lb.side > 0 ? x : x + w, ey = G.clamp(D.y[lb.node], y + 6, y + h - 6);
       ctx.beginPath(); ctx.moveTo(ex, ey - 4); ctx.lineTo(ex + (lb.side > 0 ? -6 : 6), ey); ctx.lineTo(ex, ey + 4); ctx.fill(); ctx.stroke();
       ctx.fillStyle = pal.calloutText; ctx.font = '400 ' + (h * 12 / 22).toFixed(2) + 'px ' + pal.ui;
@@ -719,15 +698,12 @@
     const px = lb.px + (p.x - lb.x);
     ctx.fillStyle = pal.calloutBg; ctx.strokeStyle = pal.calloutBorder; ctx.lineWidth = 1;
     ctx.beginPath();
-    const r = 6, by = below ? y : y + h, ty = below ? y - 6 : y + h + 6;
-    // rounded rect with a pointer on the edge facing the commit
-    ctx.moveTo(x + r, y);
-    if (below) { ctx.lineTo(px - 5, y); ctx.lineTo(px, ty); ctx.lineTo(px + 5, y); }
-    ctx.lineTo(x + w - r, y); ctx.arcTo(x + w, y, x + w, y + r, r);
-    ctx.lineTo(x + w, y + h - r); ctx.arcTo(x + w, y + h, x + w - r, y + h, r);
-    if (!below) { ctx.lineTo(px + 5, by); ctx.lineTo(px, ty); ctx.lineTo(px - 5, by); }
-    ctx.lineTo(x + r, y + h); ctx.arcTo(x, y + h, x, y + h - r, r);
-    ctx.lineTo(x, y + r); ctx.arcTo(x, y, x + r, y, r); ctx.closePath();
+    // a box with a pointer on the edge facing the commit
+    ctx.moveTo(x, y);
+    if (below) { ctx.lineTo(px - 5, y); ctx.lineTo(px, y - 6); ctx.lineTo(px + 5, y); }
+    ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h);
+    if (!below) { ctx.lineTo(px + 5, y + h); ctx.lineTo(px, y + h + 6); ctx.lineTo(px - 5, y + h); }
+    ctx.lineTo(x, y + h); ctx.closePath();
     ctx.fill(); ctx.stroke();
     ctx.fillStyle = pal.calloutText;
     ctx.font = '400 ' + (h * 12 / 22).toFixed(2) + 'px ' + pal.ui;
@@ -738,7 +714,7 @@
     const isRef = lb.kind === 'ref', c = laneCol(lb.lane);
     ctx.fillStyle = pal.tagBg; ctx.strokeStyle = isRef && !lb.dashed ? c.soft : pal.tagBorder; ctx.lineWidth = 1;
     if (lb.dashed) ctx.setLineDash([3, 2]);
-    ctx.beginPath(); rr(x + 0.5, y + 0.5, w - 1, h - 1, 4.5 * k); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.rect(x + 0.5, y + 0.5, w - 1, h - 1); ctx.fill(); ctx.stroke();
     ctx.setLineDash([]);
     const ic = isRef && !lb.dashed ? c.text : pal.muted;
     if (isRef) branchIcon(x + 6 * k, y + h / 2 - 5 * k, 10 * k, ic, 1.1 * k); else tagIcon(x + 6 * k, y + h / 2 - 5 * k, 10 * k, ic, 1.1 * k);
@@ -758,7 +734,7 @@
         const w = ctx.measureText(text).width + 12 / s;
         if (Math.abs(y1 - y0) > h + 10 / s) {
           ctx.fillStyle = pal.tagBg; ctx.strokeStyle = c.soft; ctx.lineWidth = 1 / s;
-          ctx.beginPath(); rr(x + 8 / s, cy - h / 2, w, h, h / 2); ctx.fill(); ctx.stroke();
+          ctx.beginPath(); ctx.rect(x + 8 / s, cy - h / 2, w, h); ctx.fill(); ctx.stroke();
           ctx.fillStyle = c.text; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
           ctx.fillText(text, x + 14 / s, cy + .5 / s);
         }
@@ -774,33 +750,16 @@
       const w = ctx.measureText(t).width + 12 / s, h = 15 / s, cx = (xa + xb) / 2;
       if (xb - xa < w + 10 / s) continue;
       ctx.fillStyle = pal.tagBg; ctx.strokeStyle = c.soft; ctx.lineWidth = 1 / s;
-      ctx.beginPath(); rr(cx - w / 2, y - h - 6 / s, w, h, h / 2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.rect(cx - w / 2, y - h - 6 / s, w, h); ctx.fill(); ctx.stroke();
       ctx.fillStyle = c.text; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(t, cx, y - h / 2 - 6 / s + 0.5 / s);
       ctx.textAlign = 'left';
     }
   }
 
-  // ------------------------------------------------------------ DOM overlays (pulse, tooltip)
-  function updateOverlays(now) {
-    // HEAD pulse ring
-    const showPulse = viewState === 'data' && L && L.head >= 0 && !reduce() && !paused && !hiddenDoc && pulseOn && D && D.a[L.head] > 0.99;
-    if (showPulse) {
-      const x = toSX(D.x[L.head]), y = toSY(D.y[L.head]);
-      const vis = x > -30 && x < W + 30 && y > -30 && y < H + 30;
-      const sz = (C.headR + 4) * 2 * cam.s * (cam.s < 0.55 ? 0.82 : 1);
-      pulseEl.style.transform = 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + (sz / 30).toFixed(3) + ')';
-      pulseEl.style.opacity = vis ? '1' : '0';
-      if (!pulseEl.classList.contains('on')) pulseEl.classList.add('on');
-    } else if (pulseEl.classList.contains('on')) { pulseEl.classList.remove('on'); pulseEl.style.opacity = '0'; }
+  // ------------------------------------------------------------ DOM overlay (tooltip)
+  function updateOverlays() {
     if (tipEl.classList.contains('show') && tipFor) positionTip();
-    void now;
-  }
-  function wakePulse() {
-    if (paused || hiddenDoc || reduce() || !L || L.head < 0) return;
-    clearTimeout(pulseTimer);
-    if (!pulseOn) { pulseOn = true; updateOverlays(performance.now()); }
-    pulseTimer = setTimeout(() => { pulseOn = false; updateOverlays(performance.now()); }, 9000);
   }
 
   function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
@@ -943,12 +902,10 @@
     try { canvas.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
     camTw = null; zoomT = null; inertia = null;
     press = { x, y, cx: cam.x, cy: cam.y, node: hitNode(x, y), moved: false, samples: [[performance.now(), x, y]] };
-    wakePulse();
   }));
   canvas.addEventListener('pointermove', safe((e) => {
     const [x, y] = localXY(e);
     pointer.x = x; pointer.y = y; pointer.inside = true;
-    if (!pulseOn) wakePulse();
     if (press) {
       const dx = x - press.x, dy = y - press.y;
       if (!press.moved && Math.hypot(dx, dy) > 4) { press.moved = true; canvas.classList.add('drag'); hideTip(); setHover(-1); camHome = false; }
@@ -1043,7 +1000,7 @@
       cursor = (cursor < 0 && dirs[e.key] !== 'home' && dirs[e.key] !== 'end') ? start : G.navigate(L, start, dirs[e.key]);
       ensureVisible(cursor);
       requestTip({ kind: 'node', i: cursor }, true);
-      draw(); wakePulse();
+      draw();
       return;
     }
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (cursor >= 0) openCommit(cursor); else if (L.head >= 0) { cursor = L.head; kbFocus = true; draw(); } return; }
@@ -1246,7 +1203,6 @@
       else clampCam();
     }
     edgeCache = null;
-    wakePulse();
     draw(now);
     kick();
   }
@@ -1311,7 +1267,7 @@
         anim = L ? new Array(L.nodes.length) : []; ghosts = []; labelD = 0; animUntil = 0;
         if (camTw) { cam.x = camTw.tx; cam.y = camTw.ty; cam.s = camTw.ts; camTw = null; }
         if (zoomT) { cam.s = zoomT.s; zoomT = null; }
-        inertia = null; pulseOn = false; clearTimeout(pulseTimer);
+        inertia = null;
       }
       if (L) relabel();
       draw();
@@ -1333,8 +1289,8 @@
       paused = true;
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       document.body.classList.add('paused');
-      clearTimeout(pulseTimer); clearTimeout(refreshTimer);
-      $('b-refresh').classList.remove('spin'); pulseOn = false;
+      clearTimeout(refreshTimer);
+      $('b-refresh').classList.remove('spin');
       clearTimeout(tipTimer);
       updateOverlays();
     }),
@@ -1350,7 +1306,7 @@
       slots: L ? L.maxSlot - L.minSlot + 1 : 0, laneGap: gap, scale: cam.s, cam: { x: cam.x, y: cam.y }, width: W, height: H,
       animating: performance.now() < animUntil || !!camTw || !!zoomT || !!inertia, layoutMs: perf.layoutMs, labelMs: perf.labelMs,
       drawMs: perf.drawMs, revealMs: perf.revealMs, selected: hashAt(selected), cursor: hashAt(cursor), hover: hashAt(hover),
-      pulse: pulseEl.classList.contains('on'), reduceMotion: reduce(), tip: tipEl.classList.contains('show'),
+      reduceMotion: reduce(), tip: tipEl.classList.contains('show'),
     }),
   });
   ImproGit._debug = {
@@ -1375,7 +1331,6 @@
     fit: () => moveCamera(fitView(), 0),
     home: () => moveCamera(homeView(), 0),
     setView: (x, y, s) => { camTw = null; zoomT = null; inertia = null; cam.x = x; cam.y = y; cam.s = s; camHome = false; draw(); },
-    pulseNow: () => wakePulse(),
     palette: () => ({ bg: pal.bgCss, dark: pal.dark, main: pal.main, lanes: pal.lanes, head: pal.head, headFg: pal.headFg, muted: pal.muted, calloutText: pal.calloutText }),
   };
 

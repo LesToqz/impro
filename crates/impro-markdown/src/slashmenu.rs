@@ -164,7 +164,7 @@ pub fn for_view(view: &gtk::TextView) -> Option<SlashMenu> {
 impl SlashMenu {
     pub fn new(view: &gtk::TextView) -> Self {
         let buffer = view.buffer().expect("text view buffer");
-        let popover = gtk::Popover::new(Some(view));
+        let popover = impro_ui::widgets::popover(view);
         popover.set_modal(false);
         popover.set_can_focus(false);
         popover.set_position(gtk::PositionType::Bottom);
@@ -173,6 +173,7 @@ impl SlashMenu {
         popover.add(&container);
         let scroll = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.set_propagate_natural_height(true);
         scroll.set_max_content_height(7 * 34 + 22);
         scroll.set_size_request(282, -1);

@@ -321,6 +321,10 @@ fn test_search_box_is_first_under_header() {
             .unwrap();
         assert_eq!(
             row.children()[0],
+            h.search().close_button().upcast::<gtk::Widget>()
+        );
+        assert_eq!(
+            row.children()[1],
             h.search().entry().upcast::<gtk::Widget>()
         );
         assert_eq!(

@@ -14,7 +14,7 @@ use std::{
 };
 
 pub const DEFAULT_MAX_PANES: usize = 6;
-pub const HEADER_HEIGHT: i32 = 30;
+pub const HEADER_HEIGHT: i32 = 32;
 pub const ANIMATION_MS: u32 = 220;
 pub const SCROLLBACK_RANGE: (i64, i64) = (1000, 100000);
 type Factory = Rc<dyn Fn() -> gtk::Widget>;
@@ -690,49 +690,11 @@ impl TerminalPanel {
         self.configure(&terminal);
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.pack_start(&terminal, true, true, 0);
-        let adjustment = terminal.vadjustment().expect("VTE vertical adjustment");
-        let scrollbar = gtk::Scrollbar::new(gtk::Orientation::Vertical, Some(&adjustment));
+        // No scrollbar: only the editor shows one. The terminal scrolls its history with the
+        // wheel and the keyboard; an 8 px lane keeps the text off the pane's right edge.
         let gutter = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         gutter.set_size_request(8, -1);
-        gutter.set_no_show_all(true);
-        scrollbar.set_no_show_all(true);
-        gutter.show();
-        content.pack_start(&scrollbar, false, false, 0);
         content.pack_start(&gutter, false, false, 0);
-        let pending = Rc::new(Cell::new(false));
-        for changed in [false, true] {
-            let pending = pending.clone();
-            let content = content.downgrade();
-            let scrollbar = scrollbar.downgrade();
-            let gutter = gutter.downgrade();
-            let f = move |a: &gtk::Adjustment| {
-                if pending.replace(true) {
-                    return;
-                }
-                let pending = pending.clone();
-                let c = content.clone();
-                let s = scrollbar.clone();
-                let g = gutter.clone();
-                let a = a.downgrade();
-                glib::idle_add_local_once(move || {
-                    pending.set(false);
-                    if let (Some(c), Some(s), Some(g), Some(a)) =
-                        (c.upgrade(), s.upgrade(), g.upgrade(), a.upgrade())
-                    {
-                        if c.parent().is_some() {
-                            let history = a.upper() > a.page_size();
-                            s.set_visible(history);
-                            g.set_visible(!history);
-                        }
-                    }
-                });
-            };
-            if changed {
-                adjustment.connect_changed(f);
-            } else {
-                adjustment.connect_value_changed(f);
-            }
-        }
         let header = PaneHeader::new(
             Path::new(&label_shell)
                 .file_name()
@@ -1477,7 +1439,7 @@ impl TerminalPanel {
         glib::Propagation::Stop
     }
     pub fn context_menu(&self, t: &Terminal) -> gtk::Menu {
-        let menu = gtk::Menu::new();
+        let menu = impro_ui::widgets::menu();
         for label in [
             "Copy",
             "Paste",

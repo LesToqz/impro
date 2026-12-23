@@ -147,9 +147,7 @@ impl Inner {
         }
         if let Some(heading) = heading {
             let title = class(&label(heading, 0.0), "heading");
-            title.set_margin_start(16);
-            title.set_margin_end(16);
-            title.set_margin_bottom(16);
+            title.set_margin_bottom(8);
             group.pack_start(&title, false, false, 0);
         }
         let card = self.make_card();

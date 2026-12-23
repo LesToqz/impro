@@ -9,6 +9,8 @@
 //! * Enter and F2 rename, Space opens (a file as a preview, a folder expands or collapses),
 //!   Delete and Backspace remove, Ctrl+N creates a file and Alt+N a folder, Shift+Alt+C copies
 //!   the path. Up and Down move the selection (GTK's own bindings).
+//! * The root folder's row is kept out of sight under the panel header (see clip.rs), so the
+//!   keyboard never moves onto it and Left never collapses it: the first entry is the top.
 use super::*;
 
 impl ExplorerPanel {
@@ -153,7 +155,27 @@ impl ExplorerPanel {
         let (cursor, _) = self.w().tree.cursor();
         let left = value == key::Left || value == key::KP_Left;
         let right = value == key::Right || value == key::KP_Right;
-        if state.is_empty() && left {
+        let first = gtk::TreePath::from_indicesv(&[0, 0]);
+        if state.is_empty()
+            && (value == key::Up || value == key::KP_Up)
+            && cursor.as_ref() == Some(&first)
+        {
+            // Already at the top: the row above is the hidden root.
+        } else if state.is_empty() && (value == key::Home || value == key::KP_Home) {
+            self.cursor_to_first_entry();
+        } else if state.is_empty() && (value == key::Page_Up || value == key::KP_Page_Up) {
+            // GTK pages up, possibly onto the hidden root: step back down once it has.
+            let weak = self.downgrade();
+            glib::idle_add_local_once(move || {
+                if let Some(panel) = weak.upgrade() {
+                    let (cursor, _) = panel.w().tree.cursor();
+                    if cursor.is_some_and(|path| path.depth() <= 1) {
+                        panel.cursor_to_first_entry();
+                    }
+                }
+            });
+            return false;
+        } else if state.is_empty() && left {
             if let Some(path) = cursor {
                 self.collapse_towards_root(path);
             }
@@ -194,16 +216,34 @@ impl ExplorerPanel {
                 .store
                 .iter(&path)
                 .is_some_and(|iter| util::string(&w.store, &iter, 0) == "folder");
-            if is_folder && w.tree.row_expanded(&path) {
+            if is_folder && path.depth() > 1 && w.tree.row_expanded(&path) {
                 w.tree.collapse_row(&path);
                 w.tree
                     .set_cursor(&path, None::<&gtk::TreeViewColumn>, false);
                 return;
             }
-            if path.depth() <= 1 || !path.up() {
+            // The root stays open: the header stands for it and its row is hidden.
+            if path.depth() <= 2 || !path.up() {
                 return;
             }
         }
+    }
+
+    /// Put the cursor on the root's first entry, the top of the visible tree.
+    fn cursor_to_first_entry(&self) {
+        let w = self.w();
+        let root = gtk::TreePath::new_first();
+        let has_entries = w
+            .store
+            .iter(&root)
+            .is_some_and(|iter| w.store.iter_has_child(&iter));
+        let path = if has_entries {
+            gtk::TreePath::from_indicesv(&[0, 0])
+        } else {
+            root
+        };
+        w.tree
+            .set_cursor(&path, None::<&gtk::TreeViewColumn>, false);
     }
 
     /// Expand the selected folder; when it is already open, select its first row.
@@ -229,7 +269,6 @@ impl ExplorerPanel {
         let root = gtk::TreePath::new_first();
         w.tree.collapse_all();
         w.tree.expand_row(&root, false);
-        w.tree
-            .set_cursor(&root, None::<&gtk::TreeViewColumn>, false);
+        self.cursor_to_first_entry();
     }
 }

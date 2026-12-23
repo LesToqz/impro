@@ -104,27 +104,19 @@ fn test_start_actions_show_only_real_shortcuts() {
             .iter()
             .map(|b| (title(b), labels(b, "impro-welcome-key")))
             .collect();
-        let caps = |accelerator: &str| -> Vec<String> {
-            impro::accel_text(accelerator)
-                .split('+')
-                .map(str::to_owned)
-                .collect()
-        };
+        let shortcut = |accelerator: &str| vec![impro::accel_text(accelerator)];
         let none: Vec<String> = Vec::new();
         assert_eq!(
             rows,
             vec![
                 ("Open Folder…".to_owned(), none.clone()),
-                ("Quick Switcher".to_owned(), caps("<Control>p")),
-                ("Command Palette".to_owned(), caps("<Control><Shift>p")),
+                ("Quick Switcher".to_owned(), shortcut("<Control>p")),
+                ("Command Palette".to_owned(), shortcut("<Control><Shift>p")),
                 ("New Note".to_owned(), none),
-                (
-                    "Settings".to_owned(),
-                    vec!["Ctrl".to_owned(), ",".to_owned()]
-                ),
+                ("Settings".to_owned(), vec!["Ctrl+,".to_owned()]),
             ]
         );
-        // Every chip is a shortcut the window really has.
+        // Every shortcut shown is one the window really has.
         for (label, accelerator) in [
             ("File: Quick Switcher", "Ctrl+P"),
             ("View: Command Palette", "Ctrl+Shift+P"),
@@ -477,8 +469,8 @@ fn test_welcome_follows_theme_and_accent_changes() {
         frame(&h.w.window);
         // GTK prints colours as rgb(); #ff8800 is rgb(255,136,0).
         assert!(
-            css().contains("alpha(rgb(255,136,0), 0.14"),
-            "hover tint is the accent"
+            css().contains("alpha(rgb(255,136,0), 0.8"),
+            "the focus line is the accent"
         );
         assert_ne!(css(), before);
         let accented = css();

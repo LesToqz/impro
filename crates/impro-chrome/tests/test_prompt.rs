@@ -8,6 +8,11 @@ use std::{
     path::PathBuf,
     rc::Rc,
 };
+/// The height of a result row: a line of text, however tall the font makes it, with 5 px above
+/// and below.
+fn row_height(prompt: &Prompt) -> i32 {
+    prompt.rows()[0].title.preferred_height().1 + 10
+}
 #[test]
 fn test_css_parses_for_every_theme() {
     run(|| {
@@ -65,8 +70,15 @@ fn test_row_and_input_heights() {
         let f = Fixture::new();
         let p = prompt(5);
         f.show(&p);
-        assert_eq!(p.entry().allocated_height(), 50);
-        assert!([31, 32].contains(&p.rows()[0].widget.allocated_height()));
+        // The panels' search strip, and full-width rows from the box's line to its other line.
+        assert_eq!(p.entry().allocated_height(), 32);
+        let row = &p.rows()[0].widget;
+        assert_eq!(row.allocated_height(), row_height(&p));
+        assert_eq!(
+            row.translate_coordinates(&p.frame(), 0, 0).unwrap(),
+            (1, 1 + 32)
+        );
+        assert_eq!(row.allocated_width(), p.frame().allocated_width() - 2);
     });
 }
 #[test]
@@ -220,12 +232,23 @@ fn test_outside_click_closes() {
         let f = Fixture::new();
         let p = prompt(5);
         f.show(&p);
-        click(p.widget(), 1., 1.);
+        // Nothing of the palette lies outside its box: the catcher behind it takes the click.
+        let (palette, frame) = (p.widget(), p.frame());
+        assert_eq!(frame.translate_coordinates(palette, 0, 0), Some((0, 0)));
+        assert_eq!(frame.allocated_width(), palette.allocated_width());
+        assert_eq!(frame.allocated_height(), palette.allocated_height());
+        let catcher = f
+            .host
+            .widget()
+            .children()
+            .into_iter()
+            .find(|w| w.style_context().has_class("impro-overlay-catcher"))
+            .unwrap();
+        click(&catcher, 1., 1.);
         assert!(f.host.prompt().is_none());
         assert!(f.text.has_focus());
         f.show(&p);
-        let pos = p.frame().allocation();
-        click(p.widget(), (pos.x() + 10) as f64, (pos.y() + 10) as f64);
+        click(p.widget(), 10., 10.);
         assert!(f.host.prompt().is_some());
     });
 }
@@ -689,10 +712,11 @@ fn test_lazy_rows_keep_scroll_geometry_and_render_on_navigation() {
         let f = Fixture::new();
         let p = prompt(100);
         f.show(&p);
+        let height = row_height(&p);
         assert!(p
             .rows()
             .iter()
-            .all(|row| row.widget.allocated_height() == 32));
+            .all(|row| row.widget.allocated_height() == height));
         assert!(p.rows()[50].widget.child().is_none());
         p.select(99);
         pump(30);
@@ -701,7 +725,7 @@ fn test_lazy_rows_keep_scroll_geometry_and_render_on_navigation() {
         assert!(p
             .rows()
             .iter()
-            .all(|row| row.widget.allocated_height() == 32));
+            .all(|row| row.widget.allocated_height() == height));
         let s = QuickSwitcher::new("");
         s.set_files(
             (0..100)

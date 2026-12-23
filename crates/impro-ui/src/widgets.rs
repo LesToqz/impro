@@ -1,6 +1,7 @@
 //! Reusable compact settings controls; composite handles expose widget() for GTK containers.
 use crate::{motion, scale, style};
-use gtk::prelude::*;
+use glib::translate::{from_glib_borrow, from_glib_none, IntoGlib, ToGlibPtr};
+use gtk::{cairo, prelude::*};
 use impro_core::{settings, themes::UiColors};
 use std::{
     cell::{Cell, RefCell},
@@ -41,6 +42,153 @@ pub fn css(ui: &UiColors) -> String {
 }
 pub fn build_css(ui: &UiColors) -> String {
     css(ui)
+}
+// gtk-rs does not expose this signal because its rectangle argument is mutable.
+// GTK owns both pointers for the duration of the callback; no pointer escapes.
+/// Position overlay children yourself: `callback` gets each child and the rectangle GTK would
+/// use, and returns `true` after setting it. Unlike margins on an end-aligned child, which some
+/// GTK 3.24 releases apply twice, this places the child exactly.
+pub fn connect_child_position(
+    overlay: &gtk::Overlay,
+    callback: impl Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static,
+) {
+    unsafe extern "C" fn trampoline<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool>(
+        _: *mut gtk::ffi::GtkOverlay,
+        child: *mut gtk::ffi::GtkWidget,
+        rect: *mut gdk::ffi::GdkRectangle,
+        data: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        let f = &*(data as *const F);
+        let child: glib::translate::Borrowed<gtk::Widget> = from_glib_borrow(child);
+        let mut value: gdk::Rectangle = from_glib_none(rect);
+        let result = f(&child, &mut value);
+        *rect = *value.to_glib_none().0;
+        result.into_glib()
+    }
+    unsafe fn connect<F: Fn(&gtk::Widget, &mut gdk::Rectangle) -> bool + 'static>(
+        overlay: &gtk::Overlay,
+        f: F,
+    ) {
+        glib::signal::connect_raw(
+            overlay.as_ptr() as *mut _,
+            c"get-child-position".as_ptr(),
+            Some(std::mem::transmute::<*const (), unsafe extern "C" fn()>(
+                trampoline::<F> as *const (),
+            )),
+            Box::into_raw(Box::new(f)),
+        );
+    }
+    unsafe {
+        connect(overlay, callback);
+    }
+}
+/// Hide the scrollbars of a scrolled window. Only the editor shows scrollbars; every other
+/// pane scrolls with the wheel, the touchpad and the keyboard alone (`External` keeps the
+/// scrolling and drops the bar). A direction that never scrolls keeps `Never`, so the
+/// content still sizes the window in that direction.
+pub fn hide_scrollbars(scroll: &gtk::ScrolledWindow) {
+    let hidden = |policy| match policy {
+        gtk::PolicyType::Never => gtk::PolicyType::Never,
+        _ => gtk::PolicyType::External,
+    };
+    let (horizontal, vertical) = scroll.policy();
+    scroll.set_policy(hidden(horizontal), hidden(vertical));
+}
+/// An empty popup menu without GTK's blank check-mark column, so its rows start at the menu's
+/// edge. A menu holding check or radio items still gets the column.
+pub fn menu() -> gtk::Menu {
+    let menu = gtk::Menu::new();
+    menu.set_reserve_toggle_size(false);
+    menu
+}
+/// A popover drawn as a plain box, like the menus. GTK 3 always points an arrow at the anchor;
+/// only the box is painted here, and the arrow's place stays clear.
+pub fn popover(anchor: &impl IsA<gtk::Widget>) -> gtk::Popover {
+    let popover = gtk::Popover::new(Some(anchor));
+    popover.connect_draw(|popover, cr| {
+        let Some(child) = popover.child() else {
+            return glib::Propagation::Proceed;
+        };
+        let context = popover.style_context();
+        let state = popover.state_flags();
+        let (border, padding) = (context.border(state), context.padding(state));
+        let width = popover.border_width() as i32;
+        // The box around the child, as GTK measured it.
+        let inner = child.allocation();
+        let left = child.margin_start() + width + i32::from(border.left + padding.left);
+        let right = child.margin_end() + width + i32::from(border.right + padding.right);
+        let top = child.margin_top() + width + i32::from(border.top + padding.top);
+        let bottom = child.margin_bottom() + width + i32::from(border.bottom + padding.bottom);
+        let (x, y) = (f64::from(inner.x() - left), f64::from(inner.y() - top));
+        let (w, h) = (
+            f64::from(inner.width() + left + right),
+            f64::from(inner.height() + top + bottom),
+        );
+        gtk::render_background(&context, cr, x, y, w, h);
+        gtk::render_frame(&context, cr, x, y, w, h);
+        popover.propagate_draw(&child, cr);
+        glib::Propagation::Stop
+    });
+    popover
+}
+/// The search strip at the top of a side panel: a flat row as tall as the panel headers and the
+/// editor's tab strip, ruled off below, with `leading` (impro's magnifier, or a button showing
+/// it) before a borderless `entry`. More widgets can follow the entry.
+pub fn search_strip(leading: &impl IsA<gtk::Widget>, entry: &gtk::SearchEntry) -> gtk::Box {
+    let strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    class(&strip, "impro-search-strip");
+    class(entry, "impro-strip-entry");
+    // The magnifier before the entry replaces the icon theme's one inside it.
+    entry.set_icon_from_icon_name(gtk::EntryIconPosition::Primary, None);
+    keep_placeholder(entry.upcast_ref());
+    strip.pack_start(leading, false, false, 0);
+    strip.pack_start(entry, true, true, 0);
+    strip
+}
+/// Show an empty entry's placeholder while it has the keyboard too. GTK 3 drops it on focus,
+/// which leaves an entry without a frame looking blank as soon as it opens.
+pub fn keep_placeholder(entry: &gtk::Entry) {
+    // Text an input method is still composing is shown, but not in the entry's buffer yet.
+    let composing = Rc::new(Cell::new(false));
+    let state = composing.clone();
+    entry.connect_preedit_changed(move |entry, text| {
+        state.set(!text.is_empty());
+        entry.queue_draw();
+    });
+    // After the class handler, over the entry's own (empty) text.
+    entry.connect_local("draw", true, move |values| {
+        if let (Ok(entry), Ok(cr)) = (
+            values[0].get::<gtk::Entry>(),
+            values[1].get::<cairo::Context>(),
+        ) {
+            if entry.has_focus() && entry.text_length() == 0 && !composing.get() {
+                draw_placeholder(&entry, &cr);
+            }
+        }
+        Some(false.to_value())
+    });
+}
+/// Paint the placeholder where, and in the colour, GTK paints it without the focus.
+fn draw_placeholder(entry: &gtk::Entry, cr: &cairo::Context) {
+    let Some(text) = entry.placeholder_text() else {
+        return;
+    };
+    let context = entry.style_context();
+    let layout = entry.create_pango_layout(Some(&text));
+    layout.set_ellipsize(pango::EllipsizeMode::End);
+    layout.set_width(entry.text_area().width() * pango::SCALE);
+    if let Some(color) = context.lookup_color("placeholder_text_color") {
+        let channel = |value: f64| (value * f64::from(u16::MAX)).round() as u16;
+        let attributes = pango::AttrList::new();
+        attributes.insert(pango::AttrColor::new_foreground(
+            channel(color.red()),
+            channel(color.green()),
+            channel(color.blue()),
+        ));
+        layout.set_attributes(Some(&attributes));
+    }
+    let (x, y) = entry.layout_offsets();
+    gtk::render_layout(&context, cr, f64::from(x), f64::from(y), &layout);
 }
 macro_rules! handle {
     ($name:ident,$gtk:ty) => {
@@ -370,8 +518,6 @@ impl SettingCard {
             } else if row.header().is_none() {
                 let divider = gtk::Separator::new(gtk::Orientation::Horizontal);
                 class(&divider, "impro-card-divider");
-                divider.set_margin_start(20);
-                divider.set_margin_end(20);
                 divider.show();
                 row.set_header(Some(&divider));
             }

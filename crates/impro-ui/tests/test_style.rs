@@ -19,12 +19,122 @@ fn test_every_theme_parses() {
 #[test]
 fn test_impro_geometry_and_css_tokens() {
     assert_eq!(TOKENS["spacing"]["tight"], 3);
-    assert_eq!(TOKENS["radius"]["button"], 7);
-    let css = build_css(get_theme(None));
+    assert_eq!(TOKENS["geometry"]["focus_ring"], 1);
+    let theme = get_theme(None);
+    let css = build_css(theme);
     assert!(css.contains("font-size: 14px"));
-    assert!(css.contains("border-radius: 11px"));
-    assert!(css.contains("0 5px 17px alpha(#11191d, 0.38)"));
-    assert!(build_css(get_theme(Some("impro-light"))).contains("0 5px 17px alpha(#11191d, 0.16)"));
+    assert!(css.contains("* { border-radius: 0; -gtk-outline-radius: 0; }"));
+    assert!(css.contains(&format!("inset 0 0 0 1px {}", theme.ui["border"])));
+}
+/// The popups of the menus and popovers: a box in the side panels' colour with a 1 px line.
+#[test]
+fn test_popups_are_square_boxes_without_padding_or_check_column() {
+    run(|| {
+        impro_ui::init();
+        let theme = get_theme(Some("impro-dark"));
+        apply_style(Some(theme)).unwrap();
+        let menu = impro_ui::widgets::menu();
+        assert!(!menu.must_reserve_toggle_size());
+        for name in ["First", "Second"] {
+            menu.append(&gtk::MenuItem::with_label(name));
+        }
+        menu.show_all();
+        let context = menu.style_context();
+        let state = gtk::StateFlags::NORMAL;
+        let line = context.border(state);
+        assert_eq!((line.top, line.right, line.bottom, line.left), (1, 1, 1, 1));
+        let padding = context.padding(state);
+        assert_eq!((padding.top, padding.left), (0, 0));
+        let radius = |context: &gtk::StyleContext| -> i32 {
+            context
+                .style_property_for_state("border-radius", state)
+                .get()
+                .unwrap()
+        };
+        assert_eq!(radius(&context), 0);
+        assert_eq!(radius(&menu.children()[0].style_context()), 0);
+        let label = gtk::Label::new(None);
+        let popover = impro_ui::widgets::popover(&label);
+        assert_eq!(radius(&popover.style_context()), 0);
+        unsafe {
+            popover.destroy();
+            menu.destroy();
+        }
+    });
+}
+/// GTK 3 drops the placeholder of a focused entry; the panels' search strip keeps it.
+#[test]
+fn test_search_strip_holds_a_flat_entry_after_its_leading_widget() {
+    run(|| {
+        impro_ui::init();
+        apply_style(None).unwrap();
+        let leading = gtk::Label::new(Some("L"));
+        let entry = gtk::SearchEntry::new();
+        entry.set_placeholder_text(Some("Search files"));
+        let strip = impro_ui::widgets::search_strip(&leading, &entry);
+        let children = strip.children();
+        assert_eq!(children[0], leading.clone().upcast::<gtk::Widget>());
+        assert_eq!(children[1], entry.clone().upcast::<gtk::Widget>());
+        assert!(entry.icon_name(gtk::EntryIconPosition::Primary).is_none());
+        strip.set_valign(gtk::Align::Start);
+        let window = window(&strip);
+        entry.grab_focus();
+        pump(20);
+        assert_eq!(strip.allocated_height(), 32, "31 px and the rule");
+        let border = entry.style_context().border(gtk::StateFlags::FOCUSED);
+        assert_eq!((border.top, border.left), (0, 0));
+        unsafe {
+            window.destroy();
+        }
+    });
+}
+/// Two panes meet at a 1 px line, which the pointer finds from 3 px beside it too.
+#[test]
+fn test_dividers_are_lines_with_a_wider_grab_area() {
+    run(|| {
+        impro_ui::init();
+        let theme = get_theme(Some("impro-dark"));
+        apply_style(Some(theme)).unwrap();
+        for orientation in [gtk::Orientation::Horizontal, gtk::Orientation::Vertical] {
+            let along = |x: i32, y: i32| match orientation {
+                gtk::Orientation::Horizontal => x,
+                _ => y,
+            };
+            let paned = gtk::Paned::new(orientation);
+            let (first, second) = (gtk::Label::new(None), gtk::Label::new(None));
+            paned.pack1(&first, true, true);
+            paned.pack2(&second, true, true);
+            paned.set_position(100);
+            let window = window(&paned);
+            let (width, height) = (first.allocated_width(), first.allocated_height());
+            assert_eq!(along(width, height), 100);
+            let (x, y) = second.translate_coordinates(&paned, 0, 0).unwrap();
+            assert_eq!(along(x, y), 101);
+            let (x, y, width, height) = paned.handle_window().unwrap().geometry();
+            assert_eq!((along(x, y), along(width, height)), (97, 7));
+            // Only the line is painted.
+            let mut surface =
+                gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 200, 200).unwrap();
+            paned.draw(&gtk::cairo::Context::new(&surface).unwrap());
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            let painted: Vec<(usize, String)> = (0..200)
+                .filter_map(|i| {
+                    let (x, y) = match orientation {
+                        gtk::Orientation::Horizontal => (i, 50),
+                        _ => (50, i),
+                    };
+                    let pixel = &data[y * stride + x * 4..][..4];
+                    let colour = format!("#{:02x}{:02x}{:02x}", pixel[2], pixel[1], pixel[0]);
+                    (pixel[3] != 0).then_some((i, colour))
+                })
+                .collect();
+            assert_eq!(painted, [(100, theme.ui["border"].to_string())]);
+            unsafe {
+                window.destroy();
+            }
+        }
+    });
 }
 #[test]
 fn test_base_rules_and_instant_states() {

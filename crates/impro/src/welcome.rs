@@ -1,10 +1,10 @@
-//! The editor's empty state: the impro mark, the main ways to start, and recent folders.
+//! The editor's empty state: the main ways to start, and recent folders.
 //!
 //! Plain GTK widgets styled through `impro_ui::register_css`, so theme and accent changes
 //! apply live with the rest of the application. Nothing here animates or runs a timer, the
 //! rows are ordinary buttons (Tab, arrows, Enter and Space work), and construction reads no
 //! file: the recent list comes from the in-memory view of `state.json` loaded in `launch`.
-use crate::{launch, window::WindowWidgets, MainWindow};
+use crate::{app_icon, launch, window::WindowWidgets, MainWindow};
 use gtk::{atk::prelude::AtkObjectExt, prelude::*};
 use impro_core::themes::UiColors;
 use impro_ui::{
@@ -17,39 +17,33 @@ use std::{
     rc::{Rc, Weak},
 };
 
-const TAGLINE: &str = "Notes, code and a terminal in one window.";
 /// Recent folders shown on the page; the File menu lists all of them.
 const MAX_SHOWN: usize = 5;
 const COLUMN_WIDTH: i32 = 316;
 const COLUMN_GAP: i32 = 40;
-const MARK_HEIGHT: i32 = 68;
+/// The icon has a PNG of exactly this size at 100, 150 and 200 percent.
+const LOGO_SIZE: i32 = 32;
 /// Panes shorter than this (in pixels) use the compact layout.
 const COMPACT_BELOW: i32 = 420;
 
 // Secondary text is the foreground at 74% rather than the muted token: that keeps every
-// bundled theme at or above 4.5:1 on the page and on the key caps, which `muted` does not
-// (3.2:1 to 4.5:1 on several themes). Hover and focus tint with the accent, so an accent
-// change shows here as well; the text itself never changes colour.
+// bundled theme at or above 4.5:1 on the page, which `muted` does not (3.2:1 to 4.5:1 on
+// several themes). Rows are flat like the file tree's: the same hover tint and focus line.
 const CSS: &str = r#"
 .impro-welcome, .impro-welcome viewport { background: {ui['bg']}; }
-.impro-welcome-title { color: {ui['foreground']}; font-size: 26px; font-weight: 600; }
-.impro-welcome-tagline { color: alpha({ui['foreground']}, 0.74); font-size: 14px; }
-.impro-welcome-heading { color: alpha({ui['foreground']}, 0.74); font-size: 12px;
-    font-weight: 600; padding: 0 11px 6px; }
-button.impro-welcome-row { background: transparent; background-image: none;
-    border: 1px solid transparent; border-radius: 8px; box-shadow: none; text-shadow: none;
-    color: {ui['foreground']}; font-size: 14px; min-height: 22px; padding: 6px 10px;
-    transition: none; -gtk-outline-radius: 8px; }
-button.impro-welcome-row:hover, button.impro-welcome-row:focus {
-    background: alpha({ui['accent']}, 0.14); }
-button.impro-welcome-row:active { background: alpha({ui['accent']}, 0.24); }
-label.impro-welcome-key { background: alpha({ui['overlay']}, 0.07);
-    border: 1px solid alpha({ui['overlay']}, 0.14); border-radius: 5px;
-    color: alpha({ui['foreground']}, 0.74); font-size: 11px; font-weight: 500;
-    min-width: 12px; padding: 0 6px; }
-label.impro-welcome-path { color: alpha({ui['foreground']}, 0.74); font-size: 12px; }
-button.impro-welcome-row.impro-welcome-tight { padding: 3px 10px; }
-label.impro-welcome-title.impro-welcome-tight { font-size: 22px; }
+.impro-welcome-title { color: {ui['foreground']}; font-size: 18px; }
+.impro-welcome-heading { color: alpha({ui['foreground']}, 0.74); font-size: 13px;
+    padding: 0 8px 6px; }
+button.impro-welcome-row { background: transparent; background-image: none; border: 0;
+    box-shadow: none; text-shadow: none; color: {ui['foreground']}; font-size: 13px;
+    min-height: 20px; padding: 5px 8px; transition: none; }
+button.impro-welcome-row:hover { background: alpha({ui['overlay']}, 0.045); }
+button.impro-welcome-row:active { background: alpha({ui['overlay']}, 0.095); }
+button.impro-welcome-row:focus { outline: 1px solid alpha({ui['accent']}, 0.8);
+    outline-offset: -1px; }
+label.impro-welcome-key, label.impro-welcome-path { color: alpha({ui['foreground']}, 0.74);
+    font-size: 12px; }
+button.impro-welcome-row.impro-welcome-tight { padding: 2px 8px; }
 label.impro-welcome-heading.impro-welcome-tight { padding-bottom: 3px; }
 "#;
 
@@ -104,31 +98,6 @@ const ACTIONS: [Action; 5] = [
     },
 ];
 
-/// "Ctrl+Shift+P" becomes one cap per key; a trailing "+" key stays a key.
-pub fn keycaps(shortcut: &str) -> Vec<String> {
-    let mut keys = Vec::new();
-    let mut rest = shortcut;
-    loop {
-        match rest.find('+') {
-            Some(0) => {
-                keys.push("+".to_owned());
-                break;
-            }
-            Some(at) => {
-                keys.push(rest[..at].to_owned());
-                rest = &rest[at + 1..];
-            }
-            None => {
-                if !rest.is_empty() {
-                    keys.push(rest.to_owned());
-                }
-                break;
-            }
-        }
-    }
-    keys
-}
-
 fn class(widget: &impl IsA<gtk::Widget>, name: &str) {
     widget.style_context().add_class(name);
 }
@@ -164,12 +133,7 @@ fn action_row(text: &str, shortcut: Option<&str>) -> gtk::Button {
     let title = label(text, "impro-welcome-label");
     row.pack_start(&title, true, true, 0);
     if let Some(shortcut) = shortcut {
-        let keys = gtk::Box::new(gtk::Orientation::Horizontal, 3);
-        keys.set_valign(gtk::Align::Center);
-        for key in keycaps(shortcut) {
-            keys.pack_start(&label(&key, "impro-welcome-key"), false, false, 0);
-        }
-        row.pack_end(&keys, false, false, 0);
+        row.pack_end(&label(shortcut, "impro-welcome-key"), false, false, 0);
     }
     button.add(&row);
     let spoken = text.trim_end_matches('…');
@@ -201,198 +165,25 @@ fn recent_row(path: &std::path::Path, home: Option<&std::path::Path>) -> gtk::Bu
     button
 }
 
-// The impro mark (packaging/icons/impro-mark.svg) as vector paths, so it is crisp at any
-// scale, needs no image decoding, and costs no file access at startup.
-const MARK_DOT: &str = "M349.1 63.5A16.0 16.0 0 0 0 326.1 49.1L216.1 102.6A45.0 45.0 0 0 0 190.8 143.1L190.8 209.6A16.0 16.0 0 0 0 213.8 223.9L324.1 170.1A44.5 44.5 0 0 0 349.1 130.1Z";
-const MARK_BODY: &str = "M357.9 227.1A23.5 23.5 0 0 0 324.0 206.1L192.8 270.6A53.0 53.0 0 0 0 163.2 318.2L163.2 462.5A15.0 15.0 0 0 0 185.8 475.5L329.8 391.8A56.5 56.5 0 0 0 357.9 342.9Z";
-const MARK_SHADE: &str = "M212 262L243 312L357 376L357 500L212 500Z";
-const MARK_LIGHT: &str = "M212 262C212 290 225 302 243 312L357 376L357 190L212 190Z";
-/// The artwork's group scale and the bounds of the drawn shapes after it.
-const MARK_SCALE: f64 = 0.984615;
-const MARK_BOUNDS: (f64, f64, f64, f64) = (160.0, 47.5, 194.0, 422.0);
-
-fn path_tokens(data: &str) -> Vec<Result<char, f64>> {
-    let mut tokens = Vec::new();
-    let mut number = String::new();
-    let flush = |number: &mut String, tokens: &mut Vec<Result<char, f64>>| {
-        if let Ok(value) = number.parse() {
-            tokens.push(Err(value));
-        }
-        number.clear();
-    };
-    for c in data.chars() {
-        match c {
-            c if c.is_ascii_alphabetic() => {
-                flush(&mut number, &mut tokens);
-                tokens.push(Ok(c));
-            }
-            ' ' | ',' => flush(&mut number, &mut tokens),
-            '-' => {
-                flush(&mut number, &mut tokens);
-                number.push(c);
-            }
-            c => number.push(c),
-        }
-    }
-    flush(&mut number, &mut tokens);
-    tokens
-}
-
-/// Trace absolute M, L, C, A (circular arcs only) and Z path data.
-fn trace(cr: &gtk::cairo::Context, data: &str) {
-    let tokens = path_tokens(data);
-    let mut at = 0;
-    let mut current = (0.0, 0.0);
-    let number = |at: &mut usize| {
-        let value = tokens.get(*at).and_then(|t| t.as_ref().err()).copied();
-        *at += 1;
-        value.unwrap_or(0.0)
-    };
-    cr.new_path();
-    while at < tokens.len() {
-        let Ok(command) = tokens[at] else {
-            at += 1;
-            continue;
-        };
-        at += 1;
-        match command {
-            'M' | 'L' => {
-                let (x, y) = (number(&mut at), number(&mut at));
-                if command == 'M' {
-                    cr.move_to(x, y);
-                } else {
-                    cr.line_to(x, y);
-                }
-                current = (x, y);
-            }
-            'C' => {
-                let v: Vec<f64> = (0..6).map(|_| number(&mut at)).collect();
-                cr.curve_to(v[0], v[1], v[2], v[3], v[4], v[5]);
-                current = (v[4], v[5]);
-            }
-            'A' => {
-                let v: Vec<f64> = (0..7).map(|_| number(&mut at)).collect();
-                let (large, sweep, x, y) = (v[3] != 0.0, v[4] != 0.0, v[5], v[6]);
-                arc(cr, current, v[0], large, sweep, (x, y));
-                current = (x, y);
-            }
-            _ => cr.close_path(),
-        }
-    }
-}
-
-/// SVG endpoint arc to a cairo arc (radius is raised to half the chord when too small).
-fn arc(
-    cr: &gtk::cairo::Context,
-    from: (f64, f64),
-    radius: f64,
-    large: bool,
-    sweep: bool,
-    to: (f64, f64),
-) {
-    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-    let chord = dx.hypot(dy);
-    if chord == 0.0 {
-        return;
-    }
-    let r = radius.max(chord / 2.0);
-    let height = (r * r - chord * chord / 4.0).max(0.0).sqrt();
-    let side = if large != sweep { 1.0 } else { -1.0 };
-    let centre = (
-        (from.0 + to.0) / 2.0 + side * height * -dy / chord,
-        (from.1 + to.1) / 2.0 + side * height * dx / chord,
-    );
-    let start = (from.1 - centre.1).atan2(from.0 - centre.0);
-    let mut end = (to.1 - centre.1).atan2(to.0 - centre.0);
-    let tau = std::f64::consts::TAU;
-    if sweep {
-        if end < start {
-            end += tau;
-        }
-        cr.arc(centre.0, centre.1, r, start, end);
-    } else {
-        if end > start {
-            end -= tau;
-        }
-        cr.arc_negative(centre.0, centre.1, r, start, end);
-    }
-}
-
-fn gradient(line: (f64, f64, f64, f64), stops: &[(f64, u32, f64)]) -> gtk::cairo::LinearGradient {
-    let gradient = gtk::cairo::LinearGradient::new(line.0, line.1, line.2, line.3);
-    for &(offset, rgb, alpha) in stops {
-        let channel = |shift: u32| f64::from((rgb >> shift) & 0xff) / 255.0;
-        gradient.add_color_stop_rgba(offset, channel(16), channel(8), channel(0), alpha);
-    }
-    gradient
-}
-
-fn draw_mark(cr: &gtk::cairo::Context, width: f64, height: f64) -> Result<(), gtk::cairo::Error> {
-    let (x, y, w, h) = MARK_BOUNDS;
-    let scale = (width / w).min(height / h);
-    cr.save()?;
-    cr.translate((width - w * scale) / 2.0, (height - h * scale) / 2.0);
-    cr.scale(scale, scale);
-    cr.translate(-x, -y);
-    cr.scale(MARK_SCALE, MARK_SCALE);
-    trace(cr, MARK_DOT);
-    cr.set_source(gradient(
-        (214.0, 224.0, 321.0, 56.0),
-        &[
-            (0.0, 0x4258f5, 1.0),
-            (0.5, 0x7575f8, 1.0),
-            (1.0, 0xa893fa, 1.0),
-        ],
-    ))?;
-    cr.fill()?;
-    trace(cr, MARK_BODY);
-    cr.clip();
-    cr.rectangle(150.0, 190.0, 230.0, 320.0);
-    cr.set_source(gradient(
-        (0.0, 268.0, 0.0, 470.0),
-        &[
-            (0.0, 0x1f2db4, 1.0),
-            (0.25, 0x3f45e4, 1.0),
-            (0.65, 0x4b67f6, 1.0),
-            (1.0, 0x3e77f8, 1.0),
-        ],
-    ))?;
-    cr.fill()?;
-    trace(cr, MARK_SHADE);
-    cr.set_source(gradient(
-        (250.0, 300.0, 191.0, 405.0),
-        &[
-            (0.0, 0x1426b0, 1.0),
-            (0.4, 0x1a34c0, 0.5),
-            (1.0, 0x2050e0, 0.0),
-        ],
-    ))?;
-    cr.fill()?;
-    trace(cr, MARK_LIGHT);
-    cr.set_source(gradient(
-        (286.0, 325.0, 346.0, 212.0),
-        &[(0.0, 0x7c70f7, 1.0), (1.0, 0xa273f8, 1.0)],
-    ))?;
-    cr.fill()?;
-    cr.restore()
-}
-
-fn size_mark(area: &gtk::DrawingArea, height: i32) {
-    let (_, _, w, h) = MARK_BOUNDS;
-    let height = px(height);
-    area.set_size_request((f64::from(height) * w / h).ceil() as i32, height);
-}
-
-fn mark(height: i32) -> gtk::DrawingArea {
+/// The application icon, the one the taskbar shows. It is decoded at the first draw, at the size
+/// it has on this screen, so it is sharp at every display scale.
+fn logo() -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
-    size_mark(&area, height);
+    area.set_size_request(px(LOGO_SIZE), px(LOGO_SIZE));
     area.set_valign(gtk::Align::Center);
+    let decoded = RefCell::new((0, None));
     area.connect_draw(move |area, cr| {
-        let _ = draw_mark(
-            cr,
-            f64::from(area.allocated_width()),
-            f64::from(area.allocated_height()),
-        );
+        let factor = area.scale_factor();
+        let size = px(LOGO_SIZE) * factor;
+        let mut decoded = decoded.borrow_mut();
+        if decoded.0 != size {
+            *decoded = (size, app_icon::at_size(size));
+        }
+        if let Some(icon) = &decoded.1 {
+            cr.scale(1.0 / f64::from(factor), 1.0 / f64::from(factor));
+            cr.set_source_pixbuf(icon, 0.0, 0.0);
+            let _ = cr.paint();
+        }
         glib::Propagation::Proceed
     });
     area
@@ -488,8 +279,6 @@ impl Inner {
 #[derive(Clone)]
 struct Density {
     content: gtk::Box,
-    logo: gtk::DrawingArea,
-    tagline: gtk::Label,
     /// Restyled one by one: a style class set on an ancestor does not reach the rows,
     /// because style invalidation stops at the custom wrapping container.
     tight: Vec<gtk::Widget>,
@@ -499,16 +288,10 @@ struct Density {
 impl Density {
     fn apply(&self, compact: bool) {
         self.compact.set(compact);
-        let (gap, edge, mark) = if compact {
-            (12, 6, 44)
-        } else {
-            (30, 28, MARK_HEIGHT)
-        };
+        let (gap, edge) = if compact { (12, 6) } else { (24, 28) };
         self.content.set_spacing(px(gap));
         self.content.set_margin_top(px(edge));
         self.content.set_margin_bottom(px(edge));
-        size_mark(&self.logo, mark);
-        self.tagline.set_visible(!compact);
         for widget in &self.tight {
             self.restyle(widget);
         }
@@ -532,7 +315,7 @@ fn column(title: &str) -> (gtk::Box, gtk::Box, gtk::Label) {
     column.set_valign(gtk::Align::Start);
     let heading = label(title, "impro-welcome-heading");
     column.pack_start(&heading, false, false, 0);
-    let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 0);
     column.pack_start(&list, false, false, 0);
     (column, list, heading)
 }
@@ -548,16 +331,10 @@ fn build(window: &MainWindow) -> Welcome {
     let weak = window.weak();
 
     let title = label("impro", "impro-welcome-title");
-    let tagline = label(TAGLINE, "impro-welcome-tagline");
-    let words = gtk::Box::new(gtk::Orientation::Vertical, px(2));
-    words.set_valign(gtk::Align::Center);
-    words.pack_start(&title, false, false, 0);
-    words.pack_start(&tagline, false, false, 0);
-    let header = gtk::Box::new(gtk::Orientation::Horizontal, px(18));
-    header.set_margin_start(px(11));
-    let logo = mark(MARK_HEIGHT);
-    header.pack_start(&logo, false, false, 0);
-    header.pack_start(&words, false, false, 0);
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, px(10));
+    header.set_margin_start(px(8));
+    header.pack_start(&logo(), false, false, 0);
+    header.pack_start(&title, false, false, 0);
 
     let (start, start_list, start_heading) = column("Start");
     let mut actions = Vec::new();
@@ -589,19 +366,14 @@ fn build(window: &MainWindow) -> Welcome {
     centered.add(&content);
     let scroller = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
     scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    impro_ui::widgets::hide_scrollbars(&scroller);
     scroller.set_shadow_type(gtk::ShadowType::None);
     class(&scroller, "impro-welcome");
     scroller.add(&centered);
-    let mut tight: Vec<gtk::Widget> = vec![
-        title.upcast(),
-        start_heading.upcast(),
-        recents_heading.upcast(),
-    ];
+    let mut tight: Vec<gtk::Widget> = vec![start_heading.upcast(), recents_heading.upcast()];
     tight.extend(actions.iter().map(|(button, _)| button.clone().upcast()));
     let density = Density {
         content,
-        logo,
-        tagline,
         tight,
         compact: Rc::new(Cell::new(false)),
     };
@@ -671,45 +443,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keycaps_split_on_plus() {
-        assert_eq!(keycaps("Ctrl+Shift+P"), ["Ctrl", "Shift", "P"]);
-        assert_eq!(keycaps("Ctrl+,"), ["Ctrl", ","]);
-        assert_eq!(keycaps("F1"), ["F1"]);
-        assert_eq!(keycaps("Ctrl++"), ["Ctrl", "+"]);
-        assert!(keycaps("").is_empty());
-    }
-
-    #[test]
-    fn mark_paths_tokenize_into_commands_and_numbers() {
-        let tokens = path_tokens("M1.5-2L3 4Z");
-        assert_eq!(
-            tokens,
-            vec![
-                Ok('M'),
-                Err(1.5),
-                Err(-2.0),
-                Ok('L'),
-                Err(3.0),
-                Err(4.0),
-                Ok('Z')
-            ]
-        );
-        // Every path of the mark is made of the commands the tracer understands.
-        for data in [MARK_DOT, MARK_BODY, MARK_SHADE, MARK_LIGHT] {
-            assert!(path_tokens(data)
-                .iter()
-                .all(|t| t.as_ref().map_or(true, |c| "MLCAZ".contains(*c))));
-        }
-    }
-
-    #[test]
     fn css_renders_without_placeholders() {
         let theme = impro_core::themes::get_theme(Some("impro-dark"));
         let css = css(&theme.ui);
         assert!(!css.contains("{ui["), "{css}");
         assert!(
             css.contains(&theme.ui["accent"]),
-            "hover tint follows the accent"
+            "the focus line follows the accent"
         );
         assert!(css.contains(&theme.ui["bg"]));
     }

@@ -6,7 +6,7 @@ use impro_core::themes;
 use impro_explorer::pool::CancelToken;
 use impro_explorer::search::*;
 use impro_explorer::SearchPanel;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Condvar, Mutex};
@@ -830,7 +830,7 @@ fn test_enter_moves_focus_into_results() {
 #[test]
 fn test_css_uses_all_theme_roles_and_parses() {
     run(|| {
-        assert!(search_css_text().contains(".impro-search-entry"));
+        assert!(search_css_text().contains(".impro-search-close"));
         for theme in themes::themes() {
             let css = impro_explorer::search_css_for(&theme.ui);
             impro_ui::style::create_provider(&css).unwrap_or_else(|e| panic!("{}: {e}", theme.id));
@@ -938,14 +938,18 @@ fn rgb(hex: &str) -> (u8, u8, u8) {
 }
 
 #[test]
-fn test_entry_geometry_native_clear_icon_and_focus_ring() {
+fn test_strip_geometry_native_clear_icon_and_no_frame() {
     run(|| {
         let mut f = setup();
         let window = show_styled_window(&mut f);
         let entry = f.panel.entry();
         let secondary = gtk::EntryIconPosition::Secondary;
-        assert_eq!(entry.allocated_height(), 30);
-        assert!(entry.icon_name(gtk::EntryIconPosition::Primary).is_some());
+        // As tall as the explorer's header, which it replaces: 31 px and the rule.
+        let strip = entry.parent().unwrap();
+        assert_eq!(strip.allocated_height(), 32);
+        assert_eq!(entry.allocated_height(), 31);
+        // The magnifier is the button before the entry, not an icon inside it.
+        assert!(entry.icon_name(gtk::EntryIconPosition::Primary).is_none());
         assert!(entry.icon_name(secondary).is_none());
         f.panel.search_now(Some("needle"));
         window.show_all();
@@ -963,28 +967,36 @@ fn test_entry_geometry_native_clear_icon_and_focus_ring() {
         );
         window.show_all();
         assert!(entry.icon_name(secondary).is_none());
-        assert_eq!(entry.allocated_height(), 30);
+        assert_eq!(strip.allocated_height(), 32);
         for name in ["impro-dark", "impro-light"] {
             let theme = themes::get_theme(Some(name));
             impro_ui::apply_theme(theme, None, None, None).unwrap();
             entry.grab_focus();
             window.set_focus_visible(true);
-            let ring = rgb(&theme.ui["border_focus"]);
+            // Focused or not, the entry has no frame: only the strip's rule below it.
+            let background = rgb(&theme.ui["sidebar_bg"]);
+            let rule = rgb(&theme.ui["border"]);
             let (e, w) = (entry.clone(), window.clone());
-            pump_until("focus ring", move || pixel(&w, &e, -1, 15) == ring);
-            let radius: i32 = entry
-                .style_context()
-                .style_property_for_state("border-radius", entry.state_flags())
-                .get()
-                .unwrap_or(0);
-            assert_eq!(radius, 5, "{name}");
+            pump_until("the strip's colours", move || {
+                [(-1, 15), (0, 0), (0, 15), (0, 30)]
+                    .iter()
+                    .all(|&(x, y)| pixel(&w, &e, x, y) == background)
+                    && pixel(&w, &e, 0, 31) == rule
+            });
         }
+        // The magnifier empties the search and lets the explorer bring its header back.
+        f.panel.search_now(Some("needle"));
+        let escaped = Rc::new(Cell::new(0));
+        let count = escaped.clone();
+        f.panel.connect_escaped(move |_| count.set(count.get() + 1));
+        f.panel.close_button().clicked();
+        assert_eq!((f.panel.query().as_str(), escaped.get()), ("", 1));
         destroy(&window);
     });
 }
 
 #[test]
-fn test_result_rows_share_geometry_and_rounded_overlay_in_both_themes() {
+fn test_result_rows_share_geometry_and_full_width_tint_in_both_themes() {
     run(|| {
         let mut f = setup();
         let window = show_styled_window(&mut f);
@@ -1004,26 +1016,35 @@ fn test_result_rows_share_geometry_and_rounded_overlay_in_both_themes() {
             let area = tree.background_area(Some(&path), Some(&column));
             let group_area =
                 tree.background_area(Some(&gtk::TreePath::from_string("0")), Some(&column));
-            assert!((24..=26).contains(&area.height()), "{}", area.height());
+            // The rows of Windows' own font are taller.
+            assert!(
+                cfg!(windows) || (24..=26).contains(&area.height()),
+                "{}",
+                area.height()
+            );
             assert_eq!(group_area.height(), area.height());
             let sidebar = rgb(&theme.ui["sidebar_bg"]);
             let overlay = rgb(&theme.ui["overlay"]);
-            let mix = |a: u8, b: u8| (f64::from(a) * 0.933 + f64::from(b) * 0.067).round() as u8;
+            let mix = |a: u8, b: u8| (f64::from(a) * 0.905 + f64::from(b) * 0.095).round() as u8;
             let tint = (
                 mix(sidebar.0, overlay.0),
                 mix(sidebar.1, overlay.1),
                 mix(sidebar.2, overlay.2),
             );
             let (x, y) = tree.convert_bin_window_to_widget_coords(area.x(), area.y());
-            let (t, w) = (tree.clone(), window.clone());
-            pump_until("corner is sidebar", move || pixel(&w, &t, x, y) == sidebar);
-            let (t, w) = (tree.clone(), window.clone());
-            let (cx, cy) = (x + area.width() - 15, y + area.height() / 2);
-            pump_until("selection tint", move || {
-                let p = pixel(&w, &t, cx, cy);
-                let close = |a: u8, b: u8| a.abs_diff(b) <= 1;
-                close(p.0, tint.0) && close(p.1, tint.1) && close(p.2, tint.2)
-            });
+            // The tint reaches the corners.
+            for (px, py) in [
+                (x, y),
+                (x + area.width() - 15, y + area.height() / 2),
+                (x, y + area.height() - 1),
+            ] {
+                let (t, w) = (tree.clone(), window.clone());
+                pump_until("selection tint", move || {
+                    let p = pixel(&w, &t, px, py);
+                    let close = |a: u8, b: u8| a.abs_diff(b) <= 1;
+                    close(p.0, tint.0) && close(p.1, tint.1) && close(p.2, tint.2)
+                });
+            }
             assert!(!impro_explorer::search_css_for(&theme.ui).contains("transition:"));
         }
         destroy(&window);
@@ -1123,7 +1144,7 @@ fn test_group_and_match_attributes_follow_live_theme_switches() {
 }
 
 #[test]
-fn test_search_toggles_have_compact_geometry_and_accessible_names() {
+fn test_search_toggles_fill_the_strip_and_have_accessible_names() {
     run(|| {
         let mut f = setup();
         let window = show_styled_window(&mut f);
@@ -1135,7 +1156,7 @@ fn test_search_toggles_have_compact_geometry_and_accessible_names() {
                 atk::prelude::AtkObjectExt::name(&button.accessible().unwrap()).as_deref(),
                 Some(name)
             );
-            assert!(button.allocated_height() <= 30);
+            assert_eq!(button.allocated_height(), 31);
             assert!(button.allocated_width() <= 30);
             button.set_active(true);
         }

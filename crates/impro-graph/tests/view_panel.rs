@@ -371,6 +371,38 @@ fn the_local_graph_swaps_in_its_traversal_controls() {
 }
 
 #[test]
+fn an_opened_section_makes_room_for_its_rows_and_a_closed_one_gives_it_back() {
+    run(|| {
+        // Controls that start closed get their first size only when they are opened.
+        for close in [true, false] {
+            let f = Fixture::with(&sample_files(), json!({"close": close}));
+            f.view.set_panel_open(true);
+            let p = f.view.panel();
+            // The parent of a header is its section: the header, the rows and a 1 px rule.
+            let rows = |id: &str| {
+                let head = p.section_head(id).expect("section");
+                head.parent().expect("section box").allocated_height() - head.allocated_height() - 1
+            };
+            assert!(t::wait_for(2_000, || rows("filters") > 50));
+            t::pump(300);
+            assert_eq!(rows("display"), 0);
+            p.click_section("display");
+            assert!(
+                t::wait_for(2_000, || rows("display") > 50),
+                "start closed {close}, section opened: {} px",
+                rows("display")
+            );
+            p.click_section("filters");
+            assert!(
+                t::wait_for(2_000, || rows("filters") == 0),
+                "start closed {close}, section closed: {} px",
+                rows("filters")
+            );
+        }
+    });
+}
+
+#[test]
 fn section_and_panel_state_are_persisted() {
     run(|| {
         let f = Fixture::new();

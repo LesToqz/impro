@@ -11,7 +11,9 @@ use impro_core::{
     settings::{self, Values},
     themes,
 };
-use impro_ui::widgets::{CenteredColumn, NavList, SearchField, SettingCard, SettingRow};
+use impro_ui::widgets::{
+    search_strip, CenteredColumn, NavList, SearchField, SettingCard, SettingRow,
+};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
@@ -118,6 +120,8 @@ type SettingCb = Rc<dyn Fn(&str, &Value)>;
 
 pub(crate) struct Inner {
     pub window: gtk::Window,
+    /// The window's content: the bar, when it is docked, above the panes.
+    pub frame: gtk::Box,
     /// One scrolled column holds a section per page (heading + body); only the current
     /// page's section is visible, or every section with hits while searching. Nothing is
     /// ever reparented, so styles stay resolved when a search starts or ends.
@@ -129,7 +133,6 @@ pub(crate) struct Inner {
     pub searched: Cell<bool>,
     pub nav_pane: gtk::Box,
     pub search_entry: SearchField,
-    pub group_title: gtk::Label,
     pub nav_list: NavList,
     pub updating: Cell<bool>,
     pub searching: Cell<bool>,
@@ -217,6 +220,7 @@ pub(crate) fn page_of(key: &str) -> Option<&'static str> {
 fn scrolled(child: &impl IsA<gtk::Widget>) -> (gtk::ScrolledWindow, CenteredColumn) {
     let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
     scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    impro_ui::widgets::hide_scrollbars(&scroll);
     let column = CenteredColumn::default();
     column.set_focus_vadjustment(&scroll.vadjustment());
     column.add(child);
@@ -284,7 +288,6 @@ impl SettingsDialog {
         window.set_size_request(px(600), px(400));
         let nav_pane = class(&gtk::Box::new(gtk::Orientation::Vertical, 0), "nav");
         let search_entry = SearchField::default();
-        let group_title = class(&label("Options", 0.0), "group-title");
         let nav_list = NavList::new();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let (scroll, column) = scrolled(&content);
@@ -294,8 +297,7 @@ impl SettingsDialog {
         for (_, title, _) in PAGES {
             let section = gtk::Box::new(gtk::Orientation::Vertical, 0);
             let heading = class(&label(title, 0.0), "page-title");
-            heading.set_margin_bottom(16);
-            heading.set_margin_start(16);
+            heading.set_margin_bottom(12);
             heading.set_no_show_all(true);
             section.pack_start(&heading, false, false, 0);
             section.set_no_show_all(true);
@@ -340,6 +342,7 @@ impl SettingsDialog {
         let graph = normalize_graph(graph);
         let inner = Rc::new(Inner {
             window,
+            frame: gtk::Box::new(gtk::Orientation::Vertical, 0),
             scroll,
             column,
             sections,
@@ -348,7 +351,6 @@ impl SettingsDialog {
             searched: Cell::new(false),
             nav_pane,
             search_entry,
-            group_title,
             nav_list,
             updating: Cell::new(true),
             searching: Cell::new(false),
@@ -391,6 +393,19 @@ impl SettingsDialog {
             keep.borrow_mut().take();
         });
         Self { inner }
+    }
+
+    /// Give the window impro's own bar in place of the system's caption: docked at the top of
+    /// the content (Windows, where the frame code removes the caption) or as the client-side
+    /// title bar. Call it before the window is first shown.
+    pub fn set_bar(&self, bar: &gtk::HeaderBar, docked: bool) {
+        if docked {
+            self.inner.frame.pack_start(bar, false, false, 0);
+            self.inner.frame.reorder_child(bar, 0);
+        } else {
+            self.inner.window.set_titlebar(Some(bar));
+        }
+        bar.show_all();
     }
 
     // Signals ---------------------------------------------------------------
@@ -568,9 +583,6 @@ impl SettingsDialog {
     /// The scrolled window that shows the current page (or the search results).
     pub fn content_scroll(&self) -> gtk::ScrolledWindow {
         self.inner.scroll.clone()
-    }
-    pub fn group_title(&self) -> gtk::Label {
-        self.inner.group_title.clone()
     }
     /// The row of a settings key (`graph.<name>` for graph rows, `theme`,
     /// `ignored_folders`, `notes_folder`, `settings_file`); builds its page.
@@ -755,16 +767,14 @@ impl Inner {
         });
 
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        window.add(&root);
-        // Navigation pane.
+        self.frame.pack_start(&root, true, true, 0);
+        window.add(&self.frame);
+        // Navigation pane, laid out like the explorer: a search strip and full-width rows.
         let pane = &self.nav_pane;
-        for side in ["start", "end", "top"] {
-            match side {
-                "start" => self.search_entry.set_margin_start(12),
-                "end" => self.search_entry.set_margin_end(12),
-                _ => self.search_entry.set_margin_top(12),
-            }
-        }
+        let magnifier = impro_ui::glyphs::image("search", 16);
+        magnifier.set_margin_start(impro_ui::scale::px(7));
+        magnifier.set_margin_end(impro_ui::scale::px(4));
+        let strip = search_strip(&magnifier, self.search_entry.widget());
         self.search_entry.connect_changed({
             let weak = weak.clone();
             move |entry| {
@@ -776,15 +786,8 @@ impl Inner {
             let weak = weak.clone();
             move |_, event| prop(upgrade(&weak, |i| i.search_key(event, true)).unwrap_or(false))
         });
-        pane.pack_start(self.search_entry.widget(), false, false, 0);
-        self.group_title.set_margin_top(12 + 8);
-        self.group_title.set_margin_bottom(8);
-        self.group_title.set_margin_start(12 + 8);
-        pane.pack_start(&self.group_title, false, false, 0);
+        pane.pack_start(&strip, false, false, 0);
         let nav = &self.nav_list;
-        nav.set_margin_start(12);
-        nav.set_margin_end(12);
-        nav.set_margin_bottom(12);
         nav.set_filter_func(Some(Box::new({
             let weak = weak.clone();
             move |row| upgrade(&weak, |i| i.nav_filter(row)).unwrap_or(true)
@@ -805,6 +808,7 @@ impl Inner {
         }
         let scroll = gtk::ScrolledWindow::new(gtk::Adjustment::NONE, gtk::Adjustment::NONE);
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(nav.widget());
         pane.pack_start(&scroll, true, true, 0);
         root.pack_start(pane, false, false, 0);
@@ -814,7 +818,7 @@ impl Inner {
             self.nav_list.add_page(id, title, icon);
         }
         self.update_nav_width(900);
-        root.show_all();
+        self.frame.show_all();
         self.nav_list.select_page("appearance");
         if let Some(row) = self.nav_list.rows().get("appearance") {
             self.window.set_focus(Some(row.widget()));

@@ -161,7 +161,7 @@ pub fn tests() {
         );
         pump(100);
         assert_eq!(p.js("ImproGit.stats().frames"), frames);
-        p.check("ImproGit.stats().paused&&!ImproGit.stats().pulse");
+        p.check("ImproGit.stats().paused");
         p.js("window.__timers=0;window.__timeout=window.setTimeout;window.setTimeout=(...a)=>{window.__timers++;return window.__timeout(...a)};true");
         p.call("setSettings", &[json!({"reduceMotion":false})]);
         p.call("setData", std::slice::from_ref(&data));
@@ -206,8 +206,6 @@ pub fn tests() {
             &[data["commits"].as_array().unwrap().last().unwrap()["hash"].clone()],
         );
         p.check("!ImproGit.stats().animating");
-        p.js("ImproGit._debug.pulseNow()");
-        p.check("!ImproGit.stats().pulse");
     });
     run("test_11_new_commit_animates_in_and_head_glides", || {
         p.graph();

@@ -197,7 +197,8 @@ impl Palette {
     }
 }
 
-/// Panel colours derived from the same roles (the surfaces of the controls).
+/// The colours of the controls: the roles of the app's other panels and popups, or shades of the
+/// background for a theme that lacks one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PanelColors {
     pub bg: String,
@@ -209,7 +210,6 @@ pub struct PanelColors {
     pub hover: String,
     pub track: String,
     pub input: String,
-    pub shadow: &'static str,
 }
 
 impl PanelColors {
@@ -219,19 +219,16 @@ impl PanelColors {
         let text = get("foreground", FALLBACK_TEXT);
         let muted = legible(&get("muted", &text), &bg, 3.0);
         let dark = luminance(&bg) < 0.3;
-        let mix =
-            |t_dark: f64, t_light: f64| mix_color(&bg, &text, if dark { t_dark } else { t_light });
+        let role = |k: &str, t_dark: f64, t_light: f64| match ui.get(k) {
+            Some(color) => color.clone(),
+            None => mix_color(&bg, &text, if dark { t_dark } else { t_light }),
+        };
         PanelColors {
-            panel: mix(0.06, 0.035),
-            border: mix(0.13, 0.11),
-            hover: mix(0.11, 0.07),
-            track: mix(0.24, 0.18),
-            input: mix(0.02, 0.0),
-            shadow: if dark {
-                "rgba(0,0,0,0.4)"
-            } else {
-                "rgba(0,0,0,0.12)"
-            },
+            panel: role("sidebar_bg", 0.06, 0.035),
+            border: role("border", 0.13, 0.11),
+            hover: role("hover", 0.11, 0.07),
+            track: role("border_hover", 0.24, 0.18),
+            input: role("input_bg", 0.02, 0.0),
             bg,
             text,
             muted,
@@ -305,14 +302,24 @@ mod tests {
     }
 
     #[test]
-    fn panel_surfaces_follow_the_contrast_direction() {
-        let theme = impro_core::themes::get_theme(Some("impro-dark"));
-        let p = PanelColors::from_theme(&theme.ui, "#63b3ed");
+    fn panel_surfaces_are_the_roles_of_the_side_panels() {
+        for id in ["impro-dark", "impro-light"] {
+            let theme = impro_core::themes::get_theme(Some(id));
+            let p = PanelColors::from_theme(&theme.ui, "#63b3ed");
+            assert_eq!(p.panel, theme.ui["sidebar_bg"], "{id}");
+            assert_eq!(p.border, theme.ui["border"], "{id}");
+            assert_eq!(p.hover, theme.ui["hover"], "{id}");
+            assert_eq!(p.track, theme.ui["border_hover"], "{id}");
+            assert_eq!(p.input, theme.ui["input_bg"], "{id}");
+        }
+    }
+
+    #[test]
+    fn panel_surfaces_are_mixed_for_a_theme_without_the_roles() {
+        let p = PanelColors::from_theme(&BTreeMap::new(), "#63b3ed");
+        assert_eq!(p.bg, FALLBACK_BG);
         assert_ne!(p.panel, p.bg);
-        assert_eq!(p.shadow, "rgba(0,0,0,0.4)");
-        let light = impro_core::themes::get_theme(Some("impro-light"));
-        let l = PanelColors::from_theme(&light.ui, "#3b82f6");
-        assert_eq!(l.shadow, "rgba(0,0,0,0.12)");
-        assert_eq!(l.input, l.bg);
+        assert_ne!(p.border, p.panel);
+        assert_ne!(p.track, p.border);
     }
 }

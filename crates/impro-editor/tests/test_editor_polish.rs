@@ -320,7 +320,7 @@ fn test_tab_titles_stay_whole_and_reorder_middle_close() {
     });
 }
 #[test]
-fn test_status_bottom_right_reserves_last_line_with_find_and_zoom() {
+fn test_editor_reaches_the_bottom_edge_and_the_status_stays_hidden() {
     run(|| {
         let h = Harness::new();
         let t = h.open("a.txt", &"text\n".repeat(100));
@@ -328,33 +328,18 @@ fn test_status_bottom_right_reserves_last_line_with_find_and_zoom() {
             for find in [false, true] {
                 h.panel.set_font_size(size);
                 h.panel.search_bar().set_search_mode(find);
+                h.window.show_all();
                 pump(80);
-                let status = h.panel.status().widget;
-                assert_eq!(h.panel.stack().margin_bottom(), status.allocated_height());
-                assert_eq!(status.halign(), gtk::Align::End);
-                assert_eq!(status.valign(), gtk::Align::End);
+                // The status is kept up to date but never shown: no strip is reserved for it,
+                // the editor (and its horizontal scrollbar) run to the bottom edge.
+                let status = h.panel.status();
+                assert!(!status.widget.is_visible());
+                assert!(!status.widget.is_mapped());
+                assert_eq!(h.panel.stack().margin_bottom(), 0);
+                assert!(status.text().starts_with("Ln 1, Col 1"));
                 assert!(!t.buffer.is_modified());
             }
         }
-    });
-}
-#[test]
-fn test_status_item_hover_has_real_overlay_pixels() {
-    run(|| {
-        let h = Harness::new();
-        h.open("a.txt", "x");
-        let status = h.panel.status();
-        let item = status.items[0].parent().unwrap();
-        let (x, y) = item.translate_coordinates(&h.window, 1, 5).unwrap();
-        let before = pixel(&pixels(&h.window), x, y);
-        let event = gdk::Event::new(gdk::EventType::EnterNotify);
-        status.targets[0].emit_by_name::<bool>("enter-notify-event", &[&event]);
-        pump(50);
-        assert_ne!(before, pixel(&pixels(&h.window), x, y));
-        let event = gdk::Event::new(gdk::EventType::LeaveNotify);
-        status.targets[0].emit_by_name::<bool>("leave-notify-event", &[&event]);
-        pump(50);
-        assert_eq!(before, pixel(&pixels(&h.window), x, y));
     });
 }
 #[test]

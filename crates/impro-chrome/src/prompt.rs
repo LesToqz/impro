@@ -6,7 +6,6 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-pub const SHADOW_MARGINS: (i32, i32, i32, i32) = (24, 48, 72, 48);
 pub const DEFAULT_INSTRUCTIONS: &[(&str, &str)] = &[
     ("↑↓", "to navigate"),
     ("↵", "to use"),
@@ -195,19 +194,16 @@ impl Prompt {
         widget.style_context().add_class("impro-prompt-host");
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.style_context().add_class("impro-prompt");
-        let (top, right, bottom, left) = SHADOW_MARGINS;
-        frame.set_margin_top(top);
-        frame.set_margin_end(right);
-        frame.set_margin_bottom(bottom);
-        frame.set_margin_start(left);
         widget.add(&frame);
         let entry = gtk::Entry::new();
         entry.set_placeholder_text(Some(placeholder));
+        impro_ui::widgets::keep_placeholder(&entry);
         entry.set_hexpand(true);
         entry.style_context().add_class("impro-prompt-input");
         frame.pack_start(&entry, false, false, 0);
         let scroller = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        impro_ui::widgets::hide_scrollbars(&scroller);
         scroller.set_propagate_natural_height(true);
         scroller.style_context().add_class("impro-prompt-scroller");
         let list = gtk::ListBox::new();
@@ -215,10 +211,6 @@ impl Prompt {
         list.set_activate_on_single_click(true);
         list.set_can_focus(false);
         list.style_context().add_class("impro-prompt-results");
-        list.set_margin_top(12);
-        list.set_margin_bottom(12);
-        list.set_margin_start(12);
-        list.set_margin_end(12);
         scroller.add(&list);
         frame.pack_start(&scroller, true, true, 0);
         let empty = gtk::Label::new(Some("No results found."));
@@ -325,26 +317,6 @@ impl Prompt {
                             p.0.selected.set(row.index());
                             list.select_row(Some(&row));
                         }
-                    }
-                }
-            }
-            glib::Propagation::Proceed
-        });
-        let weak = Rc::downgrade(&this.0);
-        this.0.widget.connect_button_press_event(move |w, e| {
-            if let Some(inner) = weak.upgrade() {
-                if let Some((x, y)) = w.translate_coordinates(
-                    &inner.frame,
-                    e.position().0 as i32,
-                    e.position().1 as i32,
-                ) {
-                    if x < 0
-                        || y < 0
-                        || x >= inner.frame.allocated_width()
-                        || y >= inner.frame.allocated_height()
-                    {
-                        Prompt(inner).close();
-                        return glib::Propagation::Stop;
                     }
                 }
             }
@@ -560,7 +532,7 @@ impl Prompt {
         {
             let a = self.0.scroller.vadjustment();
             let rect = row.allocation();
-            let top = (rect.y() + 12) as f64;
+            let top = rect.y() as f64;
             let bottom = top + rect.height() as f64;
             if i == 0 {
                 a.set_value(0.);
@@ -719,12 +691,5 @@ impl Drop for Inner {
     }
 }
 pub fn css(ui: &impro_core::themes::UiColors) -> String {
-    let mut ui = ui.clone();
-    let shadow = if ui["overlay"] == "#ffffff" {
-        "0 1.8px 7.3px alpha(#000000, 0.071), 0 6.3px 24.7px alpha(#000000, 0.112), 0 16px 40px alpha(#000000, 0.2)"
-    } else {
-        "0 1.8px 7.3px alpha(#000000, 0.028), 0 6.3px 24.7px alpha(#000000, 0.042), 0 15px 30px alpha(#000000, 0.1)"
-    };
-    ui.insert("shadow".into(), shadow.into());
-    impro_ui::render_css(include_str!("palette.css"), &ui)
+    impro_ui::render_css(include_str!("palette.css"), ui)
 }

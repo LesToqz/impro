@@ -22,11 +22,8 @@ pub fn css(ui: &UiColors) -> String {
     );
     values.insert(
         "notice_fg".into(),
-        themes::legible(&ui["warning"], "#1a1a1a", 4.5),
+        themes::legible(&ui["warning"], &ui["sidebar_bg"], 4.5),
     );
-    values.insert("menu_radius".into(), "11".into());
-    values.insert("item_radius".into(), "5".into());
-    values.insert("compact".into(), "6".into());
     impro_ui::render_css(include_str!("terminal_bar.css"), &values)
 }
 
@@ -383,7 +380,7 @@ impl PaneHeader {
         self.number.set(position);
         let shell_name = self.shell_name.borrow().clone();
         self.label.set_text(&match self.kind.as_str() {
-            "graph" => "Graph view".into(),
+            "graph" => "Graph View".into(),
             "gitgraph" => "Git graph".into(),
             _ => shell_label(&shell_name, position, cfg!(windows)),
         });
@@ -446,7 +443,7 @@ impl AddButton {
         icon.button.style_context().add_class("impro-terminal-add");
         icon.button.set_halign(gtk::Align::End);
         icon.button.set_valign(gtk::Align::Start);
-        let popover = gtk::Popover::new(Some(&icon.button));
+        let popover = impro_ui::widgets::popover(&icon.button);
         popover.set_position(gtk::PositionType::Bottom);
         popover.style_context().add_class("impro-pane-chooser");
         let choices = gtk::ListBox::new();
@@ -706,8 +703,9 @@ impl LimitToast {
 }
 
 /// Tab label of a shell pane. Linux keeps the executable name run into the number (`bash1`);
-/// Windows uses the names Windows itself gives its shells, with a space (`PowerShell 1`,
-/// `Windows PowerShell 1`, `Command Prompt 1`, otherwise the name without `.exe`).
+/// Windows names the shell plainly (`PowerShell` for both PowerShell 7 and Windows PowerShell,
+/// `Command Prompt`, otherwise the name without `.exe`) and numbers the second pane on
+/// (`PowerShell 2`).
 pub(crate) fn shell_label(shell_name: &str, position: usize, windows: bool) -> String {
     if !windows {
         return format!("{shell_name}{position}");
@@ -721,12 +719,15 @@ pub(crate) fn shell_label(shell_name: &str, position: usize, windows: bool) -> S
         _ => shell_name,
     };
     let name = match stem.to_ascii_lowercase().as_str() {
-        "pwsh" => "PowerShell",
-        "powershell" => "Windows PowerShell",
+        "pwsh" | "powershell" => "PowerShell",
         "cmd" => "Command Prompt",
         _ => stem,
     };
-    format!("{name} {position}")
+    if position <= 1 {
+        name.to_owned()
+    } else {
+        format!("{name} {position}")
+    }
 }
 
 #[cfg(test)]
@@ -740,18 +741,12 @@ mod tests {
     }
 
     #[test]
-    fn windows_labels_use_the_shell_names_windows_uses() {
-        assert_eq!(shell_label("pwsh.exe", 1, true), "PowerShell 1");
-        assert_eq!(
-            shell_label("powershell.exe", 2, true),
-            "Windows PowerShell 2"
-        );
-        assert_eq!(
-            shell_label("PowerShell.EXE", 1, true),
-            "Windows PowerShell 1"
-        );
+    fn windows_labels_name_the_shell_and_number_from_the_second_pane() {
+        assert_eq!(shell_label("pwsh.exe", 1, true), "PowerShell");
+        assert_eq!(shell_label("powershell.exe", 2, true), "PowerShell 2");
+        assert_eq!(shell_label("PowerShell.EXE", 1, true), "PowerShell");
         assert_eq!(shell_label("cmd.exe", 3, true), "Command Prompt 3");
-        assert_eq!(shell_label("bash.exe", 1, true), "bash 1");
-        assert_eq!(shell_label("nu", 1, true), "nu 1");
+        assert_eq!(shell_label("bash.exe", 1, true), "bash");
+        assert_eq!(shell_label("nu", 2, true), "nu 2");
     }
 }

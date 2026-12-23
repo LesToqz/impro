@@ -2,23 +2,23 @@
 .impro-terminal-sep {{ background: {ui['border']}; min-width: 1px; min-height: 1px; border: 0; }}
 .impro-pane-handle {{ background: {ui['panel_bg']}; padding: 0; border: 0; }}
 .impro-pane-handle, .impro-pane-handle .impro-terminal-sep {{ transition: none; }}
-.impro-pane-handle:hover .impro-terminal-sep,
+.impro-pane-handle:hover .impro-terminal-sep {{ background: {ui['border_hover']}; }}
 .impro-pane-handle:active .impro-terminal-sep,
 .impro-pane-handle:focus .impro-terminal-sep {{ background: {ui['accent']}; }}
 .impro-vte {{ padding: 8px; }}
 .impro-terminal-header {{ background: {ui['sidebar_bg']}; color: {ui['muted']}; border: 0;
-    border-bottom: 1px solid {ui['border']}; box-shadow: none; min-height: 29px; padding: 0 4px 0 0; }}
+    border-bottom: 1px solid {ui['border']}; box-shadow: none; min-height: 31px; padding: 0 4px 0 0; }}
 .impro-terminal-header.corner {{ padding-right: 34px; }}
 .impro-terminal-header.active {{ color: {ui['foreground']}; }}
 .impro-terminal-header button, .impro-terminal-add {{ background: transparent; color: {ui['muted']};
-    border: 0; border-radius: 4px; box-shadow: none; text-shadow: none; outline-offset: -1px;
+    border: 0; box-shadow: none; text-shadow: none; outline-offset: -1px;
     min-height: 22px; min-width: 24px; padding: 0; }}
 .impro-terminal-header button {{ margin: 3px 0 3px 2px; }}
 .impro-terminal-header button:hover {{ background: {header_hover}; color: {ui['foreground']}; box-shadow: none; }}
 .impro-terminal-header button.impro-terminal-delete:hover {{ background: alpha({ui['danger']}, 0.15);
     color: {ui['danger']}; }}
 .impro-terminal-header .impro-terminal-header-label {{ min-width: 0; margin: 0; padding: 0 12px;
-    border-radius: 0; font-size: 13px; color: {ui['muted']}; }}
+    font-size: 13px; color: {ui['muted']}; }}
 .impro-terminal-header .impro-terminal-header-label:hover {{ background: {header_hover};
     color: {ui['foreground']}; }}
 .impro-terminal-header.active .impro-terminal-header-label {{ color: {ui['foreground']}; }}
@@ -30,13 +30,11 @@
 .impro-terminal-add.limit {{ color: {ui['limit_tint']}; }}
 .impro-terminal-add.limit:hover {{ color: {ui['warning']}; }}
 .impro-pane-chooser {{ background: {ui['sidebar_bg']}; color: {ui['foreground']};
-    border: 1px solid {ui['border_hover']}; border-radius: {menu_radius}px;
-    padding: {compact}px; }}
+    border: 1px solid {ui['border']}; padding: 0; }}
 .impro-pane-chooser list {{ background: transparent; padding: 0; }}
 .impro-pane-chooser row {{ min-height: 28px; padding: 0 8px; border: 0;
-    border-radius: {item_radius}px; color: {ui['foreground']}; }}
+    color: {ui['foreground']}; }}
 .impro-pane-chooser row:hover {{ background: {header_hover}; }}
 .impro-pane-chooser row:selected {{ background: {ui['hover']}; color: {ui['hover_fg']}; }}
-.impro-terminal-toast {{ background: alpha(#000000, 0.9); color: {notice_fg}; font-size: 13px;
-    font-feature-settings: "tnum"; border: 0; border-radius: 8px; padding: 8px 12px;
-    box-shadow: 0 1px 2px alpha(#000000, 0.121), 0 3.4px 6.7px alpha(#000000, 0.179); }}
+.impro-terminal-toast {{ background: {ui['sidebar_bg']}; color: {notice_fg}; font-size: 13px;
+    font-feature-settings: "tnum"; border: 1px solid {ui['border']}; padding: 7px 11px; }}

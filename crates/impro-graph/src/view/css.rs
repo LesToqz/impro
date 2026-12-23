@@ -32,7 +32,6 @@ pub(crate) fn css_with(c: &PanelColors) -> String {
     ] {
         roles.insert(k.to_string(), v.clone());
     }
-    roles.insert("shadow".to_string(), c.shadow.to_string());
     impro_ui::render_css(include_str!("graph.css"), &roles)
 }
 
@@ -88,10 +87,7 @@ mod tests {
             let theme = impro_core::themes::get_theme(Some(id));
             let text = css(&theme.ui);
             assert!(!text.contains("{bg}") && !text.contains("{accent}"), "{id}");
-            assert!(
-                !text.contains("{panel}") && !text.contains("{shadow}"),
-                "{id}"
-            );
+            assert!(!text.contains("{panel}"), "{id}");
             assert!(text.contains(&format!(
                 "@define-color impro_graph_accent {};",
                 theme.ui["accent"]

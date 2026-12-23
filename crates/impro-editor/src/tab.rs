@@ -38,8 +38,7 @@ pub struct EditorTab {
     md_mode: Cell<&'static str>,
     md_large: Cell<bool>,
     md_toggle: RefCell<Option<gtk::Box>>,
-    md_buttons: RefCell<Vec<(String, gtk::ToggleButton)>>,
-    md_updating: Cell<bool>,
+    md_button: RefCell<Option<gtk::Button>>,
     restore: Rc<RefCell<Option<glib::SourceId>>>,
     pub(crate) revision: Cell<u64>,
     pub(crate) loading: Cell<bool>,
@@ -110,6 +109,12 @@ impl EditorTab {
         chrome.set_highlight_line(panel.highlight_line());
         let source_scroll =
             gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        // The editor is the one pane with scrollbars: classic lanes beside the text (not
+        // overlay indicators), drawn as boxed tracks by editor.css.
+        source_scroll
+            .style_context()
+            .add_class("impro-editor-scroll");
+        source_scroll.set_overlay_scrolling(false);
         source_scroll.add(&view);
         let page = gtk::Overlay::new();
         page.add(&source_scroll);
@@ -141,8 +146,7 @@ impl EditorTab {
             md_mode: Cell::new("source"),
             md_large: Cell::new(false),
             md_toggle: RefCell::new(None),
-            md_buttons: RefCell::new(Vec::new()),
-            md_updating: Cell::new(false),
+            md_button: RefCell::new(None),
             restore: Rc::new(RefCell::new(None)),
             revision: Cell::new(0),
             loading: Cell::new(true),
@@ -150,6 +154,20 @@ impl EditorTab {
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
             dirty_check: RefCell::new(None),
+        });
+        let weak = Rc::downgrade(&tab);
+        impro_ui::widgets::connect_child_position(&tab.page, move |child, rect| {
+            let Some(tab) = weak.upgrade() else {
+                return false;
+            };
+            let toggle = tab.md_toggle.borrow().clone();
+            match toggle {
+                Some(toggle) if child == toggle.upcast_ref::<gtk::Widget>() => {
+                    *rect = tab.toggle_rect(child);
+                    true
+                }
+                _ => false,
+            }
         });
         let weak = Rc::downgrade(&tab);
         tab.header.close.connect_clicked(move |_| {
@@ -620,60 +638,62 @@ impl EditorTab {
     fn sync_toggle(self: &Rc<Self>, visible: bool) {
         if !visible {
             let toggle = self.md_toggle.take();
-            self.md_buttons.replace(Vec::new());
+            self.md_button.replace(None);
             if let Some(t) = toggle {
                 unsafe {
                     t.destroy();
                 }
             }
-            self.source_scroll.set_margin_top(0);
             return;
         }
         if self.md_toggle.borrow().is_some() {
             return;
         }
-        let toggle = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        // One square button in the editor's top-right corner, ruled off on its left and bottom
+        // and flush with the tab strip above and the scrollbar beside it (`toggle_rect`). It
+        // shows the current view, `</>` for the source and an eye for the preview, and a click
+        // switches to the other one.
+        let toggle = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         toggle.style_context().add_class("md-toggle");
         toggle.set_halign(gtk::Align::End);
         toggle.set_valign(gtk::Align::Start);
-        toggle.set_margin_top(5);
-        toggle.set_margin_bottom(5);
-        toggle.set_margin_end(12);
-        let mut buttons = Vec::new();
-        // Icon-only segments (an eye and `</>`), drawn as vector glyphs so they need no theme.
-        for (mode, label, glyph, tooltip) in [
-            ("preview", "Preview", "eye", "Preview (Ctrl+Shift+M)"),
-            ("source", "Code", "code", "Code (Ctrl+Shift+M)"),
-        ] {
-            let button = gtk::ToggleButton::new();
-            button.set_relief(gtk::ReliefStyle::None);
-            button.set_focus_on_click(false);
-            button.set_tooltip_text(Some(tooltip));
-            if let Some(accessible) = button.accessible() {
-                gtk::atk::prelude::AtkObjectExt::set_name(&accessible, label);
-            }
-            button.add(&impro_ui::glyphs::image(glyph, 16));
-            let weak = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(t) = weak.upgrade() {
-                    if !t.md_updating.get() {
-                        t.set_markdown_mode(mode);
-                    }
-                }
-            });
-            toggle.add(&button);
-            buttons.push((mode.to_string(), button));
-        }
-        self.md_buttons.replace(buttons);
-        self.md_toggle.replace(Some(toggle.clone()));
-        self.page.add_overlay(&toggle);
-        let scroll = self.source_scroll.downgrade();
-        toggle.connect_size_allocate(move |_, rect| {
-            if let Some(s) = scroll.upgrade() {
-                s.set_margin_top(rect.height() + 10);
+        let button = gtk::Button::new();
+        button.set_relief(gtk::ReliefStyle::None);
+        button.set_focus_on_click(false);
+        let weak = Rc::downgrade(self);
+        button.connect_clicked(move |_| {
+            if let Some(t) = weak.upgrade() {
+                let next = if t.md_mode.get() == "preview" {
+                    "source"
+                } else {
+                    "preview"
+                };
+                t.set_markdown_mode(next);
             }
         });
+        toggle.add(&button);
+        show_mode(&button, self.md_mode.get());
+        self.md_button.replace(Some(button));
+        self.md_toggle.replace(Some(toggle.clone()));
+        self.page.add_overlay(&toggle);
         toggle.show_all();
+    }
+    /// Where the Markdown toggle sits on the page: in the top-right corner, against the
+    /// vertical scrollbar while that is shown, else against the right edge.
+    fn toggle_rect(&self, toggle: &gtk::Widget) -> gdk::Rectangle {
+        let (width, height) = (toggle.preferred_width().1, toggle.preferred_height().1);
+        let bar = self
+            .source_scroll
+            .vscrollbar()
+            .filter(|bar| bar.is_visible() && bar.is_child_visible())
+            .map_or(0, |bar| bar.allocated_width());
+        let x = (self.page.allocated_width() - width - bar).max(0);
+        gdk::Rectangle::new(x, 0, width, height)
+    }
+    /// The Markdown toggle's button (test seam).
+    #[doc(hidden)]
+    pub fn markdown_button(&self) -> Option<gtk::Button> {
+        self.md_button.borrow().clone()
     }
     pub fn set_markdown_mode(&self, mode: &str) {
         let renderer = self.md_renderer.borrow().clone();
@@ -704,12 +724,10 @@ impl EditorTab {
         let editable = !(live && location == "project");
         self.view.set_editable(editable);
         self.view.set_cursor_visible(editable);
-        let buttons = self.md_buttons.borrow().clone();
-        self.md_updating.set(true);
-        for (choice, b) in buttons {
-            b.set_active(choice == mode);
+        let button = self.md_button.borrow().clone();
+        if let Some(button) = button {
+            show_mode(&button, mode);
         }
-        self.md_updating.set(false);
         self.detect_language();
         self.chrome.set_line_numbers(panel.line_numbers() && !live);
         self.chrome
@@ -796,6 +814,30 @@ impl EditorTab {
         }
         self.highlighter.destroy();
         self.chrome.destroy();
+    }
+}
+/// Show `mode` on the Markdown toggle: `</>` for the source and an eye for the preview, with
+/// a tooltip naming what a click switches to.
+fn show_mode(button: &gtk::Button, mode: &str) {
+    let (glyph, name, tooltip) = if mode == "preview" {
+        ("eye", "Preview", "Show code (Ctrl+Shift+M)")
+    } else {
+        ("code", "Code", "Show preview (Ctrl+Shift+M)")
+    };
+    match button
+        .child()
+        .and_then(|child| child.downcast::<gtk::DrawingArea>().ok())
+    {
+        Some(image) => impro_ui::glyphs::set_name(&image, glyph),
+        None => {
+            let image = impro_ui::glyphs::image(glyph, 16);
+            image.show();
+            button.add(&image);
+        }
+    }
+    button.set_tooltip_text(Some(tooltip));
+    if let Some(accessible) = button.accessible() {
+        gtk::atk::prelude::AtkObjectExt::set_name(&accessible, name);
     }
 }
 pub(crate) fn is_markdown(path: &Path) -> bool {

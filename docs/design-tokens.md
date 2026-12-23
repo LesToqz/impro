@@ -13,8 +13,10 @@ milliseconds. Names describe their purpose within impro.
 ## Geometry and typography
 
 A three-pixel spacing rhythm distinguishes close controls from sections and
-workspace boundaries. Soft corners keep the interface calm without rounding
-every surface into a pill.
+workspace boundaries. Everything is a flat box: square corners and 1-pixel lines
+in the `border` colour, without shadows, gradients or glows. The first rule of
+`style.css` squares GTK's stock controls, dialogs and popups as well; only radio
+marks stay round, which tells them from check boxes.
 
 | Group | Token | Value |
 | --- | --- | --- |
@@ -24,15 +26,10 @@ every surface into a pill.
 | Spacing | section | 15 |
 | Spacing | panel | 21 |
 | Spacing | canvas | 33 |
-| Radius | button, input | 7 |
-| Radius | menu | 11 |
-| Radius | item | 5 |
-| Radius | tooltip | 6 |
-| Radius | scrollbar | 4 |
 | Geometry | button_content | 22 |
 | Geometry | entry_content | 20 |
 | Geometry | border | 1 |
-| Geometry | focus_ring | 2 |
+| Geometry | focus_ring | 1 |
 | Geometry | scrollbar_thumb | 6 |
 | Geometry | scrollbar_margin | 2 |
 | Geometry | terminal_scrollbar_margin | 1 |
@@ -43,16 +40,32 @@ every surface into a pill.
 | Typography | menu | 13 |
 | Typography | tooltip | 12 |
 
-General scrollbar thickness is 10: a 6-pixel thumb plus two 2-pixel margins.
-The terminal already reserves an 8-pixel lane when scrollback is empty. Its
-vertical slider uses 1-pixel side margins so showing scrollback preserves the
-terminal's text width. The 34-pixel minimum length keeps the thumb discoverable.
-The separator's transparent hit padding enlarges its target without a thick line.
-Its allocated thickness is 7 pixels: `separator + 2 * separator_hit_padding`.
-Layout code must measure this CSS allocation rather than GTK's deprecated
-`handle-size` style property, which can report a different thickness.
+Only the editor shows scrollbars. Every other pane (explorer, search results,
+notes, terminals, graph controls, settings, palettes, Git pages) scrolls with the
+wheel, the touchpad and the keyboard alone: `impro_ui::widgets::hide_scrollbars`
+sets GTK's `External` policy, which keeps scrolling and drops the bar. The
+terminal keeps an 8-pixel lane at its right edge instead of a scrollbar.
 
-## Compositing and shadows
+The editor's scrollbars are classic lanes (no overlay indicators), styled in
+`editor.css`: a 12-pixel track on the editor background, ruled off from the text
+by a 1-pixel `border` line, with a square thumb in the `sidebar_bg` colour edged
+by `border` lines at both ends. The 34-pixel minimum length keeps the thumb
+discoverable. The tokens above still style any other GTK scrollbar.
+
+Pane dividers are plain 1-pixel lines and the panels on both sides run up to them. The
+pointer finds a divider from `separator_hit_padding` pixels beside the line too: the
+handle has that much transparent padding, and a negative margin of the same size gives
+the room back to the panels, so no strip of another colour shows. Layout code must
+measure the divider's CSS allocation rather than GTK's deprecated `handle-size` style
+property, which can report a different thickness.
+
+Menus, popovers, palettes and dialogs are boxes in the `sidebar_bg` colour with a
+1-pixel `border` line. They have no padding of their own: rows run from line to line,
+like the file tree's. `impro_ui::widgets::menu` and `popover` build them without GTK's
+blank check-mark column and arrow, and `impro_chrome::frame_dialog` gives a GTK dialog
+impro's bar and a row of full-width buttons.
+
+## Compositing
 
 | Token | Value |
 | --- | --- |
@@ -62,13 +75,9 @@ Layout code must measure this CSS allocation rather than GTK's deprecated
 | selection_light | 0.19 |
 | scrollbar | 0.21 |
 | scrollbar_hover | 0.36 |
-| Popup shadow offset | 0 / 5 |
-| Popup shadow blur | 17 |
-| Popup shadow color | #11191d |
-| Popup shadow alpha, dark / light | 0.38 / 0.16 |
 
 Hover overlays use white on dark surfaces and black on light surfaces.
-Selection uses the accent; shadows separate transient surfaces from the workspace.
+Selection uses the accent; a `border` line separates popups from the workspace.
 The lower selection alpha on light surfaces avoids muddying text backgrounds.
 
 ## Motion
@@ -128,45 +137,48 @@ The application reduce-motion preference, `IMPRO_REDUCE_MOTION=1`, or GTK's
 disabled animation setting makes new tweens finish immediately. Token changes
 do not alter this behavior, cancellation, or completion callbacks.
 
-## Mineral palettes
+## impro palettes
 
-Blue-grey dark surfaces and a muted green accent support long work sessions.
-Light surfaces use green-tinted paper with darker ink. The following are palette
-inputs; syntax and derived text roles retain automatic contrast correction.
+impro Dark uses neutral One Dark surfaces: the editor, the title bar and the
+terminal on `#282c34`, the side panels and every panel header on `#21252b`, all
+divided by visible 1-pixel lines, with a blue accent. impro Light keeps
+green-tinted paper with darker ink. The following are palette inputs; syntax and
+derived text roles retain automatic contrast correction.
 
 | Role | impro Dark | impro Light |
 | --- | --- | --- |
-| Background | #182126 | #f4f7f5 |
-| Sidebar | #202c32 | #e9efec |
-| Panel / alternate surface | #26343b | #dfe8e3 |
-| Foreground | #e3eceb | #20352e |
-| Muted | #a3b5b8 | #526a60 |
-| Accent / focus border | #72b9ad | #356e60 |
-| Border | #3b5059 | #b3c4bb |
-| Hover border | #59737d | #8aab9b |
-| Faint | #81989f | #6a8175 |
-| Accent text | #91d0c4 | #356e60 |
-| Accent hover | #8acabd | #417c6c |
-| Danger | #ec9294 | #9b424c |
-| Input background | #1c282e | #fcfdfb |
-| Button background | #30434b | #d5e2da |
-| Button hover | #3b5059 | #c8dcd2 |
-| Warning | #dbca91 | #75622a |
-| Syntax comment | #91a7aa | #60766c |
-| Syntax red | #ec9294 | #9b424c |
-| Syntax orange | #dcb183 | #865b32 |
-| Syntax yellow | #dbca91 | #75622a |
-| Syntax green | #9dca9a | #3e7050 |
-| Syntax cyan | #87c8cd | #316c75 |
-| Syntax blue | #91bce3 | #3d6293 |
-| Syntax purple | #c4a6db | #77548c |
+| Background | #282c34 | #f4f7f5 |
+| Sidebar | #21252b | #e9efec |
+| Panel / alternate surface | #2c313a | #dfe8e3 |
+| Foreground | #c8ccd4 | #20352e |
+| Muted | #828997 | #526a60 |
+| Accent / focus border | #61afef | #356e60 |
+| Border | #4b5059 | #b3c4bb |
+| Hover border | #5c6370 | #8aab9b |
+| Faint | #646b77 | #6a8175 |
+| Accent text | #61afef | #356e60 |
+| Accent hover | #7dbdf1 | #417c6c |
+| Danger | #e06c75 | #9b424c |
+| Input background | #1d2025 | #fcfdfb |
+| Button background | #2c313a | #d5e2da |
+| Button hover | #3e4451 | #c8dcd2 |
+| Warning | #e5c07b | #75622a |
+| Syntax comment | #5c6370 | #60766c |
+| Syntax red | #e06c75 | #9b424c |
+| Syntax orange | #d19a66 | #865b32 |
+| Syntax yellow | #e5c07b | #75622a |
+| Syntax green | #98c379 | #3e7050 |
+| Syntax cyan | #56b6c2 | #316c75 |
+| Syntax blue | #61afef | #3d6293 |
+| Syntax purple | #c678dd | #77548c |
 
-Titlebar and status surfaces use the sidebar. Active and editor selections mix
-the accent at 0.26 in dark themes and 0.19 in light themes. Inactive selection,
+The title bar uses the editor background; status surfaces use the sidebar.
+Active and editor selections mix the accent at 0.26 in dark themes and 0.19 in
+light themes. Inactive selection,
 hover and tab-close hover mix their overlay at 0.09. The terminal cursor uses
 the foreground color.
 Editor gutter labels use `faint` for ordinary lines and `muted` for the active
-line: impro Dark supplies `#81989f` and `#a3b5b8`, respectively.
+line: impro Dark supplies `#646b77` and `#828997`, respectively.
 
 For other catalogue themes, extended hover borders and accent hover mix their
 base with foreground at 0.18; focus borders use 0.42. Git status colors start
@@ -178,22 +190,22 @@ Terminal ANSI colors, in index order:
 
 | Index | Dark | Light |
 | --- | --- | --- |
-| 0 | #182126 | #20352e |
-| 1 | #ec9294 | #9b424c |
-| 2 | #9dca9a | #3e7050 |
-| 3 | #dbca91 | #75622a |
-| 4 | #91bce3 | #3d6293 |
-| 5 | #c4a6db | #77548c |
-| 6 | #87c8cd | #316c75 |
-| 7 | #cbd9d8 | #dfe8e3 |
-| 8 | #728b92 | #60766c |
-| 9 | #f4b0ac | #b55761 |
-| 10 | #b8deb0 | #54865f |
-| 11 | #eddfab | #917c3d |
-| 12 | #b1d4ee | #567db0 |
-| 13 | #dec0ea | #936da6 |
-| 14 | #abe0df | #4b8690 |
-| 15 | #e3eceb | #f4f7f5 |
+| 0 | #3f4451 | #20352e |
+| 1 | #e06c75 | #9b424c |
+| 2 | #98c379 | #3e7050 |
+| 3 | #e5c07b | #75622a |
+| 4 | #61afef | #3d6293 |
+| 5 | #c678dd | #77548c |
+| 6 | #56b6c2 | #316c75 |
+| 7 | #c8ccd4 | #dfe8e3 |
+| 8 | #5c6370 | #60766c |
+| 9 | #ef8b93 | #b55761 |
+| 10 | #b1d89a | #54865f |
+| 11 | #efcf93 | #917c3d |
+| 12 | #82c1f3 | #567db0 |
+| 13 | #d59ae6 | #936da6 |
+| 14 | #7cc7d0 | #4b8690 |
+| 15 | #e6e9ef | #f4f7f5 |
 
 Component-specific geometry outside these shared tokens remains under those
 components' ownership. This table defines impro's shared token system and

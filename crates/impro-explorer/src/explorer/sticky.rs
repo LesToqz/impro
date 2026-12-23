@@ -1,10 +1,12 @@
 //! Sticky folders, as in Zed's project panel: while the tree is scrolled into a folder, the
-//! folders holding the first visible row stay pinned at the top, one row each, with a soft
-//! shadow under the last. When a folder's last row scrolls past, its pinned row is pushed up
-//! with it. A click on a pinned folder scrolls the tree back to that folder.
+//! folders holding the first visible row stay pinned at the top, one row each, ruled off below
+//! the last. When a folder's last row scrolls past, its pinned row is pushed up with it. A
+//! click on a pinned folder scrolls the tree back to that folder.
 //!
 //! The rows are painted on a drawing area laid over the tree's scrolled window, from the same
-//! glyphs, text and indent guides as the tree.
+//! glyphs, text and indent guides as the tree. The root folder is never pinned: the panel
+//! header shows it, and its row is kept out of sight above the visible part of the tree
+//! (see clip.rs), so the visible top is one row below the top of the tree's own view.
 use super::*;
 use gtk::cairo;
 
@@ -26,8 +28,8 @@ pub(crate) struct Sticky {
     pub hovered: Option<usize>,
 }
 
-/// Height of the shadow under the last pinned row.
-const SHADOW: i32 = 6;
+/// Height of the rule under the last pinned row.
+const RULE: i32 = 1;
 
 impl ExplorerPanel {
     /// The overlay drawing area, hooked to the tree's scrolling and expansion.
@@ -133,7 +135,7 @@ impl ExplorerPanel {
         let height = if rows.rows.is_empty() {
             0
         } else {
-            rows.row_height * rows.rows.len() as i32 + rows.drift + impro_ui::scale::px(SHADOW)
+            rows.row_height * rows.rows.len() as i32 + rows.drift + RULE
         };
         let hovered = if height > 0 {
             self.imp().sticky.borrow().hovered
@@ -154,7 +156,7 @@ impl ExplorerPanel {
         if !area.is_visible() {
             area.show();
         }
-        // Only the pinned rows take the pointer; the shadow under them lets clicks through to
+        // Only the pinned rows take the pointer; the rule under them lets clicks through to
         // the row it overlaps.
         let input = gtk::cairo::RectangleInt::new(0, 0, i32::MAX / 2, rows_height);
         area.input_shape_combine_region(Some(&gtk::cairo::Region::create_rectangle(&input)));
@@ -216,16 +218,20 @@ impl ExplorerPanel {
             folders.push(parent.clone());
         }
         folders.reverse();
-        if folders.is_empty() {
-            return empty;
-        }
-        let drift = if drifting {
+        // Positions below are in the tree's view, whose top row (the root's place) is hidden:
+        // counting the root there keeps them right for the visible rows under it.
+        let drift = if drifting && !folders.is_empty() {
             let area = tree.background_area(Some(&anchor_path), Some(&column));
             let bottom = area.y() + area.height();
             (bottom - height * folders.len() as i32).min(0)
         } else {
             0
         };
+        // The header stands for the root.
+        folders.retain(|path| path.depth() > 1);
+        if folders.is_empty() {
+            return empty;
+        }
         let rows = folders
             .into_iter()
             .filter_map(|path| {
@@ -291,7 +297,8 @@ impl ExplorerPanel {
         let adjustment = w.scroll.vadjustment();
         let area = w.tree.background_area(Some(&path), Some(&column));
         let top = adjustment.value() + f64::from(area.y());
-        let value = top - f64::from(height * index as i32) - 1.0;
+        // `index` pinned rows sit above it, and the hidden root row above those.
+        let value = top - f64::from(height * (index as i32 + 1)) - 1.0;
         let max = adjustment.upper() - adjustment.page_size();
         adjustment.set_value(value.clamp(adjustment.lower(), max.max(adjustment.lower())));
     }
@@ -385,15 +392,17 @@ impl ExplorerPanel {
             cr.move_to(text_x.round(), text_y);
             pangocairo::functions::show_layout(cr, &layout);
         }
-        // Shadow under the last row.
-        let last = sticky.rows.len() - 1;
-        let bottom = f64::from(Self::sticky_top(&sticky, last) + height);
-        let shadow = f64::from(impro_ui::scale::px(SHADOW));
-        let gradient = cairo::LinearGradient::new(0.0, bottom, 0.0, bottom + shadow);
-        gradient.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.10);
-        gradient.add_color_stop_rgba(1.0, 0.0, 0.0, 0.0, 0.0);
-        let _ = cr.set_source(&gradient);
-        cr.rectangle(0.0, bottom, width, shadow);
-        let _ = cr.fill();
+        // The rule under the last row.
+        if let Some(color) = lookup("impro_explorer_rule") {
+            let last = sticky.rows.len() - 1;
+            source(&color);
+            cr.rectangle(
+                0.0,
+                f64::from(Self::sticky_top(&sticky, last) + height),
+                width,
+                f64::from(RULE),
+            );
+            let _ = cr.fill();
+        }
     }
 }

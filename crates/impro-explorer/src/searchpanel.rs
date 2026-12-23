@@ -81,6 +81,9 @@ struct NameJob {
 }
 
 struct Widgets {
+    /// The close button, the entry and its toggles, above the content or the results.
+    row: gtk::Box,
+    close_button: gtk::Button,
     entry: gtk::SearchEntry,
     case_button: gtk::ToggleButton,
     regex_button: gtk::ToggleButton,
@@ -197,21 +200,30 @@ impl SearchPanel {
         let imp = self.imp();
         self.style_context().add_class("impro-search");
         *imp.root.borrow_mut() = absolute_or_empty(root);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-        row.style_context().add_class("impro-search-row");
+        // The magnifier stands where the explorer's header has its folder icon, and closes the
+        // search: the header with the button that opened it is hidden meanwhile.
+        let close_button = gtk::Button::new();
+        close_button.set_focus_on_click(false);
+        close_button.set_tooltip_text(Some("Close search (Esc)"));
+        if let Some(accessible) = close_button.accessible() {
+            atk::prelude::AtkObjectExt::set_name(&accessible, "Close search");
+        }
+        close_button.style_context().add_class("impro-search-close");
+        close_button.add(&impro_ui::glyphs::image("search", 16));
         let entry = gtk::SearchEntry::new();
         entry.set_placeholder_text(Some("Search"));
-        // GtkSearchEntry provides the search icon and a secondary clear icon only while
-        // text is present, including keyboard/accessibility support.
+        // GtkSearchEntry provides a clear icon only while text is present, including
+        // keyboard/accessibility support.
         entry.set_width_chars(6);
-        entry.style_context().add_class("impro-search-entry");
-        row.pack_start(&entry, true, true, 0);
+        let row = impro_ui::widgets::search_strip(&close_button, &entry);
+        let toggles = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        toggles.style_context().add_class("impro-search-toggles");
+        row.pack_start(&toggles, false, false, 0);
         let case_button = gtk::ToggleButton::with_label("Aa");
         case_button.set_tooltip_text(Some("Match case"));
         let regex_button = gtk::ToggleButton::with_label(".*");
         regex_button.set_tooltip_text(Some("Use regular expression"));
         for button in [&case_button, &regex_button] {
-            button.set_valign(gtk::Align::Center);
             if let Some(accessible) = button.accessible() {
                 atk::prelude::AtkObjectExt::set_name(
                     &accessible,
@@ -219,8 +231,12 @@ impl SearchPanel {
                 );
             }
             button.style_context().add_class("impro-search-toggle");
-            row.pack_start(button, false, false, 0);
+            toggles.pack_start(button, false, false, 0);
         }
+        // Visibility is the owner's call (`set_row_visible`), not `show_all`'s. Show the row
+        // and its controls first: `show_all` does nothing once `no_show_all` is set.
+        row.show_all();
+        row.set_no_show_all(true);
         self.pack_start(&row, false, false, 0);
         let stack = gtk::Stack::new();
         stack.set_transition_type(gtk::StackTransitionType::None);
@@ -278,11 +294,14 @@ impl SearchPanel {
             .hscrollbar_policy(gtk::PolicyType::Automatic)
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
+        impro_ui::widgets::hide_scrollbars(&scroll);
         scroll.add(&tree);
         results_box.pack_start(&scroll, true, true, 0);
         stack.add_named(&results_box, "results");
         self.pack_start(&stack, true, true, 0);
         let widgets = Widgets {
+            row,
+            close_button,
             entry,
             case_button,
             regex_button,
@@ -318,6 +337,13 @@ impl SearchPanel {
                 }
             });
         }
+        let weak = self.downgrade();
+        w.close_button.connect_clicked(move |_| {
+            if let Some(panel) = weak.upgrade() {
+                panel.clear();
+                panel.emit_by_name::<()>("escaped", &[]);
+            }
+        });
         let weak = self.downgrade();
         w.entry.connect_stop_search(move |_| {
             if let Some(panel) = weak.upgrade() {
@@ -389,6 +415,10 @@ impl SearchPanel {
 
     pub fn entry(&self) -> gtk::SearchEntry {
         self.w().entry.clone()
+    }
+    /// The magnifier before the entry, which closes the search.
+    pub fn close_button(&self) -> gtk::Button {
+        self.w().close_button.clone()
     }
     pub fn case_button(&self) -> gtk::ToggleButton {
         self.w().case_button.clone()
@@ -492,6 +522,15 @@ impl SearchPanel {
         }
         w.tree.columns_autosize();
         w.tree.queue_resize();
+    }
+
+    /// Show or hide the search row (the entry and its toggles).
+    pub fn set_row_visible(&self, visible: bool) {
+        self.w().row.set_visible(visible);
+    }
+
+    pub fn row_visible(&self) -> bool {
+        self.w().row.is_visible()
     }
 
     pub fn focus_search(&self) {
@@ -1129,7 +1168,7 @@ fn warm_entry_icons(entry: &gtk::SearchEntry) {
             }
             let window = gtk::OffscreenWindow::new();
             let warm = gtk::SearchEntry::new();
-            warm.style_context().add_class("impro-search-entry");
+            warm.style_context().add_class("impro-strip-entry");
             warm.set_text("x");
             window.add(&warm);
             window.set_default_size(200, 30);

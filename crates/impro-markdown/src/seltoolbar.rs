@@ -140,12 +140,12 @@ impl SelectionToolbar {
     pub(crate) fn new(live: &livemd::LiveMarkdown) -> Self {
         let view = live.view();
         let buffer = view.buffer().expect("text view buffer");
-        let popover = gtk::Popover::new(Some(&view));
+        let popover = impro_ui::widgets::popover(&view);
         popover.set_modal(false);
         popover.set_can_focus(false);
         popover.set_position(gtk::PositionType::Top);
         popover.style_context().add_class("impro-selection-toolbar");
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         popover.add(&row);
         let theme = gtk::IconTheme::default();
         let mut buttons = BTreeMap::new();
@@ -153,9 +153,7 @@ impl SelectionToolbar {
         for (command, tooltip, icon, glyph) in CONTROLS {
             if command == "turn" || command == "copy" {
                 let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-                separator.set_valign(gtk::Align::Center);
-                separator.set_size_request(1, 16);
-                row.pack_start(&separator, false, false, 4);
+                row.pack_start(&separator, false, false, 0);
             }
             let button = gtk::Button::new();
             button.set_can_focus(false);
@@ -192,11 +190,11 @@ impl SelectionToolbar {
             order.push(button.clone());
             row.pack_start(&button, false, false, 0);
         }
-        let menu = gtk::Popover::new(buttons.get("turn"));
+        let menu = impro_ui::widgets::popover(&buttons["turn"]);
         menu.set_modal(false);
         menu.set_can_focus(false);
         menu.style_context().add_class("impro-selection-menu");
-        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let menu_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         menu.add(&menu_box);
         let mut menu_buttons = Vec::new();
         for command in notes::SLASH_COMMANDS.iter() {

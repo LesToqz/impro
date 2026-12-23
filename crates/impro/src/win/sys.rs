@@ -1,16 +1,28 @@
 //! The few Win32 and GDK-Win32 calls the native frame needs, wrapped in small safe functions.
 //! Every wrapper tolerates failure by returning `None` or `false`; none of them panics.
+use super::policy::{self, CaptionLayout, Hit};
 use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
+use std::{cell::RefCell, collections::HashMap};
 use windows_sys::Win32::{
-    Foundation::{ERROR_SUCCESS, HWND},
-    Graphics::Dwm::DwmSetWindowAttribute,
+    Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+    Graphics::{Dwm::DwmSetWindowAttribute, Gdi::ScreenToClient},
     System::Registry::{
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     },
     UI::{
-        Shell::SetCurrentProcessExplicitAppUserModelID,
-        WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION},
+        Shell::{
+            DefSubclassProc, RemoveWindowSubclass, SetCurrentProcessExplicitAppUserModelID,
+            SetWindowSubclass,
+        },
+        WindowsAndMessaging::{
+            GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsZoomed,
+            SetWindowPos, SystemParametersInfoW, GWL_STYLE, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT,
+            HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
+            SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            WS_THICKFRAME,
+        },
     },
 };
 
@@ -83,6 +95,194 @@ pub fn client_area_animations() -> Option<bool> {
         )
     };
     (ok != 0).then_some(enabled != 0)
+}
+
+/// Identifies impro's subclass of a main window (any value unique to this process works).
+const CAPTION_SUBCLASS: usize = 0x696d_7072;
+
+thread_local! {
+    /// The caption bar of each window whose native caption is removed, by window handle. The
+    /// window procedure runs on the GTK thread, which owns these windows.
+    static CAPTIONS: RefCell<HashMap<isize, CaptionLayout>> = RefCell::new(HashMap::new());
+}
+
+/// Remove the native caption of `hwnd`: the client area grows over it, and impro's bar takes
+/// its place (see `set_caption_layout` and `policy::hit_test`). The side and bottom borders,
+/// the shadow, snapping and the system menu stay the system's.
+/// Idempotent; `false` when the window could not be subclassed.
+pub fn remove_caption(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    CAPTIONS.with(|c| {
+        c.borrow_mut().entry(hwnd as isize).or_default();
+    });
+    // SAFETY: `caption_proc` matches SUBCLASSPROC and stays valid for the process; the window
+    // is a live top-level window of this thread (GTK's), as SetWindowSubclass requires.
+    if unsafe { SetWindowSubclass(hwnd, Some(caption_proc), CAPTION_SUBCLASS, 0) } == 0 {
+        return false;
+    }
+    let keep = SWP_NOMOVE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE;
+    let before = client_height(hwnd);
+    // Recompute the frame now, so the first frame is drawn without the caption.
+    // SAFETY: plain call on a live window; every flag keeps its position, size and order.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOSIZE | keep,
+        );
+    }
+    // The caption's rows are client area now. Give them back by making the window as much
+    // shorter, so the client area keeps the size GTK asked for: otherwise it grows after GTK's
+    // first layout and paint, and the startup sizing of the docks has to start over.
+    let grown = client_height(hwnd) - before;
+    // SAFETY: reads the state of a live window.
+    let maximized = unsafe { IsZoomed(hwnd) } != 0;
+    let mut outer = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `outer` is a live local the call fills in.
+    if grown > 0 && !maximized && unsafe { GetWindowRect(hwnd, &mut outer) } != 0 {
+        // SAFETY: plain call on a live window; position and order are kept.
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                std::ptr::null_mut(),
+                0,
+                0,
+                outer.right - outer.left,
+                outer.bottom - outer.top - grown,
+                keep,
+            );
+        }
+    }
+    true
+}
+
+/// Height of the client area of `hwnd`, 0 when it cannot be read.
+fn client_height(hwnd: HWND) -> i32 {
+    let mut client = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    // SAFETY: `client` is a live local the call fills in.
+    if unsafe { GetClientRect(hwnd, &mut client) } == 0 {
+        return 0;
+    }
+    client.bottom - client.top
+}
+
+/// The bar that stands for the caption of `hwnd`, in client pixels.
+pub fn set_caption_layout(hwnd: HWND, layout: CaptionLayout) {
+    CAPTIONS.with(|c| {
+        if let Some(current) = c.borrow_mut().get_mut(&(hwnd as isize)) {
+            *current = layout;
+        }
+    });
+}
+
+/// Height of the native top border (resize edge) at the system DPI, which is also how far a
+/// maximised window reaches above the monitor.
+fn top_border() -> i32 {
+    // SAFETY: GetSystemMetrics only reads system values.
+    unsafe { GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER) }
+}
+
+unsafe extern "system" fn caption_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    match message {
+        // The default computes the client area inside the borders and below the caption; give
+        // the caption's rows back to the client area. Maximised, the window reaches above the
+        // monitor by its top border, which must stay out of sight.
+        WM_NCCALCSIZE if wparam != 0 => {
+            // SAFETY: with wParam TRUE, lParam points to an NCCALCSIZE_PARAMS (Win32 contract)
+            // that stays valid for this call; it is only accessed through the raw pointer.
+            let params = lparam as *mut NCCALCSIZE_PARAMS;
+            let top = unsafe { (*params).rgrc[0].top };
+            let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            let maximized = unsafe { IsZoomed(hwnd) } != 0;
+            unsafe {
+                (*params).rgrc[0].top = top + if maximized { top_border() } else { 0 };
+            }
+            result
+        }
+        WM_NCHITTEST => {
+            let hit = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+            // SAFETY: reads the style of a live window.
+            let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as u32;
+            // A window without a sizing frame (full screen) keeps the default answers.
+            if style & WS_THICKFRAME == 0 {
+                return hit;
+            }
+            let mut point = POINT {
+                x: (lparam & 0xffff) as u16 as i16 as i32,
+                y: ((lparam >> 16) & 0xffff) as u16 as i16 as i32,
+            };
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            // SAFETY: both structures are live locals the calls fill in.
+            unsafe {
+                ScreenToClient(hwnd, &mut point);
+                GetClientRect(hwnd, &mut client);
+            }
+            let maximized = unsafe { IsZoomed(hwnd) } != 0;
+            let border = top_border();
+            // The side borders keep the system's answer, turned into the corners near the top.
+            if !maximized && point.y < border {
+                if hit == HTLEFT as LRESULT {
+                    return HTTOPLEFT as LRESULT;
+                }
+                if hit == HTRIGHT as LRESULT {
+                    return HTTOPRIGHT as LRESULT;
+                }
+            }
+            if hit != HTCLIENT as LRESULT {
+                return hit;
+            }
+            let layout = CAPTIONS.with(|c| c.borrow().get(&(hwnd as isize)).cloned());
+            let Some(layout) = layout else {
+                return hit;
+            };
+            (match policy::hit_test(point.x, point.y, client.right, &layout, border, maximized) {
+                Hit::Client => HTCLIENT,
+                Hit::Caption => HTCAPTION,
+                Hit::Top => HTTOP,
+                Hit::TopLeft => HTTOPLEFT,
+                Hit::TopRight => HTTOPRIGHT,
+            }) as LRESULT
+        }
+        WM_NCDESTROY => {
+            CAPTIONS.with(|c| {
+                c.borrow_mut().remove(&(hwnd as isize));
+            });
+            // SAFETY: removes this procedure from the window it was installed on.
+            unsafe {
+                RemoveWindowSubclass(hwnd, Some(caption_proc), CAPTION_SUBCLASS);
+                DefSubclassProc(hwnd, message, wparam, lparam)
+            }
+        }
+        _ => unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
+    }
 }
 
 fn wide(text: &str) -> Vec<u16> {

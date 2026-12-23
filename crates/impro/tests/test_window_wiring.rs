@@ -16,6 +16,7 @@ fn test_command_list_has_every_menu_action_with_its_accelerator() {
                     "Graph view" => "Graph view: Open graph view".into(),
                     "Local graph" => "Graph view: Open local graph".into(),
                     "Git graph" => "Git graph: Open git graph".into(),
+                    "Settings…" => "Settings: Open settings".into(),
                     _ => format!("{}: {}", top.label().unwrap(), label.trim_end_matches('…')),
                 };
                 assert!(commands.iter().any(|c| c.label == expected), "{expected}");

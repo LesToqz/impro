@@ -146,7 +146,6 @@
   function fileSection(file, index, collapsed) {
     const section = el('section', 'file' + (collapsed ? ' collapsed' : ''));
     section.dataset.path = file.path; section.dataset.status = file.status;
-    section.style.setProperty('--delay', Math.min(index * 12, 120) + 'ms');
     const head = el('div', 'file-header'); head.tabIndex = 0;
     head.setAttribute('role', 'button'); head.setAttribute('aria-expanded', String(!collapsed));
     head.setAttribute('aria-label', 'Toggle changes in ' + file.path);

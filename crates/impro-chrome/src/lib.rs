@@ -12,6 +12,9 @@
 //!   `title_label` expose GTK widgets. `set_dock_active`, `set_bottom_dock_active`
 //!   and `set_explorer_active` synchronize active state without emitting requests.
 //!   All normal HeaderBar/Widget APIs remain available.
+//! - [`titled_bar`] is the same bar for another window, with its name in place of
+//!   the menus. [`frame_dialog`] gives a GTK dialog that bar, with Close alone, and
+//!   the flat look. [`bar_menu`] prepares the menu of a menu bar item.
 //! - [`OverlayHost::new`] takes an optional main child. `show_prompt(&Prompt)`,
 //!   `hide_prompt()` and `prompt()` manage one prompt, outside-click closing and
 //!   focus restoration. `cache_prompt(&Prompt)` pre-realises one hidden prompt
@@ -75,7 +78,10 @@ pub use fuzzy::{
     fold, highlight_markup, name_start, prompt_geometry, rank, split_path_ranges, FuzzyIndex,
     MAX_RESULTS,
 };
-pub use titlebar::{TitleBar, GLYPH_OPACITY, HEADER_HEIGHT, WINDOW_BUTTON_WIDTH, WINDOW_ICON_SIZE};
+pub use titlebar::{
+    bar_menu, frame_dialog, titled_bar, TitleBar, GLYPH_OPACITY, HEADER_HEIGHT,
+    WINDOW_BUTTON_WIDTH, WINDOW_ICON_SIZE,
+};
 pub fn init() {
     impro_ui::register_css("chrome", css);
 }

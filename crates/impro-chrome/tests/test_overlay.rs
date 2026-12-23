@@ -21,28 +21,34 @@ fn test_stack_position_order_and_gap() {
     });
 }
 #[test]
-fn test_style_black_ninety_percent_and_text() {
+fn test_style_square_box_in_the_side_panels_colour_and_text() {
     run(|| {
         let f = Fixture::new();
-        let n = f.host.notify("styled", 0, "info").unwrap();
-        pump(40);
-        let value = n
-            .box_widget()
-            .style_context()
-            .style_property_for_state("background-color", gtk::StateFlags::NORMAL)
-            .get::<gdk::RGBA>()
-            .unwrap();
-        assert_eq!((value.red(), value.green(), value.blue()), (0., 0., 0.));
-        assert!((value.alpha() - 0.9).abs() < 0.002);
-        assert_eq!(
-            n.box_widget()
-                .style_context()
-                .style_property_for_state("border-radius", gtk::StateFlags::NORMAL)
-                .get::<i32>()
-                .unwrap(),
-            8
-        );
-        assert_eq!(n.text(), "styled");
+        let theme = impro_ui::current_theme().unwrap();
+        for (level, line) in [
+            ("info", "border"),
+            ("success", "git_new"),
+            ("warning", "warning"),
+            ("error", "danger"),
+        ] {
+            let n = f.host.notify(level, 0, level).unwrap();
+            pump(40);
+            let context = n.box_widget().style_context();
+            let state = gtk::StateFlags::NORMAL;
+            let color = |name: &str| -> gdk::RGBA {
+                context.style_property_for_state(name, state).get().unwrap()
+            };
+            let role = |name: &str| gdk::RGBA::parse(&theme.ui[name]).unwrap();
+            assert_eq!(color("background-color"), role("sidebar_bg"), "{level}");
+            assert_eq!(color("border-top-color"), role(line), "{level}");
+            assert_eq!(context.border(state).top, 1);
+            let radius: i32 = context
+                .style_property_for_state("border-radius", state)
+                .get()
+                .unwrap();
+            assert_eq!(radius, 0);
+            assert_eq!(n.text(), level);
+        }
     });
 }
 #[test]

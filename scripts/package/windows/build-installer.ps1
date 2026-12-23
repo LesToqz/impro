@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Build the Inno Setup installer from a bundle tree (PowerShell 7, Windows runner).
+  Build the installer from a bundle tree with Inno Setup 6 or 7 (Windows PowerShell 5.1 or PowerShell 7).
 
 .EXAMPLE
   scripts/package/windows/build-installer.ps1 -Version 0.1.0 -BundleDir dist\impro -OutDir dist\out
@@ -21,7 +21,10 @@ function Find-Iscc {
         (Get-Command ISCC.exe -ErrorAction SilentlyContinue | ForEach-Object Source),
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe",
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
+        "${env:ProgramFiles(x86)}\Inno Setup 7\ISCC.exe",
+        "$env:ProgramFiles\Inno Setup 7\ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 7\ISCC.exe"
     )
     $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
 }

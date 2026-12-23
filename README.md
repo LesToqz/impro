@@ -5,18 +5,18 @@
 <h1 align="center">Impro</h1>
 
 <p align="center">
-  <b>Download</b>: <a href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc1">Impro 1.0.0-rc1 (source)</a>
+  <b>Download</b>: <a href="https://github.com/LesToqz/impro/releases/download/v1.0.0-rc2/impro-1.0.0-rc2-x64-setup.exe">impro-1.0.0-rc2-x64-setup.exe</a>
   &nbsp;|&nbsp;
   <b>Website</b>: <a href="https://lestoqz.github.io/impro/">lestoqz.github.io/impro</a>
   &nbsp;|&nbsp;
   <b>User manual</b>: <a href="docs/MANUAL.md">docs/MANUAL.md</a>
 </p>
 
-<p align="center">Impro 1.0.0-rc1 · <a href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc1">Release notes</a> · <a href="https://github.com/LesToqz/impro/releases">All versions</a></p>
+<p align="center">Impro 1.0.0-rc2 · <a href="https://github.com/LesToqz/impro/releases/tag/v1.0.0-rc2">Release notes</a> · <a href="https://github.com/LesToqz/impro/releases">All versions</a></p>
 
 > [!WARNING]
-> **Release candidate, source only.** There is no installer yet: build Impro from source as shown below.
-> Please [report](https://github.com/LesToqz/impro/issues) what does not work before 1.0.0.
+> **Not code-signed.** Windows may say "Windows protected your PC": click **More info**, then **Run anyway**.
+> [Learn more](https://lestoqz.github.io/impro/#install): what Windows shows, and how to check the file.
 
 <h3 align="center">A small IDE for Linux and Windows, written in Rust</h3>
 
@@ -42,11 +42,11 @@
 
 ## Install
 
-Linux: build Impro (below), then `bash packaging/install.sh` installs it for your user under
-`~/.local`, with an app menu entry, icons and "Open With" for text and source files;
-`--uninstall` removes it and keeps your settings. Windows: build it in MSYS2 UCRT64 as
-described in [docs/windows.md](docs/windows.md). The `.deb`, the Windows installer and the
-portable zip are built with the scripts in [docs/packaging.md](docs/packaging.md).
+**Windows 10 (1809+) and 11, x64:** run `impro-<version>-x64-setup.exe`. It installs for your user,
+with no administrator rights. To remove it, use Settings › Apps; your settings stay.
+
+**Linux:** build Impro (below), then `bash packaging/install.sh` installs it for your user under
+`~/.local`. `--uninstall` removes it and keeps your settings.
 
 ## Documents
 

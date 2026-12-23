@@ -228,15 +228,11 @@ impl EditorPanel {
         search_bar.add(&row);
         search_bar.connect_entry(&search_entry);
         self.pack_start(&search_bar, false, false, 0);
+        // The status pill (line, column, encoding, mode) is kept up to date but not shown: the
+        // editor runs to the bottom edge, with its scrollbar there, as in the reference design.
         let status = StatusBar::new();
+        status.widget.set_no_show_all(true);
         overlay.add_overlay(&status.widget);
-        let weak = stack.downgrade();
-        status.widget.connect_size_allocate(move |_, rect| {
-            if let Some(s) = weak.upgrade() {
-                s.set_margin_bottom(rect.height());
-            }
-        });
-        stack.set_margin_bottom(status.widget.preferred_height().1);
         let weak = self.downgrade();
         status.targets[3].set_tooltip_text(Some("Markdown: Toggle source mode (Ctrl+Shift+M)"));
         status.targets[3].connect_button_press_event(move |_, e| {
@@ -399,8 +395,9 @@ impl EditorPanel {
         if let Some(h) = hook {
             return h(self, &prompt);
         }
-        let (text, choices) = match &prompt {
+        let (title, text, choices) = match &prompt {
             Prompt::Close(p) => (
+                "Save",
                 format!(
                     "Save changes to {}?",
                     p.file_name().unwrap_or_default().to_string_lossy()
@@ -412,6 +409,7 @@ impl EditorPanel {
                 ],
             ),
             Prompt::Overwrite(_) => (
+                "Overwrite",
                 "File changed on disk. Overwrite?".into(),
                 vec![
                     ("Overwrite", Response::Overwrite),
@@ -419,6 +417,7 @@ impl EditorPanel {
                 ],
             ),
             Prompt::Quit => (
+                "Quit",
                 "Save changes before quitting?".into(),
                 vec![
                     ("Save All", Response::Save),
@@ -437,6 +436,7 @@ impl EditorPanel {
             gtk::ButtonsType::None,
             &text,
         );
+        impro_chrome::frame_dialog(&dialog, title);
         if matches!(prompt, Prompt::Quit) {
             dialog.set_message_type(gtk::MessageType::Warning);
             dialog.set_secondary_text(Some("Unsaved changes will be lost if you discard them."));

@@ -6,16 +6,20 @@ content of the window (themes, layout, start page, command-line paths) is shared
 Linux; the window frame, installer and system integration are Windows-specific, and
 the Linux window frame is unchanged.
 
-**Status:** everything on this page was written against CI results and Linux-side
-checks; nobody has used the installed application on Windows hardware yet. The Windows
-workflow builds, installs and launches the application on a GitHub runner
-(Windows Server 2025, build 26100), and its smoke job reads the real window back (see
-[CI](ci.md#windows-evidence-in-the-job-log)). That run confirmed a native captioned,
+**Status:** the 1.0.0-rc2 installer and the application it installs were tested in a
+Windows 11 virtual machine (build 26300): the wizard and a silent install for the current
+user, everything the installer registers, opening a folder, a terminal, the Git graph,
+installing again over it, and the uninstall. No workflow builds or tests impro on Windows.
+
+Much of this page was written earlier, against a GitHub Actions workflow that has since
+been removed. It built, installed and launched the application on Windows Server 2025
+(build 26100) and read the real window back. That run confirmed a native captioned,
 resizable frame (caption, system menu, minimise and maximise boxes), the caption
 `<folder> - impro`, a caption colour equal to the docked bar's colour at the sampled
-points, rounded corners, and a light theme chosen on first run because the runner uses
-Windows' light mode. Items marked *not yet verified* below were not confirmed by it.
-A development build (not the installed package) has since been run on a Windows 11 PC
+points, rounded corners (impro asks for square ones since), and a light theme chosen on
+first run because the runner used Windows' light mode. Items marked *not yet verified*
+below were confirmed by neither.
+A development build (not the installed package) has also been run on a Windows 11 PC
 (build 26300, 2560 x 1440 at 150 percent): the display scaling, fonts and Windows PowerShell
 behaviour described under [Behaviour as a Windows application](#behaviour-as-a-windows-application)
 were checked there, and `crates/impro-terminal/tests/windows_powershell.rs` runs a real Windows
@@ -32,13 +36,13 @@ Windows are not built.
 | --- | --- |
 | `impro-<version>-x64-setup.exe` | Inno Setup installer. Per-user by default; no administrator rights needed. |
 | `impro-<version>-x64-portable.zip` | The same tree without installer: unzip anywhere and run `impro.exe`. |
-| `SHA256SUMS.txt` | SHA-256 of both files. |
+| `SHA256SUMS.txt` | SHA-256 of the packages. |
 
 Both contain `impro.exe`, the GTK/GLib/Pango/Cairo DLLs it imports, GLib schemas,
 gdk-pixbuf loaders, the Adwaita and hicolor icons, `WebView2Loader.dll`, the licences
 and `bundle-manifest.txt`. The layout and the reason it is flat are in
-[docs/packaging.md](packaging.md). The packages are built by
-`.github/workflows/windows.yml` and uploaded as the `impro-windows` artifact.
+[docs/packaging.md](packaging.md), with the steps to build the packages by hand. The
+1.0.0-rc2 release has the installer and its checksum, not the portable zip.
 
 ## Requirements
 
@@ -78,16 +82,20 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
 
 ## Behaviour as a Windows application
 
-- **Window frame.** The main window uses the native Windows title bar and frame, so
-  the caption buttons, resize borders, snapping, the system menu (`Alt+Space`) and
-  the caption icon are the system's. The bar with the File/View menus and the dock
-  toggles is part of the window content, directly under the caption, with the same
-  styling as on Linux. The caption reads `<folder> - impro`.
-- **Colours.** The caption follows the theme. On Windows 10 (1809 and newer) it is a
-  dark or light caption to match the theme's brightness. On Windows 11 (build 22000
-  and newer) the caption, text and border colours are also set to the theme's bar
-  colours so the caption and the bar form one surface, and the corners are rounded.
-  Anything the running Windows does not support is skipped without an error.
+- **Window frame.** The main window keeps the native Windows frame (resize borders,
+  shadow, snapping, the system menu on `Alt+Space` or a right click on
+  the bar) but not its caption: `crates/impro/src/win` subclasses the window, gives the
+  caption's rows to the client area (`WM_NCCALCSIZE`) and answers `WM_NCHITTEST` so that
+  impro's bar acts as the caption. That bar holds the File/View/Notes menus and impro's
+  own minimise, maximise/restore and close buttons; its empty part moves the window,
+  a double click maximises it, and its top edge resizes it as the native caption's did.
+  Windows 11's Snap Layouts pop-up on the maximise button is not offered (Win+Z still
+  works). The window title, shown in the taskbar, reads `<folder> - impro`. The Settings
+  window is framed the same way; dialogs draw their own frame and bar.
+- **Colours.** The frame follows the theme. On Windows 10 (1809 and newer) it is dark or
+  light to match the theme's brightness. On Windows 11 (build 22000 and newer) the border
+  colour is set to the theme's and the corners are square. Anything the running Windows
+  does not support is skipped without an error.
 - **Taskbar.** The process and the shortcuts share the AppUserModelID
   `dev.impro.impro`, so a pinned shortcut and the running window group together.
 - **First run.** With no `settings.json` yet, impro starts in a light theme when
@@ -108,7 +116,7 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   150 percent) to every pixel length in its style sheets, to icon images, to the default window
   and sidebar size, to the start page and Settings layout, and to the graph controls panel (its
   width, switches and icon buttons; at a fixed 100 percent width the larger title ran under the
-  panel's buttons). Interface glyphs (dock toggles, the settings cog, explorer and tab icons)
+  panel's buttons). Interface glyphs (window buttons, explorer and tab icons)
   are drawn as vectors at the scaled size, so they need no icon theme. At 200 percent and above GDK
   scales the window itself and impro's own factor is 1. `IMPRO_UI_SCALE` overrides the factor
   (`1` turns it off). The factor is read once at startup.
@@ -120,15 +128,15 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   prompt as `PS Microsoft.PowerShell.Core\FileSystem::\\?\C:\...` there. Paths the application
   shows and stores use the plain form too, except paths longer than `MAX_PATH` or with names
   Win32 would reinterpret (`CON`, a trailing dot), which keep the prefix. Terminal tabs are
-  named the way Windows names its shells: `PowerShell 1` (PowerShell 7), `Windows PowerShell
-  1`, `Command Prompt 1`.
+  named plainly after the shell, `PowerShell` (PowerShell 7 or Windows PowerShell) or
+  `Command Prompt`, and numbered from the second pane on (`PowerShell 2`).
 
 The default window is 1200 x 790 pixels of client area. Windows only trims an oversized
 window to a little more than the screen, so on a small or heavily scaled display it
 would still reach under the taskbar or past the bottom edge. Right after the window is
 first shown, impro therefore resizes it once to fit the usable area (taskbar excluded) of
 the monitor it is on, allowing for the native frame and never going below 640 x 420; a
-maximised window is left alone. On the CI runner (1024 x 768, usable area 1024 x 720) the
+maximised window is left alone. On the former CI runner (1024 x 768, usable area 1024 x 720) the
 window became 1000 x 664 client pixels and its visible frame sat inside the usable area,
 with a normal first paint on every launch. `IMPRO_QA_TIMING=1` prints the decision
 (`impro: fit: work_area=... current=... fitted=...`).
@@ -141,8 +149,7 @@ does not touch the initial layout.
 Not yet verified: Windows 10 (the dark caption and its fallback attribute), Snap
 Layouts and the system menu in use, taskbar grouping through the AppUserModelID (the
 probe can only read the per-window property, which is empty by design), the caption icon
-at each DPI scale, mixed-DPI monitors, the system folder picker, and how the installer
-wizard looks.
+at each DPI scale, mixed-DPI monitors, and the system folder picker.
 
 The installer is not code-signed. Windows SmartScreen may warn on first run
 ("More info", then "Run anyway"). Compare the file against `SHA256SUMS.txt` first.
@@ -150,10 +157,10 @@ The installer is not code-signed. Windows SmartScreen may warn on first run
 ## First launch
 
 The first start after installing builds a font cache and is slower than later ones.
-On the CI runner (`windows-2025`) the measurements were roughly 4-9 s cold and about
-1 s warm. These are runner measurements, not a promise for other machines. The
-`first-paint-ms` value can be printed with `IMPRO_QA_TIMING=1`. The CI experiment
-that investigates the one-time cost is described in
+On the former CI runner (`windows-2025`) the measurements were roughly 4-9 s cold and
+about 1 s warm. These are runner measurements, not a promise for other machines. The
+`first-paint-ms` value can be printed with `IMPRO_QA_TIMING=1`. The experiment
+that investigated the one-time cost there is described in
 [packaging/windows/README.md](../packaging/windows/README.md#startup-lab); the
 cause is not confirmed in this documentation.
 
@@ -168,7 +175,7 @@ cause is not confirmed in this documentation.
 
 | Part | Location |
 | --- | --- |
-| Native window frame (DWM caption colours, taskbar identity, first-run theme and reduce-motion from the system) | `crates/impro/src/win` (pure decisions in `policy.rs`, OS calls in `sys.rs` and `frame.rs`), docked bar in `crates/impro-chrome/src/titlebar.rs` |
+| Native window frame (caption removal and hit-testing, DWM colours, taskbar identity, first-run theme and reduce-motion from the system) | `crates/impro/src/win` (pure decisions in `policy.rs`, OS calls in `sys.rs` and `frame.rs`), docked bar in `crates/impro-chrome/src/titlebar.rs` |
 | Launch resolution, recent folders, start page | `crates/impro/src/launch.rs`, `crates/impro/src/welcome.rs` |
 | ConPTY terminal (pseudo console plus a terminal emulator and GTK widget) | `crates/impro-vte/src/windows`, `crates/impro-vte/src/emu` |
 | WebView2 Git pages | `crates/impro-gitviews/src/gitviews_windows.rs` (navigation policy `windows_policy.rs`, diagnostics `windows_diag.rs`) |
@@ -216,14 +223,14 @@ See [Architecture](ARCHITECTURE.md#platform-backends) for the seams.
   it works.
 - No primary-selection clipboard: `copy_primary` and `paste_primary` in the terminal
   are no-ops on Windows. The normal clipboard works.
-- Windows behaviour has been checked mainly through CI and cross type-checking from
-  Linux. Not yet verified on Windows hardware: mixed-DPI monitor moves, non-ASCII,
-  UNC and long paths, and symlink or junction saves.
+- Windows behaviour has been checked mainly in a Windows 11 virtual machine, through the
+  former CI workflow and by cross type-checking from Linux. Not yet verified: mixed-DPI
+  monitor moves, non-ASCII, UNC and long paths, and symlink or junction saves.
 - Several test targets are Linux-only (XTest divider dragging, FIFO and symlink
-  tests, POSIX CPU-timer performance examples, WebKitGTK QA hosts). The Windows
-  `test` job is report-only for this reason; see [CI](ci.md#windows).
-- The GUI test harness cannot initialise GTK on the hosted runner (no interactive
-  desktop), so most GUI test targets fail there.
+  tests, POSIX CPU-timer performance examples, WebKitGTK QA hosts). No workflow runs the
+  others on Windows: run them by hand in the Windows virtual machine.
+- The GUI test harness needs an interactive desktop. The former CI runner had none, so
+  GTK did not start and most GUI test targets failed there.
 - Dependency policy (`deny.toml`) is checked for the Linux target only.
 
 ## Troubleshooting

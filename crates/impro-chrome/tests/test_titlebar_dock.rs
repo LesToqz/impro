@@ -32,7 +32,7 @@ fn test_programmatic_sync_does_not_emit_request_and_icon_fallbacks() {
     });
 }
 #[test]
-fn test_button_accessibility_geometry_fade_and_keyboard_activation() {
+fn test_hidden_dock_toggle_keeps_its_name_glyph_and_toggling() {
     run(|| {
         theme("impro-dark");
         let window = gtk::Window::new(gtk::WindowType::Toplevel);
@@ -42,7 +42,9 @@ fn test_button_accessibility_geometry_fade_and_keyboard_activation() {
         window.show_all();
         pump(40);
         let b = bar.dock_button();
-        assert!(b.can_focus());
+        // The bar shows only the menus and the window buttons; the toggle lives on for the
+        // View menu's state and its shortcut.
+        assert!(b.parent().is_none());
         assert_eq!(
             b.accessible().unwrap().name().as_deref(),
             Some("Toggle right dock")
@@ -51,11 +53,9 @@ fn test_button_accessibility_geometry_fade_and_keyboard_activation() {
             b.tooltip_text().as_deref(),
             Some("Toggle right terminal / graph dock (Ctrl+Alt+`)")
         );
-        assert_eq!((b.allocated_width(), b.allocated_height()), (28, 28));
         assert!((b.child().unwrap().opacity() - 0.85).abs() < 1. / 255.);
-        b.grab_focus();
-        assert!(b.activate());
-        poll(|| b.is_active());
+        b.clicked();
+        assert!(b.is_active());
         unsafe {
             window.destroy();
         }

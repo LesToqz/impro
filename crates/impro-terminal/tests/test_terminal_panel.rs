@@ -543,7 +543,7 @@ fn test_graph_lifecycle_numbering_focus_and_terminal_settings() {
             let e = gtk::Entry::new();
             d.panel.add_graph(Some(e.upcast_ref()));
             d.panel.new_terminal();
-            assert_eq!(d.panel.header_labels(), ["bash1", "Graph view", "bash2"]);
+            assert_eq!(d.panel.header_labels(), ["bash1", "Graph View", "bash2"]);
             assert_eq!(d.panel.graph_count(), 1);
             d.panel.set_font_size(13);
             d.panel.set_scrollback(20000);
@@ -611,7 +611,7 @@ fn test_gitgraph_lifecycle_limits_focus_and_numbering() {
         d.panel.add_graph(Some(gtk::Entry::new().upcast_ref()));
         assert_eq!(
             d.panel.header_labels(),
-            ["bash1", "Git graph", "Graph view"]
+            ["bash1", "Git graph", "Graph View"]
         );
         d.panel.set_max_panes(3);
         assert!(!d.panel.new_terminal());

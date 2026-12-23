@@ -96,15 +96,24 @@ fn find_class(widget: &gtk::Widget, class: &str) -> Option<gtk::Widget> {
 fn toggle_of(tab: &EditorTab) -> Option<gtk::Box> {
     find_class(tab.page.upcast_ref(), "md-toggle").and_then(|w| w.downcast().ok())
 }
-/// The `Preview` and `Code` buttons of a tab's toggle.
-fn buttons_of(tab: &EditorTab) -> (gtk::ToggleButton, gtk::ToggleButton) {
+/// The toggle's one button, which shows the current view and switches to the other.
+fn button_of(tab: &EditorTab) -> gtk::Button {
     let toggle = toggle_of(tab).expect("md toggle");
-    let buttons: Vec<gtk::ToggleButton> = toggle
-        .children()
-        .into_iter()
-        .filter_map(|c| c.downcast().ok())
-        .collect();
-    (buttons[0].clone(), buttons[1].clone())
+    let button = tab.markdown_button().expect("md toggle button");
+    assert_eq!(toggle.children(), [button.clone().upcast::<gtk::Widget>()]);
+    button
+}
+/// Click the toggle until `tab` shows `mode` (one click at most).
+fn click_to(tab: &EditorTab, mode: &str) {
+    if tab.markdown_mode() != Some(mode) {
+        button_of(tab).clicked();
+    }
+    assert_eq!(tab.markdown_mode(), Some(mode));
+}
+/// The glyph the toggle shows: `code` for the source, `eye` for the preview.
+fn shown(button: &gtk::Button) -> Option<String> {
+    let area = button.child()?.downcast::<gtk::DrawingArea>().ok()?;
+    impro_ui::glyphs::name_of(&area)
 }
 fn text(tab: &EditorTab) -> String {
     impro_editor::buffer_text(&tab.buffer)
@@ -125,8 +134,8 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
         assert!(toggle.is_mapped());
         assert!(!tab.view.is_editable());
         assert!(!tab.view.is_cursor_visible());
-        let (preview, source) = buttons_of(&tab);
-        assert!(preview.is_active());
+        let button = button_of(&tab);
+        assert_eq!(shown(&button).as_deref(), Some("eye"));
         assert!(fx.status().contains("Markdown (Preview)"));
         // Even the block holding the insertion mark stays fully rendered.
         assert!(tab
@@ -154,8 +163,9 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
         assert!(!checks[0].is_sensitive());
         checks[0].set_active(true);
         assert_eq!(text(&tab), original);
-        source.clicked();
+        button.clicked();
         fx.ready(&tab);
+        assert_eq!(shown(&button).as_deref(), Some("code"));
         assert!(tab.view.is_editable());
         assert!(tab.view.is_cursor_visible());
         assert!(tab.chrome.width() > 0);
@@ -165,8 +175,9 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
             .emit_by_name::<()>("insert-at-cursor", &[&"unsaved "]);
         let edited = text(&tab);
         assert_ne!(edited, original);
-        preview.clicked();
+        button.clicked();
         fx.ready(&tab);
+        assert_eq!(shown(&button).as_deref(), Some("eye"));
         tab.undo(false);
         fx.key(k::parenleft, gdk::ModifierType::empty());
         assert_eq!(text(&tab), edited);
@@ -212,7 +223,7 @@ fn test_defaults_tab_switching_shortcut_and_outside_root() {
         assert_eq!(first.markdown_mode(), Some("source"));
         fx.key(k::M, shortcut());
         assert_eq!(first.markdown_mode(), Some("preview"));
-        buttons_of(&second).1.clicked();
+        button_of(&second).clicked();
         assert_eq!(first.markdown_mode(), Some("preview"));
         assert_eq!(second.markdown_mode(), Some("source"));
         let outside = fx.open("../outside.md", GUIDE);
@@ -255,7 +266,7 @@ fn test_root_switch_reclassifies_existing_tabs_without_losing_edits() {
         let fx = Fx::new();
         let body = format!("# Guide\n\n{}", "A paragraph.\n\n".repeat(120));
         let first = fx.open("guide.md", &body);
-        buttons_of(&first).1.clicked();
+        click_to(&first, "source");
         first.buffer.insert_at_cursor("unsaved ");
         first.buffer.place_cursor(&first.buffer.iter_at_offset(80));
         fx.ready(&first);
@@ -348,14 +359,26 @@ fn test_theme_geometry_and_screenshots() {
             fx.panel.set_syntax_style(&theme.syntax);
             fx.panel.set_chrome(&theme.chrome);
             for mode in ["preview", "source"] {
-                let (preview, source) = buttons_of(&tab);
-                if mode == "preview" { preview } else { source }.clicked();
+                click_to(&tab, mode);
                 fx.ready(&tab);
                 pump(150);
                 let toggle = toggle_of(&tab).expect("toggle");
-                let control = toggle.allocation();
-                assert!(tab.source_scroll.margin_top() >= control.height() + 10);
-                assert!(control.x() + control.width() <= tab.page.allocated_width());
+                // A square in the top-right corner over the text, against the scrollbar lane.
+                // (Overlay children are allocated in their own window: translate to the page.)
+                let (x, y) = toggle.translate_coordinates(&tab.page, 0, 0).unwrap();
+                let control =
+                    gdk::Rectangle::new(x, y, toggle.allocated_width(), toggle.allocated_height());
+                assert_eq!(tab.source_scroll.margin_top(), 0);
+                assert_eq!(control.y(), 0);
+                let bar = tab
+                    .source_scroll
+                    .vscrollbar()
+                    .filter(|bar| bar.is_visible() && bar.is_child_visible())
+                    .map_or(0, |bar| bar.allocated_width());
+                assert_eq!(
+                    control.x() + control.width(),
+                    tab.page.allocated_width() - bar
+                );
                 if let Some(folder) = &folder {
                     let window = fx.window.window().unwrap();
                     let pixbuf = window

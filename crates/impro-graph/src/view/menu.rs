@@ -68,7 +68,7 @@ pub const CONTEXT_ITEMS: [(&str, ContextAction); 5] = [
 
 /// Builds the context menu of a file marker, titled with its label.
 pub fn context_menu(title: &str, on_action: impl Fn(ContextAction) + 'static) -> gtk::Menu {
-    let menu = gtk::Menu::new();
+    let menu = impro_ui::widgets::menu();
     menu.style_context().add_class("impro-graph-menu");
     let header = gtk::MenuItem::with_label(title);
     header.set_sensitive(false);
@@ -94,7 +94,7 @@ pub fn context_menu(title: &str, on_action: impl Fn(ContextAction) + 'static) ->
 
 /// Builds the graph-type menu with `current` marked.
 pub fn graph_type_menu(current: GraphType, on_pick: impl Fn(GraphType) + 'static) -> gtk::Menu {
-    let menu = gtk::Menu::new();
+    let menu = impro_ui::widgets::menu();
     menu.style_context().add_class("impro-graph-menu");
     let on_pick = std::rc::Rc::new(on_pick);
     let mut group: Option<gtk::RadioMenuItem> = None;

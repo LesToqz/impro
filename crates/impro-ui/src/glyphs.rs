@@ -40,6 +40,14 @@ const GLYPHS: &[(&str, Paths)] = &[
     // Lucide `x`, `plus`.
     ("close", &["M18 6 6 18", "m6 6 12 12"]),
     ("plus", &["M5 12h14", "M12 5v14"]),
+    // Lucide `search`.
+    ("search", &["M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0Z", "m21 21-4.3-4.3"]),
+    // Window caption buttons, drawn for impro: a long dash, a square, two stacked squares
+    // (restore) and a cross.
+    ("window-minimize", &["M2.5 12h19"]),
+    ("window-maximize", &["M3.5 3.5h17v17h-17Z"]),
+    ("window-restore", &["M7.5 3.5h13v13", "M3.5 7.5h13v13h-13Z"]),
+    ("window-close", &["M4 4 20 20", "M20 4 4 20"]),
     // Lucide `folder`, `folder-open`.
     (
         "folder",

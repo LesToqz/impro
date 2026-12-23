@@ -76,7 +76,6 @@ impl Default for NoteToolbar {
 impl NoteToolbar {
     pub fn new() -> Self {
         let this: Self = glib::Object::builder()
-            .property("spacing", 2)
             .property("valign", gtk::Align::Start)
             .build();
         this.style_context().add_class("impro-note-toolbar");
@@ -84,9 +83,7 @@ impl NoteToolbar {
         for c in notes::NOTE_COMMANDS {
             if ["bullet", "table", "link"].contains(&c.id) {
                 let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-                separator.set_valign(gtk::Align::Center);
-                separator.set_size_request(1, 16);
-                this.pack_start(&separator, false, false, 4);
+                this.pack_start(&separator, false, false, 0);
             }
             let button = gtk::Button::new();
             button.set_size_request(28, 28);
