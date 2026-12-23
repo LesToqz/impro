@@ -1,8 +1,9 @@
 # Packaging
 
 impro ships as a Debian package for Linux and as an installer plus a portable zip
-for Windows. Both are built in CI and can be built locally. Windows usage is in
-[docs/windows.md](windows.md); the CI jobs are in [docs/ci.md](ci.md).
+for Windows. They are built by hand, each in the virtual machine of its system: no
+GitHub Actions workflow builds, tests or publishes a package. Windows usage is in
+[docs/windows.md](windows.md).
 
 ## Linux `.deb`
 
@@ -49,15 +50,14 @@ added because they are needed at run time but not linked: `librsvg2-common`,
 The archive is deterministic: `SOURCE_DATE_EPOCH` (default: HEAD commit time) is the mtime of all files. Two builds of the same binary gave the same SHA-256
 when checked locally.
 
-### CI
+### Checks
 
-`.github/workflows/package-linux.yml` (job `deb`, Ubuntu 24.04) builds the release
-binary and the package, inspects it, runs `lintian --fail-on error` (the report is
-kept), installs it, checks the installed files, smoke-tests `/usr/bin/impro`, removes
-the package and asserts that no file remains, then uploads `impro-deb`.
-The first run of this workflow on GitHub had not been checked when this page was
-written; lintian findings may still need fixes in `packaging/debian/*`. Only Ubuntu
-24.04 is tested; Debian 12 and 13 are covered by the alternative package names only.
+No workflow builds or tests the package; the one that did, `package-linux.yml`, was
+removed. Check a new package by hand in the Ubuntu VM: inspect it, run
+`lintian --fail-on error`, install it, check the installed files, smoke-test
+`/usr/bin/impro`, remove the package and make sure that no file remains. Lintian
+findings may still need fixes in `packaging/debian/*`. Debian 12 and 13 are covered by
+the alternative package names only.
 
 ## Windows
 
@@ -80,15 +80,15 @@ licenses/  LICENSE  THIRD_PARTY_NOTICES.md  bundle-manifest.txt
 
 The exe and DLLs are flat because GLib and GTK derive their prefix from the directory
 of their own DLL, so no environment variables or wrapper are needed. Extra files go
-next to the exe with `--extra` (the product job passes `WebView2Loader.dll`, found by
-`scripts/package/windows/find-webview2-loader.sh`).
+next to the exe with `--extra`: `impro.exe` needs `WebView2Loader.dll` there, found by
+`scripts/package/windows/find-webview2-loader.sh`.
 
 ### Installer, zip, checksums
 
 | Step | Tool |
 | --- | --- |
 | Bundle | `scripts/package/windows/bundle.sh` (bundle, `imports-report.txt`, manifest) |
-| Installer | `packaging/windows/impro.iss`, compiled by `scripts/package/windows/build-installer.ps1` (Inno Setup 6) |
+| Installer | `packaging/windows/impro.iss`, compiled by `scripts/package/windows/build-installer.ps1` (Inno Setup 6 or 7) |
 | Portable zip | `scripts/package/windows/make-portable-zip.sh` |
 | Checksums | `scripts/package/windows/write-checksums.sh` (`SHA256SUMS.txt`) |
 
@@ -97,8 +97,8 @@ and defines the tasks `desktopicon` (off by default), `contextmenu`, `filecontex
 and `addtopath` (on by default). It also registers the Start Menu shortcut (working
 directory: the user profile; AppUserModelID `dev.impro.impro`), an App Paths entry and
 the "Open with" list entry. The full table is in `packaging/windows/README.md`.
-Release assets: `impro-<version>-x64-setup.exe`, `impro-<version>-x64-portable.zip`,
-`SHA256SUMS.txt`.
+File names: `impro-<version>-x64-setup.exe`, `impro-<version>-x64-portable.zip` and
+`SHA256SUMS.txt`. The 1.0.0-rc2 release has the installer and its checksum only.
 
 ### Smoke test
 
@@ -108,35 +108,54 @@ installed tree and registry keys, launches `impro.exe` twice (cold and warm) wit
 pixel check), uninstalls and checks nothing is left; then the same for the portable
 zip. Helper scripts and their tests are listed in `packaging/windows/README.md`.
 
+No workflow runs it any more. It was written for a throwaway runner with PowerShell 7:
+in installer mode it stops every running impro and puts a marker file into the real
+`%APPDATA%\impro`, so do not run it unchanged on a machine where you use impro.
+
 ### Temporary stand-in jobs
 
-`package-standin` and `smoke-standin` in `windows.yml` package a small GTK example
-(`crates/impro-ui/examples/packaging_standin.rs`) as `impro.exe`, to separate packaging
-problems from application problems. They are `continue-on-error`, not part of
-`windows-success`, and upload `windows-standin` and `windows-standin-smoke` (7 days).
-Remove them once the real binary packages reliably (list copied from
-`reports/windows/win-ci.md`):
+The removed `windows.yml` also had the jobs `package-standin` and `smoke-standin`, which
+packaged a small GTK example (`crates/impro-ui/examples/packaging_standin.rs`) as
+`impro.exe`, to separate packaging problems from application problems. The real binary
+packages now, so what is left of the stand-in can go too:
 
-- delete `crates/impro-ui/examples/packaging_standin.rs`;
-- in `windows.yml`, delete the jobs `package-standin` and `smoke-standin`;
-- delete the README section "Packaging stand-in" in `packaging/windows/README.md`;
-- delete the stand-in paragraphs of the report.
+- `crates/impro-ui/examples/packaging_standin.rs`;
+- the startup lab (`packaging/windows/startup-lab.ps1`), which was also temporary;
+- their sections in `packaging/windows/README.md` and `reports/windows/win-ci.md`;
+- the checks that read them in `test_iss.py` and `test_window_probe.py`.
 
-`--exe-name`, the shared scripts and `-RequireFiles` stay; the product jobs use them.
-The startup lab (`startup-lab.ps1`) is also temporary and goes with the stand-in.
+`--exe-name`, the shared scripts and `-RequireFiles` stay.
 
 ### Building a package locally
 
-On Windows, in an MSYS2 UCRT64 shell with the toolchain and GTK packages installed
-(see `.github/actions/setup-windows/action.yml` for the package list) and Inno Setup 6:
+On Windows, in an MSYS2 UCRT64 shell. The packages, once:
+
+```sh
+pacman -S --needed zip mingw-w64-ucrt-x86_64-{gcc,pkgconf,rust,gtk3,gdk-pixbuf2,librsvg,adwaita-icon-theme,shared-mime-info,python}
+```
+
+Build impro and bundle it with the GTK runtime. `impro.exe` does not start without
+`WebView2Loader.dll`, so pass it along:
 
 ```sh
 cargo build --release --locked -p impro
-scripts/package/windows/bundle.sh target/release/impro.exe impro.exe dist/impro dist/out
-scripts/package/windows/make-portable-zip.sh dist/impro <version> dist/out
+loader=$(scripts/package/windows/find-webview2-loader.sh target/release/build)
+scripts/package/windows/bundle.sh target/release/impro.exe impro.exe dist/impro dist/out "$loader"
 ```
 
-then `scripts/package/windows/build-installer.ps1 -Version <version> -BundleDir dist\impro -OutDir dist\out`
-from PowerShell, and `write-checksums.sh`. The Windows steps have only been run on
-GitHub runners; the exact local invocation is *not yet verified* outside CI.
+Then make the installer from PowerShell, in the repository root, with Inno Setup 6 or 7
+installed:
+
+```powershell
+scripts\package\windows\build-installer.ps1 -Version <version> -BundleDir dist\impro -OutDir dist\out
+```
+
+Back in the MSYS2 shell, `make-portable-zip.sh dist/impro <version> dist/out` makes the
+portable zip and `write-checksums.sh dist/out <version>` the checksums of both files. For
+an installer without the zip, write `SHA256SUMS.txt` with `sha256sum`.
+
+The 1.0.0-rc2 installer was built with these steps on Windows 11 (build 26300) with Rust
+1.100.0 and GTK 3.24.52 from MSYS2, Inno Setup 7.1.1 and Windows PowerShell 5.1. The
+portable zip has not been built this way yet.
+
 Unit tests that run on Linux: `python3 -m unittest discover -s packaging/windows -p 'test_*.py' -v`.

@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "impro"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "embed-resource",
  "gdk",
@@ -632,7 +632,7 @@ dependencies = [
 
 [[package]]
 name = "impro-chrome"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "gdk",
  "gio",
@@ -645,7 +645,7 @@ dependencies = [
 
 [[package]]
 name = "impro-core"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "libc",
  "regex",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "impro-editor"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "cairo-rs",
  "gdk",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "impro-explorer"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "atk",
  "gdk",
@@ -701,7 +701,7 @@ dependencies = [
 
 [[package]]
 name = "impro-gitviews"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "gdk",
  "gio",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "impro-graph"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "atk",
  "cairo-rs",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "impro-markdown"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "fancy-regex",
  "gdk",
@@ -759,7 +759,7 @@ dependencies = [
 
 [[package]]
 name = "impro-settings-ui"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "atk",
  "gdk",
@@ -777,7 +777,7 @@ dependencies = [
 
 [[package]]
 name = "impro-terminal"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "gdk",
  "gdk-pixbuf",
@@ -796,7 +796,7 @@ dependencies = [
 
 [[package]]
 name = "impro-ui"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "atk",
  "gdk",
@@ -811,7 +811,7 @@ dependencies = [
 
 [[package]]
 name = "impro-vte"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "alacritty_terminal",
  "bitflags 2.13.2",
@@ -830,7 +830,7 @@ dependencies = [
 
 [[package]]
 name = "impro-vte-sys"
-version = "1.0.0-rc1"
+version = "1.0.0-rc2"
 dependencies = [
  "gdk-sys",
  "gio-sys",

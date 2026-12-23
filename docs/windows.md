@@ -6,17 +6,20 @@ content of the window (themes, layout, start page, command-line paths) is shared
 Linux; the window frame, installer and system integration are Windows-specific, and
 the Linux window frame is unchanged.
 
-**Status:** everything on this page was written against CI results and Linux-side
-checks; nobody has used the installed application on Windows hardware yet. The Windows
-workflow builds, installs and launches the application on a GitHub runner
-(Windows Server 2025, build 26100), and its smoke job reads the real window back (see
-[CI](ci.md#windows-evidence-in-the-job-log)). That run confirmed a native captioned,
+**Status:** the 1.0.0-rc2 installer and the application it installs were tested in a
+Windows 11 virtual machine (build 26300): the wizard and a silent install for the current
+user, everything the installer registers, opening a folder, a terminal, the Git graph,
+installing again over it, and the uninstall. No workflow builds or tests impro on Windows.
+
+Much of this page was written earlier, against a GitHub Actions workflow that has since
+been removed. It built, installed and launched the application on Windows Server 2025
+(build 26100) and read the real window back. That run confirmed a native captioned,
 resizable frame (caption, system menu, minimise and maximise boxes), the caption
 `<folder> - impro`, a caption colour equal to the docked bar's colour at the sampled
 points, rounded corners (impro asks for square ones since), and a light theme chosen on
-first run because the runner uses Windows' light mode. Items marked *not yet verified*
-below were not confirmed by it.
-A development build (not the installed package) has since been run on a Windows 11 PC
+first run because the runner used Windows' light mode. Items marked *not yet verified*
+below were confirmed by neither.
+A development build (not the installed package) has also been run on a Windows 11 PC
 (build 26300, 2560 x 1440 at 150 percent): the display scaling, fonts and Windows PowerShell
 behaviour described under [Behaviour as a Windows application](#behaviour-as-a-windows-application)
 were checked there, and `crates/impro-terminal/tests/windows_powershell.rs` runs a real Windows
@@ -33,13 +36,13 @@ Windows are not built.
 | --- | --- |
 | `impro-<version>-x64-setup.exe` | Inno Setup installer. Per-user by default; no administrator rights needed. |
 | `impro-<version>-x64-portable.zip` | The same tree without installer: unzip anywhere and run `impro.exe`. |
-| `SHA256SUMS.txt` | SHA-256 of both files. |
+| `SHA256SUMS.txt` | SHA-256 of the packages. |
 
 Both contain `impro.exe`, the GTK/GLib/Pango/Cairo DLLs it imports, GLib schemas,
 gdk-pixbuf loaders, the Adwaita and hicolor icons, `WebView2Loader.dll`, the licences
 and `bundle-manifest.txt`. The layout and the reason it is flat are in
-[docs/packaging.md](packaging.md). The packages are built by
-`.github/workflows/windows.yml` and uploaded as the `impro-windows` artifact.
+[docs/packaging.md](packaging.md), with the steps to build the packages by hand. The
+1.0.0-rc2 release has the installer and its checksum, not the portable zip.
 
 ## Requirements
 
@@ -133,7 +136,7 @@ window to a little more than the screen, so on a small or heavily scaled display
 would still reach under the taskbar or past the bottom edge. Right after the window is
 first shown, impro therefore resizes it once to fit the usable area (taskbar excluded) of
 the monitor it is on, allowing for the native frame and never going below 640 x 420; a
-maximised window is left alone. On the CI runner (1024 x 768, usable area 1024 x 720) the
+maximised window is left alone. On the former CI runner (1024 x 768, usable area 1024 x 720) the
 window became 1000 x 664 client pixels and its visible frame sat inside the usable area,
 with a normal first paint on every launch. `IMPRO_QA_TIMING=1` prints the decision
 (`impro: fit: work_area=... current=... fitted=...`).
@@ -146,8 +149,7 @@ does not touch the initial layout.
 Not yet verified: Windows 10 (the dark caption and its fallback attribute), Snap
 Layouts and the system menu in use, taskbar grouping through the AppUserModelID (the
 probe can only read the per-window property, which is empty by design), the caption icon
-at each DPI scale, mixed-DPI monitors, the system folder picker, and how the installer
-wizard looks.
+at each DPI scale, mixed-DPI monitors, and the system folder picker.
 
 The installer is not code-signed. Windows SmartScreen may warn on first run
 ("More info", then "Run anyway"). Compare the file against `SHA256SUMS.txt` first.
@@ -155,10 +157,10 @@ The installer is not code-signed. Windows SmartScreen may warn on first run
 ## First launch
 
 The first start after installing builds a font cache and is slower than later ones.
-On the CI runner (`windows-2025`) the measurements were roughly 4-9 s cold and about
-1 s warm. These are runner measurements, not a promise for other machines. The
-`first-paint-ms` value can be printed with `IMPRO_QA_TIMING=1`. The CI experiment
-that investigates the one-time cost is described in
+On the former CI runner (`windows-2025`) the measurements were roughly 4-9 s cold and
+about 1 s warm. These are runner measurements, not a promise for other machines. The
+`first-paint-ms` value can be printed with `IMPRO_QA_TIMING=1`. The experiment
+that investigated the one-time cost there is described in
 [packaging/windows/README.md](../packaging/windows/README.md#startup-lab); the
 cause is not confirmed in this documentation.
 
@@ -221,14 +223,14 @@ See [Architecture](ARCHITECTURE.md#platform-backends) for the seams.
   it works.
 - No primary-selection clipboard: `copy_primary` and `paste_primary` in the terminal
   are no-ops on Windows. The normal clipboard works.
-- Windows behaviour has been checked mainly through CI and cross type-checking from
-  Linux. Not yet verified on Windows hardware: mixed-DPI monitor moves, non-ASCII,
-  UNC and long paths, and symlink or junction saves.
+- Windows behaviour has been checked mainly in a Windows 11 virtual machine, through the
+  former CI workflow and by cross type-checking from Linux. Not yet verified: mixed-DPI
+  monitor moves, non-ASCII, UNC and long paths, and symlink or junction saves.
 - Several test targets are Linux-only (XTest divider dragging, FIFO and symlink
-  tests, POSIX CPU-timer performance examples, WebKitGTK QA hosts). The Windows
-  `test` job is report-only for this reason; see [CI](ci.md#windows).
-- The GUI test harness cannot initialise GTK on the hosted runner (no interactive
-  desktop), so most GUI test targets fail there.
+  tests, POSIX CPU-timer performance examples, WebKitGTK QA hosts). No workflow runs the
+  others on Windows: run them by hand in the Windows virtual machine.
+- The GUI test harness needs an interactive desktop. The former CI runner had none, so
+  GTK did not start and most GUI test targets failed there.
 - Dependency policy (`deny.toml`) is checked for the Linux target only.
 
 ## Troubleshooting

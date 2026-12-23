@@ -17,9 +17,9 @@ fi
 root=$1
 [[ -d $root ]] || { echo "::error::find-webview2-loader: $root is not a directory" >&2; exit 1; }
 
-mapfile -t found < <(find "$root" -path '*webview2-com-sys-*/out/x64/WebView2Loader.dll' -type f | sort)
+mapfile -t found < <(find "$root" -path '*webview2-com-sys[-/]*/out/x64/WebView2Loader.dll' -type f | sort)
 if ((${#found[@]} == 0)); then
-    echo "::error::WebView2Loader.dll not found below $root (expected webview2-com-sys-*/out/x64/WebView2Loader.dll); was impro built with the WebView2 host?" >&2
+    echo "::error::WebView2Loader.dll not found below $root (expected webview2-com-sys-*/out/x64/WebView2Loader.dll, or webview2-com-sys/*/out/x64/WebView2Loader.dll with newer Cargo); was impro built with the WebView2 host?" >&2
     exit 1
 fi
 declare -A distinct=()
