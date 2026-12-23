@@ -62,6 +62,14 @@ impl MainWindow {
                 &values,
                 values.get("graph").unwrap_or(&Value::Null),
             );
+            // The main window's bar, with this window's name in place of the menus.
+            let docked = crate::win::policy::docked_titlebar();
+            let (bar, buttons) = impro_chrome::titled_bar("Settings", docked);
+            dialog.set_bar(&bar, docked);
+            crate::win::install_frame(&dialog);
+            if docked {
+                crate::win::install_caption(&dialog, bar.upcast_ref(), vec![buttons.upcast()]);
+            }
             let weak = self.weak();
             dialog.connect_theme_selected(move |id| {
                 if let Some(this) = weak.upgrade().map(Self) {
@@ -329,7 +337,10 @@ impl MainWindow {
             return;
         }
         self.apply_widget_theme();
-        crate::win::refresh_frame(&self.window);
+        crate::win::refresh_frame(self.window.upcast_ref());
+        if let Some(dialog) = self.settings_dialog() {
+            crate::win::refresh_frame(&dialog);
+        }
     }
     pub(crate) fn apply_widget_theme(&self) {
         let values = self.values();

@@ -60,15 +60,16 @@ privileges, prefix option or staging-directory variable are needed for isolation
 
 ## Layout and editing
 
-impro uses compact surfaces,
-one adjustable accent colour, rounded tabs, instant hover/selection feedback and motion only
+impro is drawn as flat boxes: square corners, thin dividing lines and one adjustable accent
+colour, without shadows. Hover and selection feedback is instant, and motion is used only
 where something moves (sliding toggles, notices, terminal panes).
 
 One top bar holds the File, View and Notes menus on the left and impro's own minimise,
 maximise and close buttons on the right; nothing else. Drag its empty part to move the
 window and double-click it to maximise. On Windows this bar takes the place of the native
 title bar, while the window keeps its native borders, shadow, snapping and system menu
-(Alt+Space). Settings are under File → Settings… (Ctrl+,); the docks are toggled from the
+(Alt+Space). The Settings window and the dialogs have the same bar, with their name in it.
+Settings are under File → Settings… (Ctrl+,); the docks are toggled from the
 View menu (Terminal Below, Ctrl+`; Terminal on Right, Ctrl+Alt+`; Toggle Explorer Sidebar,
 Ctrl+B). The explorer sidebar starts 300 px wide.
 
@@ -77,10 +78,10 @@ The explorer, terminals and every other pane scroll with the wheel, the touchpad
 keyboard, without a scrollbar.
 
 The explorer's header names the project folder (in its Git colour) and ends with a search
-button that shows the search box. The explorer has a collapsible Notes section below the
-file tree, with a draggable divider; Notes → Show notes and Hide notes open and close it,
-and the tree stays visible above it. New File, New Folder and Refresh are in the tree's
-context menu.
+button that puts the search box in the header's place. The explorer has a collapsible Notes
+section below the file tree, with a draggable divider; Notes → Show notes and Hide notes open
+and close it, and the tree stays visible above it. New File, New Folder and Refresh are in the
+tree's context menu.
 The file tree is laid out like Zed's project panel: full-width rows indented 20 px per
 level, a closed or open folder glyph instead of a disclosure triangle, a file-type glyph
 before each name, indent guides (the one of the selected entry's folder brighter), and a
@@ -203,10 +204,10 @@ web process. Closing the final page shuts down that process.
 
 ## Search in Files
 
-The search box sits at the top of the explorer, directly under its header, while the
-header's search button is pressed. Press **Ctrl+Shift+F** (or View → Search in Files, or
-the search button) to show and focus it: this shows the explorer if it is hidden and
-leaves terminal fullscreen first. **Esc** clears the box and hides it again. If the editor has
+The search box takes the place of the explorer's header. Press **Ctrl+Shift+F** (or
+View → Search in Files, or the header's search button) to show and focus it: this shows the
+explorer if it is hidden and leaves terminal fullscreen first. **Esc**, or a click on the
+magnifier before the text, clears the box and brings the header back. If the editor has
 a non-empty, single-line selection of at most 200 characters, it is copied into the
 box and searched at once; otherwise the previous query stays, selected.
 
@@ -250,7 +251,7 @@ matching (matched letters are bold); **Up/Down** move, **Enter** chooses.
   recently active and open files come first. Enter opens the file in the editor.
 - **Command Palette** — **Ctrl+Shift+P** (View → Command Palette…). Every File and
   View menu action plus Open settings, Show hotkeys, Next theme, Toggle Markdown
-  preview and editor zoom in/out/reset, each with its shortcut shown as a chip.
+  preview and editor zoom in/out/reset, each with its shortcut.
   Recently run commands are listed first.
 
 Ctrl+P, Ctrl+O and F1 are left to a focused terminal (readline, vim, mc and htop

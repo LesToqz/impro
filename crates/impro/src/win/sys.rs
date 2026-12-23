@@ -108,7 +108,7 @@ thread_local! {
 
 /// Remove the native caption of `hwnd`: the client area grows over it, and impro's bar takes
 /// its place (see `set_caption_layout` and `policy::hit_test`). The side and bottom borders,
-/// the shadow, the rounded corners, snapping and the system menu stay the system's.
+/// the shadow, snapping and the system menu stay the system's.
 /// Idempotent; `false` when the window could not be subclassed.
 pub fn remove_caption(hwnd: HWND) -> bool {
     if hwnd.is_null() {

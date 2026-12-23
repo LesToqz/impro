@@ -142,10 +142,11 @@ fn test_css_parses_for_every_theme_without_state_transitions() {
     });
 }
 #[test]
-fn test_notice_text_is_legible_on_black_in_every_theme() {
+fn test_notice_text_is_legible_on_its_box_in_every_theme() {
     for t in impro_core::themes::themes() {
-        let fg = impro_core::themes::legible(&t.ui["warning"], "#1a1a1a", 4.5);
-        assert!(impro_core::themes::contrast(&fg, "#1a1a1a") >= 4.49);
+        let box_color = &t.ui["sidebar_bg"];
+        let fg = impro_core::themes::legible(&t.ui["warning"], box_color, 4.5);
+        assert!(impro_core::themes::contrast(&fg, box_color) >= 4.49);
     }
 }
 #[test]
@@ -760,9 +761,14 @@ fn test_notice_style() {
         let d = Dock::new(false, 0);
         let t = d.panel.toast();
         assert!(t.widget().style_context().has_class("impro-terminal-toast"));
-        let rendered = css(&impro_core::themes::get_theme(None).ui);
-        assert!(rendered.contains("alpha(#000000, 0.9)"));
-        assert!(rendered.contains("padding: 8px 12px"));
+        // A flat box with a hairline, like the menus.
+        let ui = &impro_core::themes::get_theme(None).ui;
+        let rendered = css(ui);
+        let rule = rendered.split(".impro-terminal-toast {").nth(1).unwrap();
+        let rule = rule.split('}').next().unwrap();
+        assert!(rule.contains(&format!("background: {}", ui["sidebar_bg"])));
+        assert!(rule.contains(&format!("border: 1px solid {}", ui["border"])));
+        assert!(rule.contains("padding: 7px 11px"));
     });
 }
 #[test]

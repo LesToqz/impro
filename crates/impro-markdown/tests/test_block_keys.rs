@@ -328,7 +328,12 @@ fn test_code_keys_language_picker_copy_and_exit() {
         assert!(!popover.property::<bool>("transitions-enabled"));
         let container = popover.child().unwrap().downcast::<gtk::Box>().unwrap();
         let children = container.children();
-        let search = children[0].clone().downcast::<gtk::SearchEntry>().unwrap();
+        // The search strip: the magnifier and the entry.
+        let strip = children[0].clone().downcast::<gtk::Box>().unwrap();
+        let search = strip.children()[1]
+            .clone()
+            .downcast::<gtk::SearchEntry>()
+            .unwrap();
         let scroll = children[1]
             .clone()
             .downcast::<gtk::ScrolledWindow>()

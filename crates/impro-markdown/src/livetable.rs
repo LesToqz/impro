@@ -1022,23 +1022,12 @@ impl TableView {
         cell
     }
     fn style_cell(&self, cell: &Cell) {
-        let row = cell.row.get();
         let col = cell.column.get();
-        let last = self.row_count() - 1;
-        let count = self.column_count();
         let context = cell.widget.style_context();
-        for (name, on) in [
-            ("live-table-header", row == 0),
-            ("tl", row == 0 && col == 0),
-            ("tr", row == 0 && col + 1 == count),
-            ("bl", row == last && col == 0),
-            ("br", row == last && col + 1 == count),
-        ] {
-            if on {
-                context.add_class(name)
-            } else {
-                context.remove_class(name)
-            }
+        if cell.row.get() == 0 {
+            context.add_class("live-table-header");
+        } else {
+            context.remove_class("live-table-header");
         }
         let align = self.0.model.borrow().align(col);
         cell.label.set_xalign(match align {
@@ -2005,7 +1994,7 @@ impl TableView {
         self.0.grip.set(Some((row, column)));
         let restore = self.focus_state();
         let acted = Rc::new(Flag::new(false));
-        let popover = gtk::Popover::new(Some(strip));
+        let popover = impro_ui::widgets::popover(strip);
         if let Some(cell) = self.cell(
             if axis == "row" { index } else { 0 },
             if axis == "row" { 0 } else { index },
@@ -2081,8 +2070,6 @@ impl TableView {
         for (i, (label, action, enabled, checked)) in items.into_iter().enumerate() {
             if [2, 4].contains(&i) || (axis != "row" && i == 7) {
                 let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-                separator.set_margin_top(3);
-                separator.set_margin_bottom(3);
                 list.pack_start(&separator, false, false, 0);
             }
             let button = gtk::Button::new();

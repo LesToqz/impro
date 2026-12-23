@@ -348,7 +348,7 @@ fn test_shortcuts() {
 }
 
 #[test]
-fn test_search_box_under_header_and_forwarding() {
+fn test_search_row_and_forwarding() {
     run(|| {
         let f = setup();
         let children = f.panel.children();
@@ -361,7 +361,11 @@ fn test_search_box_under_header_and_forwarding() {
         );
         let search = f.panel.search();
         let row = search.children()[0].clone().downcast::<gtk::Box>().unwrap();
-        assert_eq!(row.children()[0], search.entry().upcast::<gtk::Widget>());
+        assert_eq!(
+            row.children()[0],
+            search.close_button().upcast::<gtk::Widget>()
+        );
+        assert_eq!(row.children()[1], search.entry().upcast::<gtk::Widget>());
         let received = Rc::new(RefCell::new(Vec::new()));
         let sink = received.clone();
         f.panel
@@ -829,10 +833,21 @@ fn test_header_icons_accessibility_and_instant_css_for_all_themes() {
             Some("Search in files")
         );
         assert!(!f.panel.search_row_visible());
-        search.set_active(true);
-        assert!(f.panel.search_row_visible());
-        search.set_active(false);
-        assert!(!f.panel.search_row_visible());
+        // The search row takes the header's place, and its magnifier brings the header back.
+        for close_with_magnifier in [false, true] {
+            search.set_active(true);
+            assert!(f.panel.search_row_visible());
+            window.show_all();
+            assert!(!header.is_visible());
+            if close_with_magnifier {
+                f.panel.search().close_button().clicked();
+            } else {
+                search.set_active(false);
+            }
+            assert!(!f.panel.search_row_visible());
+            assert!(header.is_visible());
+        }
+        assert!(!search.is_active());
         for label in ["New File", "New Folder", "Refresh"] {
             let button = f.panel.header_button(label).unwrap();
             assert!(!button.is_ancestor(&header));
@@ -895,7 +910,7 @@ fn test_header_actions_create_in_selected_folder_and_refresh() {
 }
 
 #[test]
-fn test_delete_menu_item_inherits_base_padding_radius_and_danger() {
+fn test_delete_menu_item_inherits_base_padding_square_corners_and_danger() {
     run(|| {
         let f = setup();
         let window = show_panel(&f, "impro-dark");
@@ -922,23 +937,15 @@ fn test_delete_menu_item_inherits_base_padding_radius_and_danger() {
             assert_eq!(got, expected);
             #[allow(deprecated)]
             let padding = context.padding(state);
-            let space = &impro_ui::style::TOKENS["spacing"];
-            let (compact, control) = (
-                space["compact"].as_i64().unwrap() as i16,
-                space["control"].as_i64().unwrap() as i16,
-            );
             assert_eq!(
                 (padding.top, padding.right, padding.bottom, padding.left),
-                (compact, control, compact, control)
+                (6, 8, 6, 8)
             );
             let radius: i32 = context
                 .style_property_for_state("border-radius", state)
                 .get()
                 .unwrap();
-            assert_eq!(
-                i64::from(radius),
-                impro_ui::style::TOKENS["radius"]["item"].as_i64().unwrap()
-            );
+            assert_eq!(radius, 0);
         }
         unsafe { menu.destroy() };
         destroy(&window);

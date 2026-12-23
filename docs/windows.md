@@ -13,8 +13,9 @@ workflow builds, installs and launches the application on a GitHub runner
 [CI](ci.md#windows-evidence-in-the-job-log)). That run confirmed a native captioned,
 resizable frame (caption, system menu, minimise and maximise boxes), the caption
 `<folder> - impro`, a caption colour equal to the docked bar's colour at the sampled
-points, rounded corners, and a light theme chosen on first run because the runner uses
-Windows' light mode. Items marked *not yet verified* below were not confirmed by it.
+points, rounded corners (impro asks for square ones since), and a light theme chosen on
+first run because the runner uses Windows' light mode. Items marked *not yet verified*
+below were not confirmed by it.
 A development build (not the installed package) has since been run on a Windows 11 PC
 (build 26300, 2560 x 1440 at 150 percent): the display scaling, fonts and Windows PowerShell
 behaviour described under [Behaviour as a Windows application](#behaviour-as-a-windows-application)
@@ -79,17 +80,18 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
 ## Behaviour as a Windows application
 
 - **Window frame.** The main window keeps the native Windows frame (resize borders,
-  shadow, rounded corners, snapping, the system menu on `Alt+Space` or a right click on
+  shadow, snapping, the system menu on `Alt+Space` or a right click on
   the bar) but not its caption: `crates/impro/src/win` subclasses the window, gives the
   caption's rows to the client area (`WM_NCCALCSIZE`) and answers `WM_NCHITTEST` so that
   impro's bar acts as the caption. That bar holds the File/View/Notes menus and impro's
   own minimise, maximise/restore and close buttons; its empty part moves the window,
   a double click maximises it, and its top edge resizes it as the native caption's did.
   Windows 11's Snap Layouts pop-up on the maximise button is not offered (Win+Z still
-  works). The window title, shown in the taskbar, reads `<folder> - impro`.
+  works). The window title, shown in the taskbar, reads `<folder> - impro`. The Settings
+  window is framed the same way; dialogs draw their own frame and bar.
 - **Colours.** The frame follows the theme. On Windows 10 (1809 and newer) it is dark or
   light to match the theme's brightness. On Windows 11 (build 22000 and newer) the border
-  colour is set to the theme's and the corners are rounded. Anything the running Windows
+  colour is set to the theme's and the corners are square. Anything the running Windows
   does not support is skipped without an error.
 - **Taskbar.** The process and the shortcuts share the AppUserModelID
   `dev.impro.impro`, so a pinned shortcut and the running window group together.

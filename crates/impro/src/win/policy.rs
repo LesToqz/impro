@@ -21,8 +21,8 @@ pub const DWMWA_WINDOW_CORNER_PREFERENCE: i32 = 33;
 pub const DWMWA_BORDER_COLOR: i32 = 34;
 pub const DWMWA_CAPTION_COLOR: i32 = 35;
 pub const DWMWA_TEXT_COLOR: i32 = 36;
-/// DWM_WINDOW_CORNER_PREFERENCE: DWMWCP_ROUND.
-pub const DWMWCP_ROUND: u32 = 2;
+/// DWM_WINDOW_CORNER_PREFERENCE: DWMWCP_DONOTROUND.
+pub const DWMWCP_DONOTROUND: u32 = 1;
 
 /// True when the menu/toggle bar is packed into the window content instead of being the
 /// client-side header bar: always on Windows (the native caption stays), and on any other
@@ -136,7 +136,7 @@ pub fn caption_style(ui: &UiColors) -> CaptionStyle {
 /// `(attribute, value)` pairs applied only where `supports_caption_colors` holds.
 /// A colour missing from the theme is skipped rather than guessed.
 pub fn caption_attributes(style: &CaptionStyle) -> Vec<(i32, u32)> {
-    let mut list = vec![(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)];
+    let mut list = vec![(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND)];
     for (attribute, color) in [
         (DWMWA_BORDER_COLOR, style.border),
         (DWMWA_CAPTION_COLOR, style.caption),
@@ -453,12 +453,12 @@ mod tests {
         );
         assert_eq!(
             caption_attributes(&style),
-            vec![(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND)]
+            vec![(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND)]
         );
     }
 
     #[test]
-    fn caption_attributes_are_round_corners_then_border_caption_text() {
+    fn caption_attributes_are_square_corners_then_border_caption_text() {
         let style = CaptionStyle {
             dark: true,
             caption: Some(1),
@@ -467,7 +467,7 @@ mod tests {
         };
         assert_eq!(
             caption_attributes(&style),
-            vec![(33, 2), (34, 3), (35, 1), (36, 2)]
+            vec![(33, 1), (34, 3), (35, 1), (36, 2)]
         );
     }
 

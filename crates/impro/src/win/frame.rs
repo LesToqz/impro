@@ -1,7 +1,7 @@
 //! Colours the native Windows caption from the active theme through DWM window attributes.
 //!
 //! Dark or light caption glyphs work from Windows 10 (build 18985, and 1809 through the
-//! pre-20H1 attribute number); caption, text and border colours and the rounded-corner request
+//! pre-20H1 attribute number); caption, text and border colours and the square-corner request
 //! need Windows 11 (build 22000). Anything the running Windows does not know is skipped silently.
 use super::{policy, sys};
 use gtk::prelude::*;
@@ -16,12 +16,12 @@ const _: () = {
     assert!(policy::DWMWA_BORDER_COLOR == dwm::DWMWA_BORDER_COLOR);
     assert!(policy::DWMWA_CAPTION_COLOR == dwm::DWMWA_CAPTION_COLOR);
     assert!(policy::DWMWA_TEXT_COLOR == dwm::DWMWA_TEXT_COLOR);
-    assert!(policy::DWMWCP_ROUND as i32 == dwm::DWMWCP_ROUND);
+    assert!(policy::DWMWCP_DONOTROUND as i32 == dwm::DWMWCP_DONOTROUND);
 };
 
 /// Apply when the window is realized (before it is first shown, so no flash of the default
 /// colours) and once more after the first map; both are idempotent.
-pub fn install(window: &gtk::ApplicationWindow) {
+pub fn install(window: &gtk::Window) {
     window.connect_realize(apply);
     let mapped = Rc::new(Cell::new(false));
     window.connect_map(move |window| {
@@ -35,11 +35,7 @@ pub fn install(window: &gtk::ApplicationWindow) {
 /// Remove the window's native caption once it is realized, and keep the system told which
 /// part of the client area is now the caption: `bar` moves the window, except over
 /// `controls` (the menus and the window buttons), which take their own clicks.
-pub fn install_caption(
-    window: &gtk::ApplicationWindow,
-    bar: &gtk::Widget,
-    controls: Vec<gtk::Widget>,
-) {
+pub fn install_caption(window: &gtk::Window, bar: &gtk::Widget, controls: Vec<gtk::Widget>) {
     let controls = std::rc::Rc::new(controls);
     // GTK may lay the bar out before the window has a handle: report it again once it does.
     let (weak_bar, list) = (bar.downgrade(), controls.clone());
@@ -66,7 +62,7 @@ pub fn install_caption(
 }
 
 /// Report the bar's geometry, in client pixels, to the window procedure.
-fn update_caption(window: &gtk::ApplicationWindow, bar: &gtk::Widget, controls: &[gtk::Widget]) {
+fn update_caption(window: &gtk::Window, bar: &gtk::Widget, controls: &[gtk::Widget]) {
     let Some(hwnd) = sys::hwnd(window) else {
         return;
     };
@@ -103,7 +99,7 @@ fn update_caption(window: &gtk::ApplicationWindow, bar: &gtk::Widget, controls: 
 /// while the window is built: an earlier attempt that changed the default size and queried the
 /// monitor during construction left the installed application's first paint blank in CI. A
 /// maximized window is left alone. `IMPRO_QA_TIMING` prints what was decided.
-fn fit_to_monitor(window: &gtk::ApplicationWindow) {
+fn fit_to_monitor(window: &gtk::Window) {
     if window.is_maximized() {
         return;
     }
@@ -119,7 +115,7 @@ fn fit_to_monitor(window: &gtk::ApplicationWindow) {
 }
 
 /// Width and height of the usable area of the monitor the window is on, in GTK's logical pixels.
-fn work_area_of(window: &gtk::ApplicationWindow) -> Option<(i32, i32)> {
+fn work_area_of(window: &gtk::Window) -> Option<(i32, i32)> {
     let native = window.window()?;
     let area = window.display().monitor_at_window(&native)?.workarea();
     Some((area.width(), area.height()))

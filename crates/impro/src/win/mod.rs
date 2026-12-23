@@ -1,7 +1,7 @@
 //! Native Windows frame integration.
 //!
-//! The window keeps its real Windows frame (side and bottom borders, shadow, rounded corners,
-//! snapping, system menu) but not its caption: impro's bar, docked at the top of the window
+//! The window keeps its real Windows frame (side and bottom borders, shadow, snapping, system
+//! menu), with square corners, but not its caption: impro's bar, docked at the top of the window
 //! content, takes the caption's place with the menus and impro's own window buttons.
 //! `policy` holds every decision as a pure function and is compiled on all hosts so Linux CI can
 //! test it. Everything that calls the operating system is `cfg(windows)`; the shims below are
@@ -22,9 +22,9 @@ pub fn init_process() {
     let _ = sys::set_app_user_model_id(impro_core::identity::APP_USER_MODEL_ID);
 }
 
-/// Hook a new main window so its native caption follows the theme: applied when the window is
-/// realized and again when it is first shown. No-op off Windows.
-pub fn install_frame(window: &gtk::ApplicationWindow) {
+/// Hook a new window so its native frame follows the theme: applied when the window is realized
+/// and again when it is first shown. No-op off Windows.
+pub fn install_frame(window: &gtk::Window) {
     #[cfg(windows)]
     frame::install(window);
     #[cfg(not(windows))]
@@ -33,11 +33,7 @@ pub fn install_frame(window: &gtk::ApplicationWindow) {
 
 /// Replace the native caption of `window` with `bar` (see `frame::install_caption`): the bar
 /// moves the window except over `controls`. No-op off Windows.
-pub fn install_caption(
-    window: &gtk::ApplicationWindow,
-    bar: &gtk::Widget,
-    controls: Vec<gtk::Widget>,
-) {
+pub fn install_caption(window: &gtk::Window, bar: &gtk::Widget, controls: Vec<gtk::Widget>) {
     #[cfg(windows)]
     frame::install_caption(window, bar, controls);
     #[cfg(not(windows))]
@@ -45,7 +41,7 @@ pub fn install_caption(
 }
 
 /// Re-apply the caption colours after a theme or accent change. No-op off Windows.
-pub fn refresh_frame(window: &gtk::ApplicationWindow) {
+pub fn refresh_frame(window: &gtk::Window) {
     #[cfg(windows)]
     frame::apply(window);
     #[cfg(not(windows))]

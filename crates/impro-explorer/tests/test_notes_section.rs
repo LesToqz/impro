@@ -148,7 +148,7 @@ fn test_empty_state_actions_share_note_creation_and_stay_visible_when_collapsed(
             .filter_map(|c| c.clone().downcast::<gtk::Label>().ok())
             .map(|l| l.text().to_string())
             .collect();
-        assert_eq!(labels, ["No notes yet", "A little space for your ideas."]);
+        assert_eq!(labels, ["No notes yet"]);
         f.notes.new_button.clicked();
         f.notes.empty_new.clicked();
         assert_eq!(recorder.names.borrow().len(), 2);
@@ -231,9 +231,10 @@ fn test_edited_metadata_refreshes_without_changing_model_or_selection() {
             32
         );
         assert!(f.notes.scroll.is_overlay_scrolling());
+        // Rows run from line to line, like the file tree's.
         assert_eq!(
             (f.notes.tree.margin_top(), f.notes.tree.margin_bottom()),
-            (4, 4)
+            (0, 0)
         );
         f.panel.set_current_file(Some(&path));
         f.panel.select_note(&path);
@@ -290,10 +291,11 @@ fn test_vertical_layout_default_size_and_minimums() {
         );
         let y = |w: &gtk::Widget| w.translate_coordinates(&f.panel, 0, 0).unwrap().1;
         assert!(y(f.notes.section.upcast_ref()) > y(f.panel.search().upcast_ref()));
-        let available = f64::from(split.allocated_height() - 6);
+        // The divider is a 1 px line; the pointer finds it 3 px to either side too.
+        let available = f64::from(split.allocated_height() - 1);
         let ratio = f64::from(f.notes.section.allocated_height()) / available;
         assert!((ratio - 0.3).abs() < 0.03, "{ratio}");
-        assert_eq!(split.handle_window().unwrap().height(), 6);
+        assert_eq!(split.handle_window().unwrap().height(), 7);
         assert!(split.style_context().has_class("impro-notes-split"));
         for position in [-100, 10000] {
             split.set_position(position);

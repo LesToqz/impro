@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::f64::consts::{FRAC_PI_2, TAU};
+use std::f64::consts::FRAC_PI_2;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -261,9 +261,8 @@ fn swatch_button(color: Rc<Cell<Rgba>>) -> gtk::Button {
     area.connect_draw(move |a, cr| {
         let c = color.get();
         let (w, h) = (a.allocated_width() as f64, a.allocated_height() as f64);
-        let radius = w.min(h) / 2.0;
         cr.set_source_rgba(c.r as f64, c.g as f64, c.b as f64, 1.0);
-        cr.arc(w / 2.0, h / 2.0, radius - 0.5, 0.0, TAU);
+        cr.rectangle(0.5, 0.5, w - 1.0, h - 1.0);
         let _ = cr.fill_preserve();
         let border = a
             .style_context()
@@ -528,8 +527,15 @@ impl Panel {
                 }
             };
             reserve(&head_box, head_box.preferred_width().1);
+            // Only once GTK has finished allocating: a resize queued in the middle of it leaves the
+            // panel marked as waiting for one, and no section is laid out again when it opens.
+            let width = Cell::new(0);
             head_box.connect_size_allocate(move |buttons, allocation| {
-                reserve(buttons, allocation.width());
+                let allocated = allocation.width();
+                if width.replace(allocated) != allocated {
+                    let (reserve, buttons) = (reserve.clone(), buttons.clone());
+                    glib::idle_add_local_once(move || reserve(&buttons, allocated));
+                }
             });
         }
 
@@ -1015,7 +1021,7 @@ impl Panel {
         if let Some(old) = old {
             old.popdown();
         }
-        let pop = gtk::Popover::new(Some(anchor));
+        let pop = impro_ui::widgets::popover(anchor);
         class(&pop, "impro-graph-popover");
         pop.set_modal(true);
         let grid = gtk::Grid::new();

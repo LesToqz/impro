@@ -283,3 +283,123 @@ fn test_menubar_items_are_flat_13px_clickable_icons() {
         }
     });
 }
+#[test]
+fn test_titled_bar_has_the_name_in_place_of_the_menus() {
+    run(|| {
+        theme("impro-dark");
+        let (bar, buttons) = titled_bar("Settings", false);
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        window.set_titlebar(Some(&bar));
+        window.set_default_size(600, 400);
+        window.show_all();
+        pump(40);
+        assert!(bar.style_context().has_class("impro-titlebar"));
+        assert_eq!(bar.allocated_height(), HEADER_HEIGHT);
+        assert_eq!(buttons.parent(), Some(bar.clone().upcast()));
+        assert_eq!(buttons.children().len(), 3);
+        let label = bar.children().into_iter().find_map(|child| {
+            let label = child.downcast::<gtk::Label>().ok()?;
+            label
+                .style_context()
+                .has_class("impro-title")
+                .then_some(label)
+        });
+        assert_eq!(label.unwrap().text(), "Settings");
+        // The taskbar and screen readers get the name too.
+        assert_eq!(window.title().as_deref(), Some("Settings"));
+        unsafe { window.destroy() };
+    });
+}
+#[test]
+fn test_framed_dialog_is_a_flat_box_under_a_bar() {
+    run(|| {
+        theme("impro-dark");
+        let dialog = gtk::MessageDialog::new(
+            None::<&gtk::Window>,
+            gtk::DialogFlags::empty(),
+            gtk::MessageType::Question,
+            gtk::ButtonsType::None,
+            "Delete \"a.txt\"?",
+        );
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Delete", gtk::ResponseType::Accept);
+        frame_dialog(&dialog, "Delete");
+        dialog.show_all();
+        pump(40);
+        assert_eq!(dialog.title().as_deref(), Some("Delete"));
+        let bar = dialog.titlebar().unwrap();
+        assert_eq!(bar.allocated_height(), HEADER_HEIGHT);
+        // The buttons are full-width cells: no gap before, between or after them, or below.
+        let button = |response| {
+            let button = dialog.widget_for_response(response).unwrap();
+            let (x, y) = button.translate_coordinates(&bar, 0, 0).unwrap();
+            let area = button.allocation();
+            (x, x + area.width(), y, y + area.height())
+        };
+        let (cancel, delete) = (
+            button(gtk::ResponseType::Cancel),
+            button(gtk::ResponseType::Accept),
+        );
+        assert_eq!(cancel.0, 0);
+        assert_eq!(cancel.1, delete.0);
+        assert_eq!(delete.1, bar.allocated_width());
+        assert_eq!((cancel.2, cancel.3), (delete.2, delete.3));
+        let content = dialog.child().unwrap();
+        let top = content.translate_coordinates(&bar, 0, 0).unwrap().1;
+        assert_eq!(cancel.3, top + content.allocated_height());
+        // The message stands in the middle of the space between the bar and the buttons.
+        let text = dialog.message_area();
+        let above = text.translate_coordinates(&bar, 0, 0).unwrap().1 - bar.allocated_height();
+        let below = cancel.2 - (above + bar.allocated_height() + text.allocated_height());
+        assert!((above - below).abs() <= 1, "{above} above, {below} below");
+        let box_colour = |widget: &gtk::Widget| {
+            widget
+                .style_context()
+                .style_property_for_state("background-color", gtk::StateFlags::NORMAL)
+                .get::<gdk::RGBA>()
+                .unwrap()
+        };
+        let ui = &impro_core::themes::get_theme(None).ui;
+        assert_eq!(
+            box_colour(dialog.upcast_ref()),
+            gdk::RGBA::parse(&ui["sidebar_bg"]).unwrap()
+        );
+        // The bar's button closes the dialog the way Escape does.
+        let answer = Rc::new(Cell::new(None));
+        let given = answer.clone();
+        dialog.connect_response(move |_, response| given.set(Some(response)));
+        let close = bar.downcast::<gtk::HeaderBar>().unwrap();
+        let close = close
+            .children()
+            .into_iter()
+            .find_map(|c| c.downcast::<gtk::Button>().ok());
+        close.unwrap().clicked();
+        poll(|| answer.get().is_some());
+        assert_eq!(answer.get(), Some(gtk::ResponseType::DeleteEvent));
+        unsafe { dialog.destroy() };
+    });
+}
+#[test]
+fn test_bar_menu_fills_its_popup_without_a_check_column() {
+    run(|| {
+        theme("impro-dark");
+        let menu_bar = gtk::MenuBar::new();
+        let menus = ["File", "View"].map(|label| bar_menu(&menu_bar, label));
+        let labels: Vec<_> = menu_bar
+            .children()
+            .into_iter()
+            .map(|item| {
+                let item = item.downcast::<gtk::MenuItem>().unwrap();
+                (item.label().unwrap().to_string(), item.submenu().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                ("File".to_owned(), menus[0].clone().upcast()),
+                ("View".to_owned(), menus[1].clone().upcast()),
+            ]
+        );
+        assert!(menus.iter().all(|menu| !menu.must_reserve_toggle_size()));
+    });
+}

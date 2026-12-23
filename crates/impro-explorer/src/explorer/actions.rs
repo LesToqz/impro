@@ -348,14 +348,17 @@ impl ExplorerPanel {
                 (name_confirm_label(title), gtk::ResponseType::Ok),
             ],
         );
+        impro_chrome::frame_dialog(&dialog, title);
         dialog.set_default_response(gtk::ResponseType::Ok);
         let content = dialog.content_area();
-        content.set_spacing(8);
-        content.set_border_width(12);
+        // The name fills a row of its own, like the query of the palettes.
         let entry = gtk::Entry::new();
+        entry.style_context().add_class("impro-prompt-input");
+        entry.set_placeholder_text(Some("Name"));
+        impro_ui::widgets::keep_placeholder(&entry);
         entry.set_text(initial);
         entry.set_activates_default(true);
-        entry.set_size_request(280, -1);
+        entry.set_size_request(impro_ui::scale::px(320), -1);
         // The error line takes no room (and no gap above the buttons) until there is one.
         let error_label = gtk::Label::new(None);
         error_label.set_xalign(0.0);
@@ -489,6 +492,7 @@ impl ExplorerPanel {
         // Name the action ("Delete", not "OK"); a permanent delete is styled as destructive
         // and Cancel stays the default so a stray Enter never removes anything.
         dialog.style_context().add_class("impro-explorer-confirm");
+        impro_chrome::frame_dialog(&dialog, removal_label(trash, fallback));
         dialog.add_button("Cancel", gtk::ResponseType::Cancel);
         let confirm = dialog.add_button(removal_label(trash, fallback), gtk::ResponseType::Ok);
         if !trash {
@@ -520,6 +524,7 @@ impl ExplorerPanel {
             gtk::ButtonsType::Close,
             message,
         );
+        impro_chrome::frame_dialog(&dialog, "Error");
         *self.imp().dialog.borrow_mut() = Some(dialog.clone().upcast());
         let weak = self.downgrade();
         dialog.connect_response(move |dialog, _| close_dialog(&weak, dialog.upcast_ref()));
@@ -606,7 +611,8 @@ impl ExplorerPanel {
     pub fn build_menu(&self) -> gtk::Menu {
         let selected = self.selected_path();
         let editable = selected.as_ref().is_some_and(|p| *p != self.root());
-        let menu = gtk::Menu::builder().attach_widget(&self.w().tree).build();
+        let menu = impro_ui::widgets::menu();
+        menu.set_property("attach-widget", &self.w().tree);
         type Callback = Box<dyn Fn(&ExplorerPanel)>;
         let items: [(&str, Callback); 6] = [
             ("New File...", Box::new(|p| p.new_dialog(false))),

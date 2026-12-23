@@ -13,8 +13,10 @@ milliseconds. Names describe their purpose within impro.
 ## Geometry and typography
 
 A three-pixel spacing rhythm distinguishes close controls from sections and
-workspace boundaries. Soft corners keep the interface calm without rounding
-every surface into a pill.
+workspace boundaries. Everything is a flat box: square corners and 1-pixel lines
+in the `border` colour, without shadows, gradients or glows. The first rule of
+`style.css` squares GTK's stock controls, dialogs and popups as well; only radio
+marks stay round, which tells them from check boxes.
 
 | Group | Token | Value |
 | --- | --- | --- |
@@ -24,21 +26,16 @@ every surface into a pill.
 | Spacing | section | 15 |
 | Spacing | panel | 21 |
 | Spacing | canvas | 33 |
-| Radius | button, input | 7 |
-| Radius | menu | 11 |
-| Radius | item | 5 |
-| Radius | tooltip | 6 |
-| Radius | scrollbar | 4 |
 | Geometry | button_content | 22 |
 | Geometry | entry_content | 20 |
 | Geometry | border | 1 |
-| Geometry | focus_ring | 2 |
+| Geometry | focus_ring | 1 |
 | Geometry | scrollbar_thumb | 6 |
 | Geometry | scrollbar_margin | 2 |
 | Geometry | terminal_scrollbar_margin | 1 |
 | Geometry | scrollbar_length | 34 |
 | Geometry | separator | 1 |
-| Geometry | separator_hit_padding | 0 |
+| Geometry | separator_hit_padding | 3 |
 | Typography | control | 14 |
 | Typography | menu | 13 |
 | Typography | tooltip | 12 |
@@ -55,14 +52,20 @@ by a 1-pixel `border` line, with a square thumb in the `sidebar_bg` colour edged
 by `border` lines at both ends. The 34-pixel minimum length keeps the thumb
 discoverable. The tokens above still style any other GTK scrollbar.
 
-Pane dividers are plain 1-pixel lines and the panels on both sides run up to them:
-`separator_hit_padding` is 0, so no transparent padding shows as a strip of another
-colour. GTK keeps them easy to grab: it lays an invisible handle window, wider than the
-line, over the panels next to it. Layout code must measure the divider's CSS
-allocation rather than GTK's deprecated `handle-size` style property, which can report
-a different thickness.
+Pane dividers are plain 1-pixel lines and the panels on both sides run up to them. The
+pointer finds a divider from `separator_hit_padding` pixels beside the line too: the
+handle has that much transparent padding, and a negative margin of the same size gives
+the room back to the panels, so no strip of another colour shows. Layout code must
+measure the divider's CSS allocation rather than GTK's deprecated `handle-size` style
+property, which can report a different thickness.
 
-## Compositing and shadows
+Menus, popovers, palettes and dialogs are boxes in the `sidebar_bg` colour with a
+1-pixel `border` line. They have no padding of their own: rows run from line to line,
+like the file tree's. `impro_ui::widgets::menu` and `popover` build them without GTK's
+blank check-mark column and arrow, and `impro_chrome::frame_dialog` gives a GTK dialog
+impro's bar and a row of full-width buttons.
+
+## Compositing
 
 | Token | Value |
 | --- | --- |
@@ -72,13 +75,9 @@ a different thickness.
 | selection_light | 0.19 |
 | scrollbar | 0.21 |
 | scrollbar_hover | 0.36 |
-| Popup shadow offset | 0 / 5 |
-| Popup shadow blur | 17 |
-| Popup shadow color | #11191d |
-| Popup shadow alpha, dark / light | 0.38 / 0.16 |
 
 Hover overlays use white on dark surfaces and black on light surfaces.
-Selection uses the accent; shadows separate transient surfaces from the workspace.
+Selection uses the accent; a `border` line separates popups from the workspace.
 The lower selection alpha on light surfaces avoids muddying text backgrounds.
 
 ## Motion

@@ -1,5 +1,5 @@
 //! Transparent prompt catcher and top-right, bounded notice stack.
-use crate::{prompt::SHADOW_MARGINS, prompt_geometry, Prompt};
+use crate::{prompt_geometry, Prompt};
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
@@ -11,7 +11,6 @@ pub const NOTICE_PADDING: i32 = 10;
 pub const NOTICE_GAP: i32 = 14;
 pub const NOTICE_MAX_WIDTH: i32 = 300;
 pub const NOTICE_SLIDE: f64 = 350.;
-pub const NOTICE_SHADOW: (i32, i32, i32, i32) = (0, 8, 12, 8);
 pub const NOTICE_LEVELS: [&str; 4] = ["info", "success", "warning", "error"];
 struct NoticeInner {
     widget: gtk::EventBox,
@@ -40,11 +39,6 @@ impl Notice {
         bx.style_context().add_class("impro-notice");
         bx.style_context()
             .add_class(&format!("impro-notice-{level}"));
-        let (top, right, bottom, left) = NOTICE_SHADOW;
-        bx.set_margin_top(top);
-        bx.set_margin_end(right);
-        bx.set_margin_bottom(bottom);
-        bx.set_margin_start(left);
         let label = gtk::Label::new(Some(text));
         label.set_xalign(0.);
         label.set_line_wrap(true);
@@ -100,9 +94,8 @@ impl Notice {
     fn size(&self) -> (i32, i32) {
         let bx = &self.0.box_;
         let (min, natural) = bx.preferred_width();
-        let w = min.max(natural.min(NOTICE_MAX_WIDTH + 16)) - 16;
-        let h = bx.preferred_height_for_width(w + 16).1 - 12;
-        (w, h)
+        let w = min.max(natural.min(NOTICE_MAX_WIDTH));
+        (w, bx.preferred_height_for_width(w).1)
     }
 }
 impl Drop for NoticeInner {
@@ -220,14 +213,8 @@ impl OverlayHost {
             // Position uses the active prompt, so use the same geometry here.
             let (x, y, width, max_height) =
                 prompt_geometry(self.allocated_width(), self.allocated_height());
-            let (top, right, bottom, left) = SHADOW_MARGINS;
-            let (min, natural) = prompt.preferred_height_for_width(width + left + right);
-            let allocation = gdk::Rectangle::new(
-                x - left,
-                y - top,
-                width + left + right,
-                (min - top - bottom).max((natural - top - bottom).min(max_height)) + top + bottom,
-            );
+            let (min, natural) = prompt.preferred_height_for_width(width);
+            let allocation = gdk::Rectangle::new(x, y, width, min.max(natural.min(max_height)));
             prompt.size_allocate(&allocation);
         }
         prompt.hide();
@@ -504,10 +491,8 @@ impl OverlayHost {
             .is_some_and(|p| p.widget().upcast_ref::<gtk::Widget>() == child)
         {
             let (x, y, w, max_h) = prompt_geometry(width, height);
-            let (top, right, bottom, left) = SHADOW_MARGINS;
-            let (min, natural) = child.preferred_height_for_width(w + left + right);
-            let h = (min - top - bottom).max((natural - top - bottom).min(max_h));
-            *rect = gdk::Rectangle::new(x - left, y - top, w + left + right, h + top + bottom);
+            let (min, natural) = child.preferred_height_for_width(w);
+            *rect = gdk::Rectangle::new(x, y, w, min.max(natural.min(max_h)));
             return true;
         }
         let mut y = NOTICE_PADDING as f64;
@@ -521,10 +506,10 @@ impl OverlayHost {
             let (w, h) = n.size();
             if n.widget().upcast_ref::<gtk::Widget>() == child {
                 *rect = gdk::Rectangle::new(
-                    (width - NOTICE_PADDING - w - 8) + (n.offset().round() as i32),
+                    (width - NOTICE_PADDING - w) + (n.offset().round() as i32),
                     y.round() as i32,
-                    w + 16,
-                    h + 12,
+                    w,
+                    h,
                 );
                 return true;
             }
@@ -534,17 +519,7 @@ impl OverlayHost {
     }
 }
 pub fn css(ui: &impro_core::themes::UiColors) -> String {
-    let mut ui = ui.clone();
-    ui.insert(
-        "shadow".into(),
-        if ui["overlay"] == "#ffffff" {
-            "0 1px 2px alpha(#000000, 0.121), 0 3.4px 6.7px alpha(#000000, 0.179)"
-        } else {
-            "0 1px 2px alpha(#000000, 0.028), 0 3.4px 6.7px alpha(#000000, 0.042)"
-        }
-        .into(),
-    );
-    impro_ui::render_css(include_str!("overlay.css"), &ui)
+    impro_ui::render_css(include_str!("overlay.css"), ui)
 }
 
 fn quoted(text: &str) -> String {

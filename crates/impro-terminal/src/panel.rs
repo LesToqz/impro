@@ -1439,7 +1439,7 @@ impl TerminalPanel {
         glib::Propagation::Stop
     }
     pub fn context_menu(&self, t: &Terminal) -> gtk::Menu {
-        let menu = gtk::Menu::new();
+        let menu = impro_ui::widgets::menu();
         for label in [
             "Copy",
             "Paste",

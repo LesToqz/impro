@@ -2,7 +2,8 @@
 //!
 //! The panel is a vertical `GtkBox`: a header naming the project folder (with a search button),
 //! then a vertical paned holding the search panel (whose idle content is the file tree, its
-//! root row kept out of sight under the header) and the collapsible Notes section.
+//! root row kept out of sight under the header) and the collapsible Notes section. While
+//! searching, the search panel's entry row takes the header's place.
 //! All disk access, Git and process work happens on the worker pool; the panel only owns
 //! GTK models and applies results in time-sliced steps.
 mod actions;
@@ -402,6 +403,9 @@ impl ExplorerPanel {
         // Not in the window, but shown, so the buttons' own visibility still reads as it did
         // when they sat in the header (the notes feature switch hides the Notes toggle).
         actions.show_all();
+        // Hidden while the search row is up, whatever `show_all` is called on.
+        toolbar.show_all();
+        toolbar.set_no_show_all(true);
         self.pack_start(&toolbar, false, false, 0);
 
         let store = gtk::TreeStore::new(&[
@@ -463,12 +467,11 @@ impl ExplorerPanel {
         let tree_area = gtk::Overlay::new();
         tree_area.add(&clip);
         tree_area.add_overlay(&sticky);
-        // The search row sits directly under the header; the tree is its idle content.
+        // The search row takes the header's place; the tree is its idle content.
         let search = SearchPanel::new(&tree_area, root);
         search.set_size_request(-1, 120);
         let notes_split = gtk::Paned::new(gtk::Orientation::Vertical);
         notes_split.style_context().add_class("impro-notes-split");
-        notes_split.set_wide_handle(true);
         notes_split.pack1(&search, true, false);
         let notes = self.build_notes_section();
         notes.section.set_no_show_all(true);
@@ -843,10 +846,11 @@ impl ExplorerPanel {
         self.w().search.clear();
     }
 
-    /// Show the search row under the header and put the keyboard in it, or hide it again
-    /// (dropping the query, so the tree comes back).
+    /// Show the search row in the header's place and put the keyboard in it, or bring the
+    /// header back (dropping the query, so the tree returns).
     fn show_search_row(&self, visible: bool) {
         let search = &self.w().search;
+        self.w().toolbar.set_visible(!visible);
         search.set_row_visible(visible);
         if visible {
             search.focus_search();

@@ -150,13 +150,6 @@ pub fn build_css(theme: &Theme) -> String {
         "selection_alpha".into(),
         if theme.dark { "0.26" } else { "0.19" }.into(),
     );
-    roles.insert(
-        "popup_shadow".into(),
-        TOKENS["shadows"][if theme.dark { "dark" } else { "light" }]
-            .as_str()
-            .expect("shadow")
-            .into(),
-    );
     let mut css = render_css(include_str!("style.css"), &roles);
     // Clone registry functions before invoking any third-party code.
     let builders: Vec<_> = STATE.with(|s| s.borrow().builders.values().copied().collect());

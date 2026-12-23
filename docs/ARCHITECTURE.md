@@ -14,9 +14,9 @@ releases. Cargo jobs are limited to three; run one Cargo operation at a time.
 | impro-core | Identity, 14 themes, settings, filesystem operations, pure note edits | None; no GTK/GIO |
 | impro-ui | Shared CSS/provider, tokens, motion, widgets, icons, note toolbar | core |
 | impro-vte | Safe Terminal/Pty and local FFI | Local sys binding |
-| impro-explorer | File tree, notes, search, Git status | core, ui |
+| impro-explorer | File tree, notes, search, Git status | core, ui, chrome |
 | impro-terminal | Docks, panes, terminal bar and resize handling | core, ui, vte |
-| impro-editor | Tabs, gutter, source editing and syntect highlighting | core, ui, markdown |
+| impro-editor | Tabs, gutter, source editing and syntect highlighting | core, ui, chrome, markdown |
 | impro-markdown | Markdown parsing, block/table edits, live rendering, slash/selection menus | core, ui |
 | impro-chrome | Titlebar, palettes, overlays and notices | core, ui |
 | impro-settings-ui | Searchable settings dialog and hotkeys | core, ui |
@@ -173,7 +173,7 @@ sit behind seams chosen with `cfg`:
 | Concern | Linux | Windows |
 | --- | --- | --- |
 | Terminal (`impro-vte`) | `unix.rs`: safe wrapper over libvte-2.91 (`impro-vte-sys`) | `windows/`: ConPTY pseudo console (`conpty.rs`), a terminal emulator (`emu/`) and a GTK widget (`widget.rs`) behind the same `Terminal`/`Pty` API |
-| Window frame | CSD `GtkHeaderBar` set with `set_titlebar` (menus and impro's window buttons in one bar) | Native frame without its caption; the same bar is docked at the top of the content (`TitleBar::new_docked`) and `win/` removes the caption and makes the bar act as one |
+| Window frame | CSD `GtkHeaderBar` set with `set_titlebar` (menus and impro's window buttons in one bar) | Native frame without its caption; the same bar is docked at the top of the content (`TitleBar::new_docked`) and `win/` removes the caption and makes the bar act as one. Settings does the same with `titled_bar`; dialogs (`frame_dialog`) use a CSD bar on both platforms |
 | Git pages (`impro-gitviews`) | `gitviews.rs`: WebKitGTK hosts | `gitviews_windows.rs`: WebView2 host, with `windows_policy.rs` (navigation policy), `windows_diag.rs` (diagnostics) and `notice.rs` (fallback page when WebView2 is unavailable) |
 
 The page assets, protocol and Git data code are shared. `impro-vte` also has a

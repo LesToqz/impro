@@ -177,17 +177,24 @@ impl Inner {
         if let Some(old) = old {
             unsafe { old.destroy() };
         }
-        let popover = gtk::Popover::new(Some(anchor));
+        let popover = impro_ui::widgets::popover(anchor);
+        popover.style_context().add_class("impro-picker");
         popover.set_property(
             "transitions-enabled",
             impro_ui::motion::animations_enabled(),
         );
         *self.language_popover.borrow_mut() = Some(popover.clone());
-        let container = gtk::Box::new(gtk::Orientation::Vertical, 6);
-        container.set_border_width(8);
+        let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let search = gtk::SearchEntry::new();
-        search.set_placeholder_text(Some("Search languages"));
-        container.pack_start(&search, false, false, 0);
+        search.set_placeholder_text(Some("Search"));
+        if let Some(accessible) = search.accessible() {
+            accessible.set_name("Search languages");
+        }
+        let magnifier = impro_ui::glyphs::image("search", 16);
+        magnifier.set_margin_start(impro_ui::scale::px(7));
+        magnifier.set_margin_end(impro_ui::scale::px(4));
+        let strip = impro_ui::widgets::search_strip(&magnifier, &search);
+        container.pack_start(&strip, false, false, 0);
         let choices = gtk::ListBox::new();
         choices.style_context().add_class("live-md-languages");
         choices.set_selection_mode(gtk::SelectionMode::Single);
@@ -200,10 +207,6 @@ impl Inner {
                 language
             }));
             label.set_xalign(0.0);
-            label.set_margin_start(8);
-            label.set_margin_end(8);
-            label.set_margin_top(5);
-            label.set_margin_bottom(5);
             row.add(&label);
             choices.add(&row);
         }

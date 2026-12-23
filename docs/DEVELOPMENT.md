@@ -60,8 +60,8 @@ and help from outside the repository, without building. Run the GTK suites with
 `G_DEBUG=fatal-criticals` for strict diagnostics, as shown in the architecture guide.
 
 No GtkSourceView, persisted window geometry/layout/session, or Wayland-specific
-testing. GTK3 CSS has no tree indent guides or concave active-tab corners;
-menu/tooltip shadows depend on the compositor. Ctrl+P in the explorer opens the
+testing. GTK3 CSS has no tree indent guides, and a GtkPopover always keeps room for
+its arrow, which impro does not draw. Ctrl+P in the explorer opens the
 Quick Switcher. Ctrl+Q quits even with terminal focus. Search uses Rust regex
 syntax rather than Python regex syntax.
 

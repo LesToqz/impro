@@ -1,5 +1,6 @@
-//! Default window icon. Decoding is deferred to a low-priority idle after the first paint.
-use gdk::gdk_pixbuf::{Pixbuf, PixbufLoader};
+//! The application icon: the windows' default icon, decoded in a low-priority idle after the
+//! first paint, and the logo on the start page.
+use gdk::gdk_pixbuf::{InterpType, Pixbuf, PixbufLoader};
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc};
 
@@ -38,18 +39,30 @@ fn decode(bytes: &[u8]) -> Result<Pixbuf, glib::Error> {
         .ok_or_else(|| glib::Error::new(glib::FileError::Failed, "no pixbuf"))
 }
 
-/// Set the default icon list for every window. A PNG that fails to decode is logged and skipped.
+/// A PNG that fails to decode is logged and skipped.
+fn decoded((size, bytes): &(u32, &[u8])) -> Option<Pixbuf> {
+    match decode(bytes) {
+        Ok(pixbuf) => Some(pixbuf),
+        Err(error) => {
+            eprintln!("impro: cannot decode {size}px app icon: {error}");
+            None
+        }
+    }
+}
+
+/// The icon `size` pixels wide: the PNG made in that size, or else the next larger one scaled.
+pub fn at_size(size: i32) -> Option<Pixbuf> {
+    let large_enough = ICONS.iter().find(|(made, _)| *made as i32 >= size);
+    let icon = decoded(large_enough.or(ICONS.last())?)?;
+    if icon.width() == size {
+        return Some(icon);
+    }
+    icon.scale_simple(size, size, InterpType::Bilinear)
+}
+
+/// Set the default icon list for every window.
 pub fn install_default() {
-    let pixbufs: Vec<Pixbuf> = ICONS
-        .iter()
-        .filter_map(|(size, bytes)| match decode(bytes) {
-            Ok(pixbuf) => Some(pixbuf),
-            Err(error) => {
-                eprintln!("impro: cannot decode {size}px app icon: {error}");
-                None
-            }
-        })
-        .collect();
+    let pixbufs: Vec<Pixbuf> = ICONS.iter().filter_map(decoded).collect();
     if !pixbufs.is_empty() {
         gtk::Window::set_default_icon_list(&pixbufs);
     }

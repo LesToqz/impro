@@ -23,6 +23,8 @@ pub(crate) struct Listing {
 
 /// Main-thread time spent merging notes rows per step.
 const APPLY_BUDGET: Duration = Duration::from_millis(3);
+/// Height of the line between the tree and the notes (`paned > separator` in the app's style).
+const DIVIDER: i32 = 1;
 
 /// A listing being merged into the notes list a few milliseconds at a time.
 pub(crate) struct NotesTask {
@@ -70,7 +72,7 @@ pub fn note_edited_text(timestamp: f64, now: Option<&glib::DateTime>) -> String 
 }
 
 /// Cross-fade a button's background with the pointer, as the original does.
-fn soft_hover(button: &impl IsA<gtk::Widget>, filled: bool) -> StateFader {
+fn soft_hover(button: &impl IsA<gtk::Widget>) -> StateFader {
     let provider = gtk::CssProvider::new();
     button
         .style_context()
@@ -78,11 +80,7 @@ fn soft_hover(button: &impl IsA<gtk::Widget>, filled: bool) -> StateFader {
     StateFader::new(
         button,
         move |amount| {
-            let opacity = if filled {
-                0.055 + amount * 0.04
-            } else {
-                amount * 0.055
-            };
+            let opacity = amount * 0.055;
             let _ = provider.load_from_data(
                 format!("button {{ background: alpha(@impro_notes_overlay, {opacity}); }}")
                     .as_bytes(),
@@ -147,10 +145,6 @@ impl ExplorerPanel {
         tree.set_headers_visible(false);
         set_accessible_name(&tree, "Notes");
         tree.style_context().add_class("impro-notes-list");
-        tree.set_margin_start(8);
-        tree.set_margin_end(8);
-        tree.set_margin_top(4);
-        tree.set_margin_bottom(4);
         let hover_css = gtk::CssProvider::new();
         tree.style_context()
             .add_provider(&hover_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
@@ -252,24 +246,7 @@ impl ExplorerPanel {
         let empty = gtk::Box::new(gtk::Orientation::Vertical, 4);
         empty.style_context().add_class("impro-notes-empty");
         empty.set_valign(gtk::Align::Center);
-        let empty_icon =
-            gtk::Image::from_icon_name(Some("document-edit-symbolic"), gtk::IconSize::Dialog);
-        empty_icon.set_pixel_size(28);
-        empty_icon
-            .style_context()
-            .add_class("impro-notes-empty-icon");
-        empty.pack_start(&empty_icon, false, false, 4);
-        let empty_title = gtk::Label::new(Some("No notes yet"));
-        empty_title
-            .style_context()
-            .add_class("impro-notes-empty-title");
-        empty.pack_start(&empty_title, false, false, 0);
-        empty.pack_start(
-            &gtk::Label::new(Some("A little space for your ideas.")),
-            false,
-            false,
-            0,
-        );
+        empty.pack_start(&gtk::Label::new(Some("No notes yet")), false, false, 0);
         let empty_new = gtk::Button::with_label("New note");
         empty_new.set_halign(gtk::Align::Center);
         empty_new.set_relief(gtk::ReliefStyle::None);
@@ -302,9 +279,9 @@ impl ExplorerPanel {
         });
         section.pack_start(&body, true, true, 0);
         // Each fader is owned by its button's signal handlers.
-        soft_hover(&collapse, false);
-        soft_hover(&new_button, false);
-        soft_hover(&empty_new, true);
+        soft_hover(&collapse);
+        soft_hover(&new_button);
+        soft_hover(&empty_new);
         section.show_all();
         NotesWidgets {
             section,
@@ -420,7 +397,7 @@ impl ExplorerPanel {
             let _ = panel.w().notes.hover_css.load_from_data(
                 format!(
                     "treeview.impro-notes-list:hover:not(:selected) {{ background: alpha(@impro_notes_overlay, {}); }}",
-                    amount * 0.055
+                    amount * 0.045
                 )
                 .as_bytes(),
             );
@@ -534,7 +511,7 @@ impl ExplorerPanel {
             return;
         }
         let w = self.w();
-        let height = w.notes_split.allocated_height() - 6;
+        let height = w.notes_split.allocated_height() - DIVIDER;
         if height < 1 {
             return;
         }
@@ -565,7 +542,7 @@ impl ExplorerPanel {
         {
             return;
         }
-        let height = w.notes_split.allocated_height() - 6;
+        let height = w.notes_split.allocated_height() - DIVIDER;
         if height >= 216 {
             imp.notes_height.set(Some(
                 96.max((height - w.notes_split.position()).min(height - 120)),
@@ -965,9 +942,8 @@ impl ExplorerPanel {
     #[doc(hidden)]
     pub fn build_notes_menu(&self) -> gtk::Menu {
         let path = self.selected_note();
-        let menu = gtk::Menu::builder()
-            .attach_widget(&self.w().notes.tree)
-            .build();
+        let menu = impro_ui::widgets::menu();
+        menu.set_property("attach-widget", &self.w().notes.tree);
         type Callback = Box<dyn Fn(&ExplorerPanel)>;
         let items: [(&str, Callback); 4] = [
             (

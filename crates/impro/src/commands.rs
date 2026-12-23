@@ -28,14 +28,8 @@ impl MainWindow {
     pub(crate) fn build_commands(&self) {
         let accelerators = gtk::AccelGroup::new();
         self.window.add_accel_group(&accelerators);
-        let file = gtk::Menu::new();
-        let view = gtk::Menu::new();
-        let notes = gtk::Menu::new();
-        for (label, menu) in [("File", &file), ("View", &view), ("Notes", &notes)] {
-            let item = gtk::MenuItem::with_label(label);
-            item.set_submenu(Some(menu));
-            self.menu_bar.append(&item);
-        }
+        let [file, view, notes] =
+            ["File", "View", "Notes"].map(|label| impro_chrome::bar_menu(&self.menu_bar, label));
         type Action = fn(&MainWindow);
         type MenuEntry<'a> = (&'a gtk::Menu, &'a str, &'a str, Action, &'a [&'a str], bool);
         let entries: &[MenuEntry<'_>] = &[
@@ -315,7 +309,7 @@ impl MainWindow {
     /// current one, newest first, rebuilt whenever the File menu opens.
     fn build_open_recent(&self, file: &gtk::Menu) {
         let item = gtk::MenuItem::with_label("Open Recent");
-        let submenu = gtk::Menu::new();
+        let submenu = impro_ui::widgets::menu();
         item.set_submenu(Some(&submenu));
         file.insert(&item, 2);
         let weak = self.weak();

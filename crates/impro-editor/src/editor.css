@@ -24,7 +24,7 @@
 .impro-tab-indicator { color: {ui['accent']}; }
 .impro-tab-indicator.conflict { color: {ui['warning']}; }
 .impro-editor .impro-tab-close { opacity: 0; min-width: 0; min-height: 0;
-    padding: 0; margin: 0; border: 0; border-radius: 4px; box-shadow: none;
+    padding: 0; margin: 0; border: 0; box-shadow: none;
     background: transparent; color: {ui['muted']}; transition: none; }
 tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
 .impro-tab-close:focus { opacity: 1; }
@@ -69,6 +69,6 @@ tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
     border-bottom: 0; box-shadow: none; padding: 8px; }
 .impro-status { background: {ui['sidebar_bg']}; color: {ui['muted']}; font-size: 12px;
     font-feature-settings: "tnum"; padding: 4px; border-top: 1px solid {ui['border']};
-    border-left: 1px solid {ui['border']}; border-radius: 8px 0 0 0; }
-.impro-status-item { padding: 3px 4px; border-radius: 4px; }
+    border-left: 1px solid {ui['border']}; }
+.impro-status-item { padding: 3px 4px; }
 .impro-status-item:hover { background: alpha({ui['overlay']}, .067); color: {ui['foreground']}; }

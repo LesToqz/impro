@@ -22,11 +22,8 @@ pub fn css(ui: &UiColors) -> String {
     );
     values.insert(
         "notice_fg".into(),
-        themes::legible(&ui["warning"], "#1a1a1a", 4.5),
+        themes::legible(&ui["warning"], &ui["sidebar_bg"], 4.5),
     );
-    values.insert("menu_radius".into(), "11".into());
-    values.insert("item_radius".into(), "5".into());
-    values.insert("compact".into(), "6".into());
     impro_ui::render_css(include_str!("terminal_bar.css"), &values)
 }
 
@@ -446,7 +443,7 @@ impl AddButton {
         icon.button.style_context().add_class("impro-terminal-add");
         icon.button.set_halign(gtk::Align::End);
         icon.button.set_valign(gtk::Align::Start);
-        let popover = gtk::Popover::new(Some(&icon.button));
+        let popover = impro_ui::widgets::popover(&icon.button);
         popover.set_position(gtk::PositionType::Bottom);
         popover.style_context().add_class("impro-pane-chooser");
         let choices = gtk::ListBox::new();

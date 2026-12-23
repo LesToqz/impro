@@ -113,7 +113,7 @@ impl MainWindow {
         let root = root.as_ref().to_path_buf();
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(&crate::win::policy::window_title(&root));
-        crate::win::install_frame(&window);
+        crate::win::install_frame(window.upcast_ref());
         // Sizes in code are 100 percent pixels; `px` follows the display scale on Windows.
         let px = impro_ui::scale::px;
         window.set_default_size(px(1200), px(750));
@@ -149,7 +149,7 @@ impl MainWindow {
             window.set_default_size(px(1200), px(750 + impro_chrome::HEADER_HEIGHT));
             let bar = TitleBar::new_docked(&menu_bar);
             crate::win::install_caption(
-                &window,
+                window.upcast_ref(),
                 bar.upcast_ref(),
                 vec![bar.menu_bar().upcast(), bar.window_controls().upcast()],
             );

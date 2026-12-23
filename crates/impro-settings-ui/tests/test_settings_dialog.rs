@@ -656,7 +656,7 @@ fn test_nav_width_clamp_rows_and_column() {
 }
 
 #[test]
-fn test_card_radius_and_row_metrics() {
+fn test_card_box_and_row_metrics() {
     run(|| {
         let fx = Fixture::new();
         fx.show();
@@ -666,13 +666,14 @@ fn test_card_radius_and_row_metrics() {
         let (x, y) = card.translate_coordinates(&**dialog, 0, 0).unwrap();
         let window = dialog.window().unwrap();
         let pixel = |px, py| window_pixel(&window, px, py);
-        assert_eq!(pixel(x, y), hex_rgb(&ui["bg"])); // Rounded corner shows the page.
-        assert_eq!(pixel(x + 2, y + 2), hex_rgb(&ui["bg"]));
-        assert_eq!(pixel(x + 12, y + 12), hex_rgb(&ui["surface_alt"]));
+        // A square box: the line runs through the corner and the card starts right inside it.
+        assert_eq!(pixel(x, y), hex_rgb(&ui["border"]));
         assert_eq!(
             pixel(x + card.allocated_width() / 2, y),
-            hex_rgb(&ui["surface_alt"])
+            hex_rgb(&ui["border"])
         );
+        assert_eq!(pixel(x + 2, y + 2), hex_rgb(&ui["sidebar_bg"]));
+        assert_eq!(pixel(x + 12, y + 12), hex_rgb(&ui["sidebar_bg"]));
         let row = dialog.row("reduce_motion").unwrap();
         assert!(
             (70..=82).contains(&row.allocated_height()),
@@ -773,7 +774,7 @@ fn test_toggle_space_and_focus_ring_rule() {
         let css = impro_ui::widgets::css(&themes::get_theme(Some("impro-dark")).ui);
         assert!(css.contains("list.impro-card > row:focus"));
         let flat = css.split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat.contains("button.impro-toggle:focus { outline-width: 2px"));
+        assert!(flat.contains("button.impro-toggle:focus { outline-width: 1px"));
     });
 }
 

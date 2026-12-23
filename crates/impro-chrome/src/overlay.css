@@ -1,7 +1,9 @@
 
-.impro-notice { background: alpha(#000000, 0.9); color: #fafafa; border-radius: 8px;
-    padding: 8px 12px; font-size: 13px; font-feature-settings: "tnum"; box-shadow: {shadow}; }
-.impro-notice label { color: #fafafa; }
-.impro-notice-success { box-shadow: inset 3px 0 0 #44cf6e, {shadow}; }
-.impro-notice-warning { box-shadow: inset 3px 0 0 #e9973f, {shadow}; }
-.impro-notice-error { box-shadow: inset 3px 0 0 {ui['danger']}, {shadow}; }
+/* Notices are boxes like the menus; the level shows in the colour of the line around them. */
+.impro-notice { background: {ui['sidebar_bg']}; color: {ui['foreground']};
+    border: 1px solid {ui['border']}; padding: 7px 11px; font-size: 13px;
+    font-feature-settings: "tnum"; }
+.impro-notice label { color: {ui['foreground']}; }
+.impro-notice-success { border-color: {ui['git_new']}; }
+.impro-notice-warning { border-color: {ui['warning']}; }
+.impro-notice-error { border-color: {ui['danger']}; }

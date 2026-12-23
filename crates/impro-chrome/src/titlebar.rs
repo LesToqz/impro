@@ -7,12 +7,18 @@
 //! Windows the docked bar replaces the native caption, which the frame code removes (see
 //! `crates/impro/src/win`); everywhere the window buttons are drawn as vector glyphs.
 //!
+//! `bar_menu` fills the bar with menus whose popups join their item, and `titled_bar` is the same bar
+//! for a secondary window, with the window's name in place of the menus.
+//!
 //! The dock toggles, the settings cog and the title label are no longer shown. They are still
 //! built, unparented, so the request signals and the state synchronisation used by the menus
 //! and shortcuts keep one implementation.
 use glib::subclass::prelude::*;
-use gtk::{prelude::*, subclass::prelude::*};
-use std::{cell::OnceCell, sync::OnceLock};
+use gtk::{cairo, prelude::*, subclass::prelude::*};
+use std::{
+    cell::{OnceCell, RefCell},
+    sync::OnceLock,
+};
 /// Height of the bar, its bottom rule included, in logical pixels.
 pub const HEADER_HEIGHT: i32 = 32;
 /// Width of each window button.
@@ -65,8 +71,6 @@ pub struct Controls {
     menu_bar: gtk::MenuBar,
     window_controls: gtk::Box,
     window_buttons: [gtk::Button; 3],
-    /// The window whose maximised state the maximise button shows.
-    followed: std::cell::RefCell<Option<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>>,
 }
 glib::wrapper! {pub struct TitleBar(ObjectSubclass<imp::TitleBar>) @extends gtk::HeaderBar,gtk::Container,gtk::Widget, @implements gtk::Buildable;}
 /// Flat clickable icon showing a vector glyph (see `impro_ui::glyphs`), so the toggles look the
@@ -82,46 +86,214 @@ fn glyph(button: &impl IsA<gtk::Button>, name: &str) {
         child.set_opacity(GLYPH_OPACITY);
     }
 }
-/// Minimise, maximise (restore while maximised) and close, as flat buttons with vector glyphs.
+/// A flat window button with a vector glyph that acts on the window it is in: `minimize`,
+/// `maximize` (restore while maximised) or `close`.
+fn window_button(kind: &'static str, glyph: &str, tooltip: &str) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.set_relief(gtk::ReliefStyle::None);
+    button.set_focus_on_click(false);
+    button.set_can_focus(false);
+    button.set_valign(gtk::Align::Fill);
+    button.style_context().add_class("titlebutton");
+    button.style_context().add_class(kind);
+    button.set_tooltip_text(Some(tooltip));
+    if let Some(a) = button.accessible() {
+        a.set_name(tooltip);
+    }
+    button.add(&impro_ui::glyphs::image(glyph, WINDOW_ICON_SIZE));
+    button.connect_clicked(move |button| {
+        let Some(window) = button
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok())
+        else {
+            return;
+        };
+        match kind {
+            "minimize" => window.iconify(),
+            "maximize" if window.is_maximized() => window.unmaximize(),
+            "maximize" => window.maximize(),
+            _ => window.close(),
+        }
+    });
+    button
+}
+/// All three window buttons, in a box.
 fn window_controls() -> (gtk::Box, [gtk::Button; 3]) {
     let controls = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     controls.style_context().add_class("impro-window-controls");
-    let make = |kind: &'static str, glyph: &str, tooltip: &str| {
-        let button = gtk::Button::new();
-        button.set_relief(gtk::ReliefStyle::None);
-        button.set_focus_on_click(false);
-        button.set_can_focus(false);
-        button.set_valign(gtk::Align::Fill);
-        button.style_context().add_class("titlebutton");
-        button.style_context().add_class(kind);
-        button.set_tooltip_text(Some(tooltip));
-        if let Some(a) = button.accessible() {
-            a.set_name(tooltip);
-        }
-        button.add(&impro_ui::glyphs::image(glyph, WINDOW_ICON_SIZE));
-        button.connect_clicked(move |button| {
-            let Some(window) = button
-                .toplevel()
-                .and_then(|w| w.downcast::<gtk::Window>().ok())
-            else {
-                return;
-            };
-            match kind {
-                "minimize" => window.iconify(),
-                "maximize" if window.is_maximized() => window.unmaximize(),
-                "maximize" => window.maximize(),
-                _ => window.close(),
-            }
-        });
-        controls.pack_start(&button, false, false, 0);
-        button
-    };
     let buttons = [
-        make("minimize", "window-minimize", "Minimize"),
-        make("maximize", "window-maximize", "Maximize"),
-        make("close", "window-close", "Close"),
+        window_button("minimize", "window-minimize", "Minimize"),
+        window_button("maximize", "window-maximize", "Maximize"),
+        window_button("close", "window-close", "Close"),
     ];
+    for button in &buttons {
+        controls.pack_start(button, false, false, 0);
+    }
+    follow_window(&controls, &buttons[1]);
     (controls, buttons)
+}
+/// Keep the maximise button on the state of the window that `controls` are in.
+fn follow_window(controls: &gtk::Box, maximize: &gtk::Button) {
+    let followed = RefCell::new(None::<(glib::WeakRef<gtk::Window>, glib::SignalHandlerId)>);
+    let maximize = maximize.downgrade();
+    controls.connect_hierarchy_changed(move |controls, _| {
+        let window = controls
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok());
+        let mut followed = followed.borrow_mut();
+        let previous = followed.as_ref().and_then(|(weak, _)| weak.upgrade());
+        if previous.is_some() && previous == window {
+            return;
+        }
+        if let (Some(old), Some((_, handler))) = (previous, followed.take()) {
+            old.disconnect(handler);
+        }
+        if let (Some(window), Some(button)) = (window, maximize.upgrade()) {
+            show_maximized(&button, window.is_maximized());
+            let weak = maximize.clone();
+            let handler = window.connect_is_maximized_notify(move |window| {
+                if let Some(button) = weak.upgrade() {
+                    show_maximized(&button, window.is_maximized());
+                }
+            });
+            *followed = Some((window.downgrade(), handler));
+        }
+    });
+}
+fn show_maximized(button: &gtk::Button, maximized: bool) {
+    let (glyph, tooltip) = if maximized {
+        ("window-restore", "Restore")
+    } else {
+        ("window-maximize", "Maximize")
+    };
+    if let Some(image) = button
+        .child()
+        .and_then(|w| w.downcast::<gtk::DrawingArea>().ok())
+    {
+        impro_ui::glyphs::set_name(&image, glyph);
+    }
+    button.set_tooltip_text(Some(tooltip));
+    if let Some(a) = button.accessible() {
+        a.set_name(tooltip);
+    }
+}
+/// What every bar of the application has in common, whatever it carries.
+fn style_bar(bar: &gtk::HeaderBar, docked: bool) {
+    bar.style_context().add_class("impro-titlebar");
+    if docked {
+        bar.style_context().add_class("impro-titlebar-docked");
+    }
+    bar.set_spacing(0);
+    // impro draws the window buttons itself, so GTK's decoration buttons stay off.
+    bar.set_show_close_button(false);
+    // An empty centre: without a custom title GTK would put its own title and subtitle
+    // box there, two lines of text taller than the bar (and the window title on Linux).
+    bar.set_custom_title(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+}
+/// The bar with a window's name in place of the menus, without window buttons yet.
+fn named_bar(title: &str, docked: bool) -> gtk::HeaderBar {
+    let bar = gtk::HeaderBar::new();
+    style_bar(&bar, docked);
+    // Not shown (see `style_bar`), but GTK names the window after its header bar.
+    bar.set_title(Some(title));
+    let label = gtk::Label::new(Some(title));
+    label.style_context().add_class("impro-title");
+    bar.pack_start(&label);
+    bar
+}
+/// The bar of a secondary window, like the main window's with the window's name in place of the
+/// menus, and the box holding its window buttons. `docked` says how it will be placed, as for
+/// [`TitleBar::new`] and [`TitleBar::new_docked`].
+pub fn titled_bar(title: &str, docked: bool) -> (gtk::HeaderBar, gtk::Box) {
+    let bar = named_bar(title, docked);
+    let (controls, _) = window_controls();
+    if !docked || cfg!(windows) {
+        bar.pack_end(&controls);
+    }
+    (bar, controls)
+}
+/// Make a dialog a flat box like the popups, under a bar like the windows', with `title` and a
+/// close button; its buttons fill the row below from line to line. Call it before the dialog is
+/// shown. GTK draws the frame on every platform, so none of it comes from the system's colours.
+pub fn frame_dialog(dialog: &impl IsA<gtk::Dialog>, title: &str) {
+    let dialog = dialog.upcast_ref::<gtk::Dialog>();
+    dialog.style_context().add_class("impro-dialog");
+    let bar = named_bar(title, false);
+    bar.pack_end(&window_button("close", "window-close", "Close"));
+    bar.show_all();
+    dialog.set_titlebar(Some(&bar));
+    fill_button_row(dialog.upcast_ref());
+    // GTK sets a message right under the bar, with more room below it than above.
+    if let Some(message) = dialog.downcast_ref::<gtk::MessageDialog>() {
+        let (area, margin) = (message.message_area(), impro_ui::scale::px(18));
+        area.set_margin_top(margin);
+        area.set_margin_bottom(margin);
+        dialog.content_area().set_spacing(0);
+    }
+}
+/// Let the dialog's buttons share the full width, as GTK does in message dialogs only.
+fn fill_button_row(widget: &gtk::Widget) {
+    if let Some(row) = widget.downcast_ref::<gtk::ButtonBox>() {
+        row.set_layout(gtk::ButtonBoxStyle::Expand);
+    } else if let Some(container) = widget.downcast_ref::<gtk::Container>() {
+        container.forall(fill_button_row);
+    }
+}
+/// Append a menu named `label` to the menu bar and return its popup, still empty. While it is
+/// open the item and the popup are one box, like the active editor tab and its page: the bar's
+/// rule and the popup's border are left out between them.
+pub fn bar_menu(menu_bar: &gtk::MenuBar, label: &str) -> gtk::Menu {
+    let item = gtk::MenuItem::with_label(label);
+    let menu = impro_ui::widgets::menu();
+    item.set_submenu(Some(&menu));
+    menu_bar.append(&item);
+    let item = item.downgrade();
+    // After the class handler, which paints the popup's border.
+    menu.connect_local("draw", true, move |values| {
+        if let (Ok(menu), Ok(cr), Some(item)) = (
+            values[0].get::<gtk::Menu>(),
+            values[1].get::<cairo::Context>(),
+            item.upgrade(),
+        ) {
+            join_to_item(&menu, &item, &cr);
+        }
+        Some(false.to_value())
+    });
+    menu
+}
+/// Paint the popup's background over its top border where it meets the open item.
+fn join_to_item(menu: &gtk::Menu, item: &gtk::MenuItem, cr: &cairo::Context) {
+    let (Some((menu_x, menu_y)), Some((item_x, item_y))) = (on_screen(menu), on_screen(item))
+    else {
+        return;
+    };
+    // Without room below the bar GTK places the popup elsewhere, with a border of its own.
+    if menu_y != item_y + item.allocated_height() {
+        return;
+    }
+    let context = menu.style_context();
+    let frame = context.border(menu.state_flags());
+    let dividers = item.style_context().border(item.state_flags());
+    let left = (item_x + i32::from(dividers.left) - menu_x).max(i32::from(frame.left));
+    let right = (item_x + item.allocated_width() - i32::from(dividers.right) - menu_x)
+        .min(menu.allocated_width() - i32::from(frame.right));
+    if left < right {
+        gtk::render_background(
+            &context,
+            cr,
+            f64::from(left),
+            0.0,
+            f64::from(right - left),
+            f64::from(frame.top),
+        );
+    }
+}
+/// Position of a widget's top-left corner on the screen.
+fn on_screen(widget: &impl IsA<gtk::Widget>) -> Option<(i32, i32)> {
+    let toplevel = widget.toplevel()?;
+    let (x, y) = widget.translate_coordinates(&toplevel, 0, 0)?;
+    let (_, left, top) = toplevel.window()?.origin();
+    Some((left + x, top + y))
 }
 impl TitleBar {
     /// Menus are supplied by the window so actions and accelerators remain centralized.
@@ -137,17 +309,9 @@ impl TitleBar {
     }
     fn build(menu_bar: &gtk::MenuBar, docked: bool) -> Self {
         let this: Self = glib::Object::new();
-        this.style_context().add_class("impro-titlebar");
-        if docked {
-            this.style_context().add_class("impro-titlebar-docked");
-        }
-        this.set_spacing(0);
-        // impro draws the window buttons itself, so GTK's decoration buttons stay off.
-        this.set_show_close_button(false);
-        // An empty centre: without a custom title GTK would put its own title and subtitle
-        // box there, two lines of text taller than the bar (and the window title on Linux).
-        this.set_custom_title(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
-        menu_bar.set_valign(gtk::Align::Center);
+        style_bar(this.upcast_ref(), docked);
+        // The items take the bar's full height, so an open one meets its popup.
+        menu_bar.set_valign(gtk::Align::Fill);
         this.pack_start(menu_bar);
         let make = |name: &str, tooltip, accessible, signal: &'static str| {
             let b = gtk::ToggleButton::new();
@@ -200,7 +364,6 @@ impl TitleBar {
         if !docked || cfg!(windows) {
             this.pack_end(&window_controls);
         }
-        this.connect_hierarchy_changed(|bar, _| bar.follow_window());
         let _ = this.imp().controls.set(Controls {
             settings,
             dock,
@@ -212,63 +375,11 @@ impl TitleBar {
             menu_bar: menu_bar.clone(),
             window_controls,
             window_buttons,
-            followed: Default::default(),
         });
         this
     }
     fn controls(&self) -> &Controls {
         self.imp().controls.get().expect("constructed title bar")
-    }
-    /// Keep the maximise button's glyph on the state of the window the bar is in.
-    fn follow_window(&self) {
-        let Some(controls) = self.imp().controls.get() else {
-            return;
-        };
-        let window = self
-            .toplevel()
-            .and_then(|w| w.downcast::<gtk::Window>().ok());
-        let mut followed = controls.followed.borrow_mut();
-        let same = match (&*followed, &window) {
-            (Some((weak, _)), Some(window)) => weak.upgrade().as_ref() == Some(window),
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
-        }
-        if let Some((weak, handler)) = followed.take() {
-            if let Some(old) = weak.upgrade() {
-                old.disconnect(handler);
-            }
-        }
-        if let Some(window) = window {
-            let weak = self.downgrade();
-            let handler = window.connect_is_maximized_notify(move |window| {
-                if let Some(bar) = weak.upgrade() {
-                    bar.show_maximized(window.is_maximized());
-                }
-            });
-            self.show_maximized(window.is_maximized());
-            *followed = Some((window.downgrade(), handler));
-        }
-    }
-    fn show_maximized(&self, maximized: bool) {
-        let button = &self.controls().window_buttons[1];
-        let (glyph, tooltip) = if maximized {
-            ("window-restore", "Restore")
-        } else {
-            ("window-maximize", "Maximize")
-        };
-        if let Some(image) = button
-            .child()
-            .and_then(|w| w.downcast::<gtk::DrawingArea>().ok())
-        {
-            impro_ui::glyphs::set_name(&image, glyph);
-        }
-        button.set_tooltip_text(Some(tooltip));
-        if let Some(a) = button.accessible() {
-            a.set_name(tooltip);
-        }
     }
     pub fn settings_button(&self) -> gtk::Button {
         self.controls().settings.clone()
@@ -340,7 +451,10 @@ pub fn css(ui: &impro_core::themes::UiColors) -> String {
         "window_glyph".into(),
         format!("mix({}, {}, 0.5)", ui["foreground"], ui["overlay"]),
     );
-    impro_ui::render_css(include_str!("titlebar.css"), &ui)
+    impro_ui::render_css(
+        concat!(include_str!("titlebar.css"), include_str!("dialog.css")),
+        &ui,
+    )
 }
 
 #[cfg(test)]
