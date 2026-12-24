@@ -11,7 +11,8 @@ time.
 
 It is **not** smooth with large files, and long lines are a problem in every file. Fix these first:
 
-- **Number 1:** while a file loads you cannot type. That takes about half a second for every 1,000 lines.
+- **Number 1 (fixed in the code since 24 December):** while a file loads you cannot type. That takes about
+  half a second for every 1,000 lines.
 - **Number 2:** every click between editor and terminal, and every tab switch, makes GTK measure the whole
   file again. With a 1.4 MB file that is 10 to 15 seconds of full load each time. The cause is one repeated
   call that changes nothing, so this is the best fix for the least work.
@@ -40,7 +41,7 @@ Sorted by how long you wait and how often you meet it.
 
 | # | Where | What it feels like | Measured | How bad |
 | --- | --- | --- | --- | --- |
-| 1 | Opening files of 0.5 MB and more | You see the text but cannot type, and letters get lost | 1 MB: 9 to 13 s, 3.3 MB: 29 s, 4.9 MB: 43 s | Blocked |
+| 1 | Opening files of 0.5 MB and more **(fixed)** | You see the text but cannot type, and letters get lost | 1 MB: 9 to 13 s, 3.3 MB: 29 s, 4.9 MB: 43 s | Blocked |
 | 2 | Click between editor and terminal, or switch tabs, with a large file open | The computer works hard for seconds, and letters come late | 1.4 MB file: 10 s of full load after a click, 15 s after a tab switch | Heavy load |
 | 3 | A coloured line with 5,000 to 20,000 characters | The window stands still at every key | 1.3 s for each key, 3.3 s to open the file | Freeze |
 | 4 | Typing past the right edge of the editor | Letters come late, the text jerks | 58 ms for a letter, worst 161 ms. When the line fits: 18 ms | Uneven, at times lag |
@@ -63,6 +64,8 @@ Sorted by how long you wait and how often you meet it.
 ## The problems one by one
 
 ### 1. You cannot type while a file loads
+
+**Fixed in the code since 24 December.** The numbers below are those of 1.0.0-rc3.
 
 **Do this:** click a text file of some megabytes in the explorer and type at once. (This is bug 13 in the
 [bug report](bug-report.md).)
@@ -88,8 +91,8 @@ times for more than 0.1 s.
 **Should be:** ready to type in under 1 second, also with 5 MB.
 
 **Cause (proven):** the loader adds the text in pieces of 4 KB, for at most 2 ms at a time, and only when
-GTK has nothing else to do ([tab.rs:345](../crates/impro-editor/src/tab.rs#L345),
-[panel.rs:576](../crates/impro-editor/src/panel.rs#L576)). After every piece GTK measures the new lines and
+GTK has nothing else to do ([tab.rs:398](../crates/impro-editor/src/tab.rs#L398),
+[panel.rs:589](../crates/impro-editor/src/panel.rs#L589)). After every piece GTK measures the new lines and
 paints the window again, about 33 times a second. In the profile of a 1 MB file, Impro's own loading is 1
 percent of the time. Measuring lines is 33 percent, and most of the rest is painting.
 
@@ -124,8 +127,8 @@ it.
 **Cause (proven):** the style sheet gives everything that has the focus another outline colour
 ([style.css:20](../crates/impro-ui/src/style.css#L20)). So GTK tells the text view "your style has changed"
 whenever it gets or loses the focus. The editor answers by setting its tab width again
-([tab.rs:307](../crates/impro-editor/src/tab.rs#L307),
-[tab.rs:706](../crates/impro-editor/src/tab.rs#L706)). The width is always the same, but GTK throws away the
+([tab.rs:366](../crates/impro-editor/src/tab.rs#L366),
+[tab.rs:787](../crates/impro-editor/src/tab.rs#L787)). The width is always the same, but GTK throws away the
 measurements of the whole file and starts from the first line. At a tab switch this happens twice, for the
 old and for the new tab.
 
@@ -216,7 +219,7 @@ because the search field waits 0.15 s after the last letter.
 **Should be:** under 0.05 s.
 
 **Cause (from the code, and it fits the numbers):** the search runs on the main thread, up to the end of the
-text and then once more from the start ([panel.rs:1551](../crates/impro-editor/src/panel.rs#L1551)).
+text and then once more from the start ([panel.rs:1566](../crates/impro-editor/src/panel.rs#L1566)).
 
 **Fix idea:** search in small steps and stop when a new letter arrives. The second pass only needs to go up
 to the caret.
@@ -267,13 +270,13 @@ copies are thrown away.
 **Should be:** 1 to 2 s for 1,000 files, also the first time, and a sign while it works.
 
 **Cause (proven, except for the virus scanner):** all files are opened and read one after the other
-([search.rs:536](../crates/impro-explorer/src/search.rs#L536)). The first time a file is opened, Windows
+([search.rs:554](../crates/impro-explorer/src/search.rs#L554)). The first time a file is opened, Windows
 needs about 15 ms for it. This is very likely the virus scanner, but I could not switch it off to prove it.
 A small test program that read the same files needed just as long with one thread (12.3 s), but only 2.1 s
 with eight threads (5 runs each). The loop does not stop at the limit. The folders to skip are a fixed list
-([search.rs:15](../crates/impro-explorer/src/search.rs#L15)), so build folders are searched too (bug 12 in
+([search.rs:16](../crates/impro-explorer/src/search.rs#L16)), so build folders are searched too (bug 12 in
 the bug report). "Searching…" is shown only as long as there is no result
-([searchpanel.rs:1049](../crates/impro-explorer/src/searchpanel.rs#L1049)).
+([searchpanel.rs:1075](../crates/impro-explorer/src/searchpanel.rs#L1075)).
 
 **Fix idea:** read with several threads, stop at the limit, skip what `.gitignore` names, and keep "still
 searching" in the line until the last file is read.
@@ -387,9 +390,9 @@ It gets worse when you have looked at all 40 tabs before (5 runs): four zoom ste
 **Should be:** under 0.2 s, no matter how many tabs are open.
 
 **Cause (from the code, and the time grows with the tabs):** Impro changes all open tabs at once, also those
-that nobody sees ([panel.rs:1472](../crates/impro-editor/src/panel.rs#L1472) for the zoom,
-[panel.rs:1450](../crates/impro-editor/src/panel.rs#L1450) and
-[panel.rs:1457](../crates/impro-editor/src/panel.rs#L1457) for the theme). GTK then measures every changed
+that nobody sees ([panel.rs:1486](../crates/impro-editor/src/panel.rs#L1486) for the zoom,
+[panel.rs:1464](../crates/impro-editor/src/panel.rs#L1464) and
+[panel.rs:1471](../crates/impro-editor/src/panel.rs#L1471) for the theme). GTK then measures every changed
 file again.
 
 **Fix idea:** change only the visible tab. Mark the others, and change them when they are shown.

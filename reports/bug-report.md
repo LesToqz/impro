@@ -10,9 +10,9 @@ graph, Git pages, settings, themes and updates.
 
 - **Impro never crashed.** It also closed cleanly and left no program behind.
 - I found **74 problems: 14 serious, 20 medium and 40 small.**
-- **Numbers 1 to 6 can delete or damage what people write.** They are fixed in the code since 24 December,
-  and number 18 with them. No release has these fixes yet, so 1.0.0-rc3 still has the bugs.
-- Numbers 7 to 11 look like small changes in the code, and people meet them every day.
+- **All 14 serious bugs are fixed in the code** since 24 December, and number 18 with them. No release has
+  these fixes yet, so 1.0.0-rc3 still has the bugs.
+- Numbers 1 to 6 were the worst: they can delete or damage what people write.
 - Number 73 is serious too. It was found late, like number 74, so both come after the small ones.
 
 "Cause" below means that I found the reason in the code. "Likely cause" means that it is not proven yet.
@@ -28,14 +28,14 @@ Line numbers belong to the code of 24 December 2026, with these fixes in it.
 | 4 | Special characters in names: notes that cannot be saved, files outside the project **(fixed)** | Notes, Explorer |
 | 5 | Emptying a note leaves a hidden `# ` in the file **(fixed)** | Notes |
 | 6 | Quotes and brackets appear that you did not type **(fixed)** | Editor |
-| 7 | The Command Palette ignores the mouse | Palette |
-| 8 | After closing Find with Esc the keyboard does nothing | Editor |
-| 9 | Changing the theme or accent breaks the code font | Settings |
-| 10 | impro Light: some terminal text cannot be seen | Terminal |
-| 11 | Search results show cut-off line numbers | Search |
-| 12 | Quick Switcher and Search are full of build files | Search |
-| 13 | Big files: typing is lost while the file loads | Editor |
-| 73 | After a click into a Git page you cannot type anywhere else | Git pages |
+| 7 | The Command Palette ignores the mouse **(fixed)** | Palette |
+| 8 | After closing Find with Esc the keyboard does nothing **(fixed)** | Editor |
+| 9 | Changing the theme or accent breaks the code font **(fixed)** | Settings |
+| 10 | impro Light: some terminal text cannot be seen **(fixed)** | Terminal |
+| 11 | Search results show cut-off line numbers **(fixed)** | Search |
+| 12 | Quick Switcher and Search are full of build files **(fixed)** | Search |
+| 13 | Big files: typing is lost while the file loads **(fixed)** | Editor |
+| 73 | After a click into a Git page you cannot type anywhere else **(fixed)** | Git pages |
 
 ---
 
@@ -52,7 +52,7 @@ Line numbers belong to the code of 24 December 2026, with these fixes in it.
 ![Four selected lines, and the same place after pressing Tab: the lines are gone](bug-report/tab-deletes-lines.png)
 
 **Cause:** the Tab command first deletes the selection and then types the spaces
-([panel.rs:1772](../crates/impro-editor/src/panel.rs#L1772)).
+([panel.rs:1787](../crates/impro-editor/src/panel.rs#L1787)).
 
 **Fix idea:** if more than one line is selected, indent each line instead.
 
@@ -71,7 +71,7 @@ with "Reload" and "Keep mine".
 ![The question has only Overwrite and Cancel](bug-report/changed-on-disk.png)
 
 **Cause:** the editor only compares the file when you save. The question is in
-[panel.rs:415](../crates/impro-editor/src/panel.rs#L415).
+[panel.rs:429](../crates/impro-editor/src/panel.rs#L429).
 
 ### 3. The same file opens twice (fixed)
 
@@ -129,7 +129,7 @@ heading is normal text where you paste it.
 | `"""` | four quotes |
 
 **Cause:** every quote and opening bracket gets a partner, always
-([panel.rs:1687](../crates/impro-editor/src/panel.rs#L1687)).
+([panel.rs:1702](../crates/impro-editor/src/panel.rs#L1702)).
 
 **Fix idea:** no partner for `'` after a letter, and none if a letter follows. Backspace between a new
 pair should remove both.
@@ -138,7 +138,7 @@ pair should remove both.
 
 ## Serious: gets in your way
 
-### 7. The Command Palette ignores the mouse
+### 7. The Command Palette ignores the mouse (fixed)
 
 **Do this:** press Ctrl+Shift+P and click a command.
 
@@ -153,16 +153,16 @@ added later, so it lies on top of the palette
 
 **Fix idea:** move the palette to the top each time it opens.
 
-### 8. After closing Find with Esc the keyboard does nothing
+### 8. After closing Find with Esc the keyboard does nothing (fixed)
 
 **Do this:** press Ctrl+F, search for a word, press Esc. Then type, use the arrow keys or press Ctrl+F.
 
 **What happens:** nothing, until you click into the text.
 
-**Cause:** opening Find gives it the keyboard ([panel.rs:1545](../crates/impro-editor/src/panel.rs#L1545)).
+**Cause:** opening Find gives it the keyboard ([panel.rs:1560](../crates/impro-editor/src/panel.rs#L1560)).
 Nothing gives the keyboard back to the text when Find closes.
 
-### 9. Changing the theme or accent breaks the code font
+### 9. Changing the theme or accent breaks the code font (fixed)
 
 **Do this:** open some code, then choose another theme or accent colour in Settings.
 
@@ -171,10 +171,10 @@ right. The old ones stay wrong until you open them again or restart Impro.
 
 ![Code in a normal text font after a theme change](bug-report/theme-breaks-code-font.png)
 
-**Cause:** open tabs get an empty font name ([panel.rs:1489](../crates/impro-editor/src/panel.rs#L1489)).
+**Cause:** open tabs get an empty font name ([panel.rs:1503](../crates/impro-editor/src/panel.rs#L1503)).
 The setting itself is checked for "empty" one line earlier, but the unchecked name goes to the tabs.
 
-### 10. impro Light: some terminal text cannot be seen
+### 10. impro Light: some terminal text cannot be seen (fixed)
 
 **Do this:** use the theme impro Light and type `echo one two` in the terminal.
 
@@ -189,7 +189,7 @@ impro Paper has a similar fault: its "black" is the same colour as the backgroun
 **Cause:** colours 7 (`#dfe8e3`) and 15 (`#f4f7f5`) of 16, on the background `#f4f7f5`
 ([themes.json:3348](../crates/impro-core/src/themes.json#L3348)).
 
-### 11. Search results show cut-off line numbers
+### 11. Search results show cut-off line numbers (fixed)
 
 **Do this:** search for a word that is in a long file.
 
@@ -198,9 +198,9 @@ impro Paper has a similar fault: its "black" is the same colour as the backgroun
 ![Many different lines show the same two digits](bug-report/search-line-numbers-cut.png)
 
 **Cause:** the number column takes its width from the first results and never grows
-([searchpanel.rs:274](../crates/impro-explorer/src/searchpanel.rs#L274)).
+([searchpanel.rs:279](../crates/impro-explorer/src/searchpanel.rs#L279)).
 
-### 12. Quick Switcher and Search are full of build files
+### 12. Quick Switcher and Search are full of build files (fixed)
 
 I opened the Impro project itself in Impro.
 
@@ -213,12 +213,15 @@ I opened the Impro project itself in Impro.
 ![The search for "website index" finds only a copy in another folder](bug-report/quick-switcher-wrong-file.png)
 
 **Cause:** the ignored folders do not include `target`, `dist` or `build`
-([search.rs:15](../crates/impro-explorer/src/search.rs#L15)), and `.gitignore` is not used. The limit is
-in [commands.rs:548](../crates/impro/src/commands.rs#L548).
+([search.rs:16](../crates/impro-explorer/src/search.rs#L16)), and `.gitignore` is not used. The limit is
+in [commands.rs:552](../crates/impro/src/commands.rs#L552).
 
 **Fix idea:** follow `.gitignore`. Say "searching..." while it works, and say so when a list is cut.
 
-### 13. Big files: typing is lost while the file loads
+**Good to know after the fix:** in a Git repository, files that `.gitignore` names no longer appear in Search
+and the Quick Switcher, also small ones such as `.env`. The explorer still shows them.
+
+### 13. Big files: typing is lost while the file loads (fixed)
 
 **Do this:** open a file with 60,000 lines (3.3 MB) and type at once.
 
@@ -227,11 +230,15 @@ you. What you type is lost, and Ctrl+End stops at the part that is loaded. The p
 times for other file sizes.
 
 **Cause:** the file goes into the editor in small pieces, for 2 milliseconds at a time, and is locked
-until the end ([tab.rs:345](../crates/impro-editor/src/tab.rs#L345)).
+until the end ([tab.rs:398](../crates/impro-editor/src/tab.rs#L398)).
 
 **Fix idea:** load faster, and show "Loading..." until it is ready.
 
-### 73. After a click into a Git page you cannot type anywhere else
+**What is left after the fix:** you can type at once, at the top and at the end. But GTK still measures a file
+of 60,000 lines for about half a minute. If you go to the end in this time and then scroll up with the wheel,
+the view jumps to another part of the file.
+
+### 73. After a click into a Git page you cannot type anywhere else (fixed)
 
 **Do this:** open the Git graph (Ctrl+Alt+H) and click into it. Then click into the editor or the terminal
 and type. Or press Ctrl+Shift+P and type a command.
@@ -239,12 +246,11 @@ and type. Or press Ctrl+Shift+P and type a command.
 **What happens:** nothing appears, because the letters still go to the Git page. The palette opens, but its
 text field stays empty. After you open another window, such as Settings, and close it, typing works again.
 
-**How sure is this:** it happened every time, but only on a hidden test desktop with simulated clicks and
-keys (editor and terminal: 4 of 4 runs, palette: 10 of 10). Please try it once with a real mouse and
-keyboard.
+**How sure is this:** it happened every time on a hidden test desktop with simulated clicks and keys, and
+again with a real mouse and keyboard.
 
 **Cause:** on Windows a Git page is a window of its own. Impro gives it the keyboard
-([gitviews_windows.rs:1231](../crates/impro-gitviews/src/gitviews_windows.rs#L1231)), but no code takes the
+([gitviews_windows.rs:1275](../crates/impro-gitviews/src/gitviews_windows.rs#L1275)), but no code takes the
 keyboard back.
 
 **Fix idea:** give the keyboard back to the main window (`SetFocus`) when another part of Impro gets the
@@ -276,7 +282,7 @@ file, the view does not move there, so you do not see what was undone
 
 **19. Ctrl+/ does nothing in most languages.** It works only in Python, shell, TOML, YAML and `.conf`
 files. In JavaScript nothing happens, and there is no message.
-([panel.rs:1752](../crates/impro-editor/src/panel.rs#L1752))
+([panel.rs:1767](../crates/impro-editor/src/panel.rs#L1767))
 
 **20. The sidebar covers your work in a half-screen window.** It happens when something is docked on the
 right. The left part of the editor, start page and terminal is hidden.
@@ -291,7 +297,7 @@ merge commit but is drawn under the commit before it. The vertical view is right
 
 **22. Search leaves files out without telling you.** Text in files over 1 MB gives "No results". "File
 names" does not find images: "logo" does not find `images/logo.png`.
-([search.rs:541](../crates/impro-explorer/src/search.rs#L541))
+([search.rs:559](../crates/impro-explorer/src/search.rs#L559))
 
 **23. The Shell setting refuses names.** It asks for a "name or path", but `cmd.exe` is refused; only the
 full path works. It also checks after every letter, so you get five messages.
@@ -308,7 +314,7 @@ full path works. It also checks after every letter, so you get five messages.
 **27. Markdown files in the project cannot be edited in the preview.** Nothing tells you to switch to the
 code view first. The manual says the opposite ("type directly into the document"). In the graph, a click
 on a missing file quietly makes an empty file in the project folder and opens it as a blank page like
-this. ([tab.rs:869](../crates/impro-editor/src/tab.rs#L869), [views.rs:253](../crates/impro/src/views.rs#L253))
+this. ([tab.rs:950](../crates/impro-editor/src/tab.rs#L950), [views.rs:253](../crates/impro/src/views.rs#L253))
 
 **28. `[[Links]]` often do nothing.** They work only for files in the main folder, the same folder or the
 notes folder. For other files nothing happens on a click, although the graph finds them. The part after
@@ -381,7 +387,7 @@ inside is watched too, so it probably does the same. Fix idea: stop watching for
 | 69 | Settings | Half of the theme list is empty space, and 7 of the 14 themes are hidden above a small arrow. |
 | 70 | Settings | Windows texts name Linux things: "login shell" ([pages.rs:843](../crates/impro-settings-ui/src/pages.rs#L843)), VTE and WebKitGTK ([pages.rs:19](../crates/impro-settings-ui/src/pages.rs#L19)). |
 | 71 | Settings | Only "Indent width" has no reset arrow. |
-| 72 | Manual | It mentions a "status language label" that is not shown ([line 394](../docs/MANUAL.md#L394)), and a green accent for impro Dark, which is blue now ([line 450](../docs/MANUAL.md#L450)). |
+| 72 | Manual | It mentions a "status language label" that is not shown ([line 395](../docs/MANUAL.md#L395)), and a green accent for impro Dark, which is blue now ([line 451](../docs/MANUAL.md#L451)). |
 
 ## Seen once
 
