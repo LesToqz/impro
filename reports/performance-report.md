@@ -11,7 +11,7 @@ time.
 
 It is **not** smooth with large files, and long lines are a problem in every file. Fix these first:
 
-- **Number 1 (fixed in the code since 24 December):** while a file loads you cannot type. That takes about
+- **Number 1 (fixed in 1.0.0):** while a file loads you cannot type. That takes about
   half a second for every 1,000 lines.
 - **Number 2:** every click between editor and terminal, and every tab switch, makes GTK measure the whole
   file again. With a 1.4 MB file that is 10 to 15 seconds of full load each time. The cause is one repeated
@@ -65,7 +65,7 @@ Sorted by how long you wait and how often you meet it.
 
 ### 1. You cannot type while a file loads
 
-**Fixed in the code since 24 December.** The numbers below are those of 1.0.0-rc3.
+**Fixed in 1.0.0.** The numbers below are those of 1.0.0-rc3.
 
 **Do this:** click a text file of some megabytes in the explorer and type at once. (This is bug 13 in the
 [bug report](bug-report.md).)
