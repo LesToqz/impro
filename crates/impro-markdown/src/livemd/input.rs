@@ -349,6 +349,14 @@ impl Inner {
         true
     }
 
+    /// Whether both offsets lie in one fenced code block.
+    fn same_code_block(&self, a: i32, b: i32) -> bool {
+        let blocks = self.blocks.borrow();
+        blocks.len() > 0
+            && blocks.index(a) == blocks.index(b)
+            && blocks.items[blocks.index(a)].kind == Kind::Codeblock
+    }
+
     fn indent_selection(&self, event: &gdk::EventKey, tabs: bool, width: i32) -> bool {
         use gdk::keys::constants as k;
         let key = event.keyval();
@@ -371,17 +379,19 @@ impl Inner {
             .map(|s| s.to_string())
             .unwrap_or_default();
         let lines: Vec<&str> = text.split('\n').collect();
-        if !lines
-            .iter()
-            .all(|l| l.trim().is_empty() || super::model::LIST.is_match(l))
+        let outdent =
+            key == k::ISO_Left_Tab || event.state().contains(gdk::ModifierType::SHIFT_MASK);
+        let item = |line: &str| super::model::LIST.is_match(line);
+        // The editor itself moves the lines of code. Tab leaves paragraphs and headings alone:
+        // with an indent they would turn into code.
+        if !lines.iter().all(|l| l.trim().is_empty() || item(l))
+            && (outdent || self.same_code_block(first.offset(), last.offset()))
         {
             return false;
         }
-        let outdent =
-            key == k::ISO_Left_Tab || event.state().contains(gdk::ModifierType::SHIFT_MASK);
         let width = width.max(0) as usize;
         let replace = |line: &str| -> String {
-            if line.trim().is_empty() {
+            if line.trim().is_empty() || !outdent && !item(line) {
                 return line.to_string();
             }
             if outdent {
@@ -404,6 +414,9 @@ impl Inner {
             .map(|l| replace(l))
             .collect::<Vec<_>>()
             .join("\n");
+        if replacement == text {
+            return true;
+        }
         let offset = first.offset();
         self.buffer.begin_user_action();
         let (mut a, mut b) = (first, last);

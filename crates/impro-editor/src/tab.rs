@@ -10,7 +10,7 @@ use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
-    time::SystemTime,
+    time::{Instant, SystemTime},
 };
 /// Stable file-tab handle. Release handles when checking final buffer destruction.
 pub struct EditorTab {
@@ -29,8 +29,16 @@ pub struct EditorTab {
     pub(crate) saved_text: RefCell<String>,
     pub(crate) saved_chars: Cell<i32>,
     pub(crate) mtime: Cell<SystemTime>,
-    pub(crate) ending: &'static str,
+    ending: Cell<&'static str>,
     pub(crate) deleted: Cell<bool>,
+    /// Another program removed the file (`deleted` is for the explorer's own command).
+    pub(crate) missing: Cell<bool>,
+    /// Another program changed the file while this tab has edits: the time of that version.
+    pub(crate) conflict: Cell<Option<SystemTime>>,
+    /// When impro last learned or decided what is on disk: older looks at the file do not count.
+    pub(crate) known_at: Cell<Instant>,
+    /// The text of another version is being taken over.
+    reloading: Cell<bool>,
     pub(crate) closed: Cell<bool>,
     pub(crate) saving: Cell<bool>,
     pub(crate) md_renderer: RefCell<Option<Rc<LiveMarkdown>>>,
@@ -47,6 +55,8 @@ pub struct EditorTab {
     preview: Cell<bool>,
     /// The deferred comparison with the saved text (see `sync_dirty`).
     dirty_check: RefCell<Option<glib::SourceId>>,
+    /// In front of the closing quotes and brackets that were added for the user.
+    pairs: RefCell<Vec<gtk::TextMark>>,
 }
 impl EditorTab {
     pub(crate) fn new(
@@ -137,8 +147,12 @@ impl EditorTab {
             history,
             saved_text: RefCell::new(doc.text),
             mtime: Cell::new(doc.mtime),
-            ending: doc.ending,
+            ending: Cell::new(doc.ending),
             deleted: Cell::new(false),
+            missing: Cell::new(false),
+            conflict: Cell::new(None),
+            known_at: Cell::new(Instant::now()),
+            reloading: Cell::new(false),
             closed: Cell::new(false),
             saving: Cell::new(false),
             md_renderer: RefCell::new(None),
@@ -154,6 +168,7 @@ impl EditorTab {
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
             dirty_check: RefCell::new(None),
+            pairs: RefCell::new(Vec::new()),
         });
         let weak = Rc::downgrade(&tab);
         impro_ui::widgets::connect_child_position(&tab.page, move |child, rect| {
@@ -226,6 +241,11 @@ impl EditorTab {
                 t.update_title();
                 if let Some(p) = t.panel.upgrade() {
                     p.dirty_changed();
+                    p.update_notice();
+                    // Learn at the first edit, not at the save, that this is an old version.
+                    if t.buffer.is_modified() && !t.deleted.get() && !t.reloading.get() {
+                        p.check_tabs(vec![t.clone()]);
+                    }
                 }
             }
         });
@@ -373,7 +393,7 @@ impl EditorTab {
         self.path.borrow().clone()
     }
     pub fn ending(&self) -> &'static str {
-        self.ending
+        self.ending.get()
     }
     pub fn deleted(&self) -> bool {
         self.deleted.get()
@@ -444,6 +464,8 @@ impl EditorTab {
     pub(crate) fn set_path(self: &Rc<Self>, path: PathBuf) {
         self.resolved_path.replace(path.clone());
         self.path.replace(path);
+        self.missing.set(false);
+        self.known_at.set(Instant::now());
         self.detect_language();
         self.sync_markdown();
         self.sync_slash_menu();
@@ -480,11 +502,17 @@ impl EditorTab {
         self.header.set_title(&format!(
             "{}{}",
             path.file_name().unwrap_or_default().to_string_lossy(),
-            if self.deleted.get() { " (deleted)" } else { "" }
+            if self.deleted.get() || self.missing.get() {
+                " (deleted)"
+            } else {
+                ""
+            }
         ));
         // Unsaved changes show as a dot before the title, as in Zed.
         self.header.set_dirty(self.buffer.is_modified());
-        self.header.set_conflict(self.deleted.get());
+        self.header.set_conflict(
+            self.deleted.get() || self.missing.get() || self.conflict.get().is_some(),
+        );
         self.header
             .widget
             .set_tooltip_text(Some(&path.to_string_lossy()));
@@ -527,6 +555,7 @@ impl EditorTab {
         self.dirty_check.replace(Some(id));
     }
     pub(crate) fn mark_saved(self: &Rc<Self>, text: String, revision: u64) {
+        self.known_at.set(Instant::now());
         self.saved_chars.set(text.chars().count() as i32);
         self.saved_text.replace(text);
         self.deleted.set(false);
@@ -537,6 +566,122 @@ impl EditorTab {
         }
         self.sync_dirty();
         self.update_title();
+    }
+    /// Whether this tab shows the file at `resolved`, under whatever name it was opened.
+    pub(crate) fn shows(&self, resolved: &Path) -> bool {
+        !self.deleted.get() && *self.resolved_path.borrow() == resolved
+    }
+    /// Open, and neither loading nor being saved.
+    pub(crate) fn settled(&self) -> bool {
+        !self.closed.get() && !self.loading.get() && !self.saving.get()
+    }
+    /// The time of the version on disk that this tab knows.
+    pub(crate) fn disk_time(&self) -> SystemTime {
+        self.conflict.get().unwrap_or(self.mtime.get())
+    }
+    /// Whether the text has changes that are not on disk. (A deleted file counts as modified.)
+    pub(crate) fn edited(&self) -> bool {
+        self.buffer.is_modified()
+            && !(self.deleted.get() && self.text() == *self.saved_text.borrow())
+    }
+    /// Take over the text another program wrote, as one step for undo. Caret and scroll position
+    /// stay where they are as far as the new text allows.
+    pub(crate) fn load_again(self: &Rc<Self>, doc: crate::file::Document) {
+        let preview = self.preview.get();
+        self.reloading.set(true);
+        let old = self.text();
+        if old != doc.text {
+            let b = &self.buffer;
+            let (start, end, new) = crate::file::difference(&old, &doc.text);
+            let (start, end) = (start as i32, end as i32);
+            let replaced = |offset: i32| start < offset && offset < end;
+            let caret = b.iter_at_offset(self.cursor());
+            let (caret, line, column) = (caret.offset(), caret.line(), caret.line_offset());
+            let top = self.view.line_at_y(self.view.visible_rect().y()).0.offset();
+            let scroll = self.source_scroll.vadjustment().value();
+            b.begin_user_action();
+            b.delete(&mut b.iter_at_offset(start), &mut b.iter_at_offset(end));
+            b.insert(&mut b.iter_at_offset(start), new);
+            if replaced(caret) {
+                let mut at = b.iter_at_line(line.min(b.line_count() - 1));
+                let mut last = at;
+                if !last.ends_line() {
+                    last.forward_to_line_end();
+                }
+                at.set_line_offset(column.min(last.line_offset()));
+                b.place_cursor(&at);
+            } else if caret == start {
+                // In front of the new text, not pushed behind it.
+                b.place_cursor(&b.iter_at_offset(start));
+            }
+            b.end_user_action();
+            if replaced(top) {
+                self.restore_scroll(scroll);
+            }
+        }
+        self.ending.set(doc.ending);
+        self.mtime.set(doc.mtime);
+        self.conflict.set(None);
+        self.missing.set(false);
+        self.mark_saved(doc.text, self.revision.get());
+        self.set_preview(preview);
+        self.reloading.set(false);
+    }
+    /// The caret is in front of a closing quote or bracket that was added for the user.
+    pub(crate) fn remember_pair(&self) {
+        let at = self
+            .buffer
+            .iter_at_mark(&self.buffer.get_insert().expect("buffer insert mark"));
+        // Right gravity: text typed between the two pushes the mark along with the closing one.
+        let Some(mark) = self.buffer.create_mark(None, &at, false) else {
+            return;
+        };
+        let oldest = {
+            let mut pairs = self.pairs.borrow_mut();
+            pairs.push(mark);
+            (pairs.len() > 64).then(|| pairs.remove(0))
+        };
+        if let Some(mark) = oldest {
+            self.buffer.delete_mark(&mark);
+        }
+    }
+    /// Backspace between a quote or bracket and the partner that was added for it, with nothing
+    /// in between, removes both. A pair the user typed stays theirs.
+    pub(crate) fn remove_empty_pair(&self) -> bool {
+        if self.buffer.has_selection() {
+            return false;
+        }
+        let mut end = self
+            .buffer
+            .iter_at_mark(&self.buffer.get_insert().expect("buffer insert mark"));
+        let (offset, mut start) = (end.offset(), end);
+        if !start.backward_char() {
+            return false;
+        }
+        if !matches!(
+            (start.char(), end.char()),
+            (Some('('), Some(')'))
+                | (Some('['), Some(']'))
+                | (Some('{'), Some('}'))
+                | (Some('\''), Some('\''))
+                | (Some('"'), Some('"'))
+        ) {
+            return false;
+        }
+        let pairs = self.pairs.borrow().clone();
+        let Some(mark) = pairs
+            .iter()
+            .find(|mark| self.buffer.iter_at_mark(*mark).offset() == offset)
+        else {
+            return false;
+        };
+        self.pairs.borrow_mut().retain(|other| other != mark);
+        self.buffer.delete_mark(mark);
+        end.forward_char();
+        self.buffer.begin_user_action();
+        self.buffer.delete(&mut start, &mut end);
+        self.buffer.end_user_action();
+        true
     }
     pub fn undo(self: &Rc<Self>, redo: bool) {
         if !self.view.is_editable() {
@@ -736,7 +881,13 @@ impl EditorTab {
         self.sync_slash_menu();
         self.buffer
             .place_cursor(&self.buffer.iter_at_offset(cursor));
-        adj.set_value(scroll);
+        self.restore_scroll(scroll);
+        self.view.grab_focus();
+        panel.update_status();
+    }
+    /// Scroll to `value` now, and again once GTK has measured the changed lines.
+    fn restore_scroll(&self, value: f64) {
+        self.source_scroll.vadjustment().set_value(value);
         if let Some(id) = self.restore.take() {
             id.remove();
         }
@@ -746,14 +897,12 @@ impl EditorTab {
             source.take();
             if let Some(v) = view.upgrade() {
                 if let Some(a) = v.vadjustment() {
-                    a.set_value(scroll);
+                    a.set_value(value);
                 }
             }
             glib::ControlFlow::Break
         });
         self.restore.replace(Some(id));
-        self.view.grab_focus();
-        panel.update_status();
     }
     pub(crate) fn sync_slash_menu(&self) {
         let enabled = self.panel.upgrade().is_some_and(|p| p.slash_commands())

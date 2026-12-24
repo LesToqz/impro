@@ -353,13 +353,21 @@ fn test_file_monitor_tracks_repeated_atomic_disk_replacements() {
     run(|| {
         let f = setup();
         f.panel.set_current_file(Some(&f.p("clean.txt")));
+        let touched = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = touched.clone();
+        f.panel
+            .connect_current_file_touched(move |_| count.set(count.get() + 1));
+        f.write("other.txt", "not the current file");
         assert!(f.git(&["checkout", "--", "clean.txt"]));
         assert!(f.wait_status(&f.modified, None));
+        assert!(poll(4000, || touched.get() > 0));
         for text in ["first replacement", "second replacement"] {
             let replacement = f.p("replacement");
             std::fs::write(&replacement, text).unwrap();
+            touched.set(0);
             std::fs::rename(&replacement, f.p("clean.txt")).unwrap();
             assert!(f.wait_status(&f.modified, Some(Status::MODIFIED)), "{text}");
+            assert!(touched.get() > 0, "{text}");
             assert!(f.git(&["checkout", "--", "clean.txt"]));
             assert!(f.wait_status(&f.modified, None), "{text}");
         }

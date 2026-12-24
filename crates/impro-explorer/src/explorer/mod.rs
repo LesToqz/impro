@@ -317,6 +317,8 @@ mod imp {
                         .run_last()
                         .build(),
                     Signal::builder("search-escaped").run_last().build(),
+                    // Another program (or a save) touched the active editor file.
+                    Signal::builder("current-file-touched").run_last().build(),
                 ]
             })
         }
@@ -985,6 +987,18 @@ impl ExplorerPanel {
                 args[3].get().ok()?,
                 args[4].get().ok()?,
             );
+            None
+        })
+    }
+
+    /// Something changed, replaced or removed the file named by
+    /// [`set_current_file`](Self::set_current_file).
+    pub fn connect_current_file_touched<F: Fn(&Self) + 'static>(
+        &self,
+        f: F,
+    ) -> glib::SignalHandlerId {
+        self.connect_local("current-file-touched", false, move |args| {
+            f(&args[0].get::<ExplorerPanel>().ok()?);
             None
         })
     }

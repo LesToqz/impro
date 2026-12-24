@@ -390,6 +390,12 @@ impl MainWindow {
             }
         });
         let weak = self.weak();
+        self.explorer.connect_current_file_touched(move |_| {
+            if let Some(this) = weak.upgrade().map(Self) {
+                this.editor.check_disk_soon();
+            }
+        });
+        let weak = self.weak();
         self.editor.connect_current_file_changed(move |_, path| {
             if let Some(this) = weak.upgrade().map(Self) {
                 this.current_file_changed(path);
@@ -454,6 +460,7 @@ impl MainWindow {
         let weak = self.weak();
         self.window.connect_focus_in_event(move |_, _| {
             if let Some(this) = weak.upgrade().map(Self) {
+                this.editor.check_disk();
                 this.explorer.refresh_git();
                 for view in this.gitgraph_views() {
                     view.refresh();

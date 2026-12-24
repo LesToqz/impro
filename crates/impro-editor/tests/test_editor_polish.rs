@@ -379,6 +379,127 @@ fn test_indent_changes_insertion_unindent_and_tab_stops() {
     });
 }
 #[test]
+fn test_tab_moves_selected_lines_and_never_removes_them() {
+    run(|| {
+        let h = Harness::new();
+        let text = "one\n\n  two\nthree\n";
+        let t = h.open("a.txt", text);
+        let select = |caret: i32, other: i32| {
+            let b = &t.buffer;
+            b.select_range(&b.iter_at_offset(caret), &b.iter_at_offset(other));
+        };
+        // From inside the first line into the third one, in both directions.
+        for (caret, other) in [(1, 8), (8, 1)] {
+            select(caret, other);
+            key(&h.panel, k::Tab, false, false);
+            assert_eq!(t.text(), "    one\n\n      two\nthree\n");
+            assert_eq!(selected(&t), "ne\n\n      t");
+            key(&h.panel, k::Tab, false, false);
+            assert_eq!(t.text(), "        one\n\n          two\nthree\n");
+            key(&h.panel, k::ISO_Left_Tab, false, true);
+            key(&h.panel, k::ISO_Left_Tab, false, true);
+            assert_eq!(t.text(), text);
+            assert_eq!(selected(&t), "ne\n\n  t");
+            assert_eq!(t.cursor() == 1, caret == 1);
+        }
+        // One step for undo.
+        key(&h.panel, k::Tab, false, false);
+        t.undo(false);
+        assert_eq!(t.text(), text);
+        // A line that is only touched at its start does not count, and a part of a line is
+        // enough to move the whole line.
+        select(0, 4);
+        key(&h.panel, k::Tab, false, false);
+        assert_eq!(t.text(), "    one\n\n  two\nthree\n");
+        assert_eq!(selected(&t), "    one\n");
+        t.undo(false);
+        select(12, 14);
+        key(&h.panel, k::Tab, false, false);
+        assert_eq!(t.text(), "one\n\n  two\n    three\n");
+        assert_eq!(selected(&t), "hr");
+        t.undo(false);
+        h.panel.set_indent(true, 8).unwrap();
+        select(0, 10);
+        key(&h.panel, k::Tab, false, false);
+        assert_eq!(t.text(), "\tone\n\n\t  two\nthree\n");
+    });
+}
+#[test]
+fn test_unindent_and_comment_keep_caret_and_selection() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.py", "        word\nlast\n");
+        t.buffer.place_cursor(&t.buffer.iter_at_offset(10));
+        key(&h.panel, k::ISO_Left_Tab, false, true);
+        assert_eq!(t.text(), "    word\nlast\n");
+        assert_eq!(t.cursor(), 6);
+        key(&h.panel, k::slash, true, false);
+        assert_eq!(t.text(), "    # word\nlast\n");
+        assert_eq!(t.cursor(), 8);
+        // Nothing to take away: no edit, no step for undo.
+        let steps = t.history_len();
+        t.buffer.place_cursor(&t.buffer.iter_at_line(1));
+        key(&h.panel, k::ISO_Left_Tab, false, true);
+        assert_eq!(t.history_len(), steps);
+        t.buffer
+            .select_range(&t.buffer.start_iter(), &t.buffer.end_iter());
+        for expected in ["    # # word\n# last\n", "    # word\nlast\n"] {
+            key(&h.panel, k::slash, true, false);
+            assert_eq!(t.text(), expected);
+        }
+    });
+}
+#[test]
+fn test_partners_appear_only_where_they_help_and_backspace_takes_both() {
+    run(|| {
+        let h = Harness::new();
+        h.panel.set_auto_pair(true);
+        // Types the keys as the text view would; `<` stands for Backspace.
+        let typed = |t: &impro_editor::EditorTab, text: &str, caret: i32, keys: &str| {
+            replace(t, text);
+            let b = &t.buffer;
+            b.place_cursor(&b.iter_at_offset(caret));
+            for c in keys.chars() {
+                if c == '<' {
+                    if !key(&h.panel, k::BackSpace, false, false) {
+                        let mut at = b.iter_at_offset(t.cursor());
+                        b.backspace(&mut at, true, true);
+                    }
+                } else if !key(&h.panel, gdk::keys::Key::from_unicode(c), false, false) {
+                    b.insert_at_cursor(&c.to_string());
+                }
+            }
+            t.text()
+        };
+        let t = h.open("a.txt", "");
+        for (text, caret, keys, expected) in [
+            ("", 0, "don't stop", "don't stop"),
+            ("", 0, "5 o'clock isn't", "5 o'clock isn't"),
+            ("foo", 0, "bar(", "bar(foo"),
+            ("foo", 0, "\"", "\"foo"),
+            ("", 0, "\"\"\"", "\"\"\""),
+            ("", 0, "f(\"x\", [1", "f(\"x\", [1])"),
+            ("", 0, "x = 'a'", "x = 'a'"),
+            ("", 0, "\\\"", "\\\""),
+            // Backspace takes the partner along, also after something in between is gone.
+            ("", 0, "(<", ""),
+            ("", 0, "[{<", "[]"),
+            ("", 0, "(ab<<<", ""),
+            ("", 0, "'<", ""),
+            // A pair somebody typed keeps its second half.
+            ("()", 1, "<", ")"),
+            ("f(a)", 3, "<", "f()"),
+            ("\"a\"", 0, "<", "\"a\""),
+        ] {
+            assert_eq!(typed(&t, text, caret, keys), expected, "{text} + {keys}");
+        }
+        t.undo(false);
+        let rust = h.open("a.rs", "");
+        assert_eq!(typed(&rust, "", 0, "&'a str"), "&'a str");
+        assert_eq!(typed(&rust, "", 0, "(\"a"), "(\"a\")");
+    });
+}
+#[test]
 fn test_auto_pair_default_toggle_skip_selection_and_undo() {
     run(|| {
         let h = Harness::new();

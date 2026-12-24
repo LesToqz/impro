@@ -52,6 +52,7 @@
 //! * `connect_file_activated(|panel, path|)` (`file-activated`) -> `editor.open_file`.
 //! * `connect_path_renamed(|panel, old, new|)` (`path-renamed`) -> `editor.on_path_renamed`.
 //! * `connect_path_deleted(|panel, path|)` (`path-deleted`) -> `editor.on_path_deleted`.
+//! * `connect_current_file_touched(|panel|)` (`current-file-touched`) -> `editor.check_disk_soon`.
 //! * `connect_search_result_activated(|panel, path, line, column, length|)`
 //!   (`search-result-activated`, zero-based, in characters) -> `editor.open_file_at`.
 //! * `connect_search_escaped(|panel|)` (`search-escaped`) -> focus the editor, else

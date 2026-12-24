@@ -203,7 +203,10 @@ pub fn tests() {
         poll(|| !files.borrow().is_empty());
         assert_eq!(
             files.borrow()[0],
-            (repo.path.join("a.py").canonicalize().unwrap(), 8)
+            (
+                impro_core::platform::canonicalize(repo.path.join("a.py")).unwrap(),
+                8
+            )
         );
         for path in ["../outside", "/etc/passwd", "missing.py"] {
             send(c.webview(), json!({"type":"open-file","path":path}));

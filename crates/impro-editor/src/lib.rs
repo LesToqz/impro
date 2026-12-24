@@ -17,6 +17,7 @@
 //! | Files | `new(Option<&Path>)`, `open_file`, `open_file_with`, `open_file_at(path,line,column,length)`, `save_current`, `save_all`, `save_tab`, `has_unsaved`, `request_quit` |
 //! | Tab state | `tabs`, `current_tab`, `tab_for_path`, `current_path`, `buffer_text(path)`, `selected_text`, `focus_current`, `close_current`, `close_tab` |
 //! | Path changes | `set_root`, `root`, `on_path_renamed(old,new)`, `on_path_deleted(path)` |
+//! | Changes by other programs | `check_disk` (call it when the window gets the focus), `check_disk_soon`, `reload_tab`, `keep_tab` |
 //! | Arbitrary pages | `add_view_tab(key,title,widget,tooltip,icon)`, `add_view_tab_with_shutdown`, `has_view_tab`, `view_tab_widget`, `set_view_tab_title`, `current_view_key`, `close_view_tab`, `view_tabs` |
 //! | Find/keys | `focus_find`, `find(backwards,from_cursor)`, `handle_key`, `edit("enter"|"tab"|"unindent"|"comment")`, `zoom(step)` |
 //! | Preferences | `apply_settings`, `apply_theme`, `set_syntax_style`, `set_chrome`, `set_font_size`, `set_default_font_size`, `set_font_family`, `set_line_numbers`, `set_highlight_line`, `set_indent`, `set_auto_pair`, `set_md_live_preview`, `set_md_readable_width`, `set_slash_commands`, `set_selection_toolbar` |
@@ -41,6 +42,7 @@
 //! offset ranges for the core theme kinds. Syntax data loads lazily in workers.
 //! [`gutter::ViewChrome`] uses cached digit layouts and only visits visible lines.
 //! It owns bounded bracket scans and caret tags, with no recurring idle timer.
+mod disk;
 mod file;
 pub mod gutter;
 pub mod highlight;

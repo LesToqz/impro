@@ -159,7 +159,8 @@ pub fn tag(t: &EditorTab, offset: i32) -> Option<String> {
         .map(|s| s.to_string())
 }
 pub fn set_path_time(path: &Path, mtime: std::time::SystemTime) {
-    let file = std::fs::File::open(path).unwrap();
+    // Windows sets times only through a handle for writing.
+    let file = std::fs::File::options().write(true).open(path).unwrap();
     file.set_times(std::fs::FileTimes::new().set_modified(mtime))
         .unwrap();
 }

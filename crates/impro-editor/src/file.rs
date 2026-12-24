@@ -177,6 +177,56 @@ pub fn unindent(line: &str, width: usize) -> &str {
             .unwrap_or(line)
     }
 }
+/// One more indent for a line; an empty line stays empty.
+pub fn indent(line: &str, unit: &str) -> String {
+    if line.is_empty() {
+        String::new()
+    } else {
+        format!("{unit}{line}")
+    }
+}
+/// Where the character offset `mark` of `old` belongs once its lines are those of `new`, which
+/// differ at their starts only: with the text it stood at, or still at the start of its line.
+pub fn follow_lines(old: &str, new: &str, mark: usize) -> usize {
+    let (mut before, mut after) = (0, 0);
+    for (old, new) in old.split('\n').zip(new.split('\n')) {
+        let (was, is) = (old.chars().count(), new.chars().count());
+        if mark <= before + was {
+            let column = mark - before;
+            return after
+                + if column == 0 {
+                    0
+                } else {
+                    (column + is).saturating_sub(was).min(is)
+                };
+        }
+        before += was + 1;
+        after += is + 1;
+    }
+    mark - before + after
+}
+/// Where two texts differ: the start and end of that part in `old`, in characters, and what
+/// stands there in `new`.
+pub fn difference<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
+    let same = |(a, b): &(char, char)| a == b;
+    let bytes = |(c, _): (char, char)| c.len_utf8();
+    let head: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(same)
+        .map(bytes)
+        .sum();
+    let tail: usize = old[head..]
+        .chars()
+        .rev()
+        .zip(new[head..].chars().rev())
+        .take_while(same)
+        .map(bytes)
+        .sum();
+    let start = old[..head].chars().count();
+    let length = old[head..old.len() - tail].chars().count();
+    (start, start + length, &new[head..new.len() - tail])
+}
 pub fn toggle_comments(text: &str) -> String {
     let populated: Vec<_> = text.split('\n').filter(|s| !s.trim().is_empty()).collect();
     let uncomment =
@@ -200,6 +250,49 @@ pub fn toggle_comments(text: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::{difference, follow_lines, indent, toggle_comments, unindent};
+    #[test]
+    fn difference_is_the_smallest_replaced_part() {
+        for (old, new, expected) in [
+            ("same", "same", (4, 4, "")),
+            ("", "new", (0, 0, "new")),
+            ("old", "", (0, 3, "")),
+            ("one two three", "one 2 three", (4, 7, "2")),
+            ("aa", "aaa", (2, 2, "a")),
+            ("aaa", "aa", (2, 3, "")),
+            ("\u{e9}\u{1f600}x", "\u{e9}\u{1f601}x", (1, 2, "\u{1f601}")),
+        ] {
+            assert_eq!(difference(old, new), expected, "{old} -> {new}");
+        }
+    }
+    #[test]
+    fn indent_and_unindent_are_opposites_and_leave_empty_lines_alone() {
+        for unit in ["    ", "\t"] {
+            for line in ["", "x", "  x", "\tx"] {
+                assert_eq!(unindent(&indent(line, unit), 4), line);
+            }
+        }
+        assert_eq!(indent("", "    "), "");
+    }
+    #[test]
+    fn marks_follow_their_text_when_line_starts_change() {
+        let (old, new) = ("one\n\n  tw\u{f6}\n", "    one\n\n      tw\u{f6}\n");
+        // Line starts stay line starts; everything else moves with its character.
+        for (mark, moved) in [(0, 0), (1, 5), (3, 7), (4, 8), (5, 9), (7, 15), (10, 18)] {
+            assert_eq!(follow_lines(old, new, mark), moved, "{mark}");
+        }
+        for (mark, moved) in [(0, 0), (5, 1), (7, 3), (8, 4), (9, 5), (15, 7), (18, 10)] {
+            assert_eq!(follow_lines(new, old, mark), moved, "{mark}");
+        }
+        // A mark behind the changed lines keeps its distance to them.
+        assert_eq!(follow_lines("a", "  a", 2), 4);
+        let commented = toggle_comments("a\nb");
+        assert_eq!(follow_lines("a\nb", &commented, 3), commented.len());
+    }
 }
 
 #[cfg(test)]

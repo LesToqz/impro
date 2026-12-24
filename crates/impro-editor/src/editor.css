@@ -67,6 +67,8 @@ tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
 .impro-empty { color: {ui['muted']}; font-size: 16px; padding: 12px; }
 .impro-find-bar > revealer > box { background: {ui['sidebar_bg']}; border-top: 1px solid {ui['border']};
     border-bottom: 0; box-shadow: none; padding: 8px; }
+.impro-disk-notice { background: {ui['sidebar_bg']}; border-top: 1px solid {ui['border']};
+    padding: 8px; font-size: 13px; }
 .impro-status { background: {ui['sidebar_bg']}; color: {ui['muted']}; font-size: 12px;
     font-feature-settings: "tnum"; padding: 4px; border-top: 1px solid {ui['border']};
     border-left: 1px solid {ui['border']}; }

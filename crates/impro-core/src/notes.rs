@@ -29,7 +29,11 @@ pub fn note_filename(name: &str) -> Result<String, NoteNameError> {
     if name.contains(['/', '\0']) || [".", ".."].contains(&name) {
         return Err(FsOpError::Invalid("Note names cannot contain '/'.".into()));
     }
-    Ok(format!("{name}.md"))
+    let file = format!("{name}.md");
+    if let Some(problem) = crate::platform::name_problem(&file) {
+        return Err(FsOpError::Invalid(problem));
+    }
+    Ok(file)
 }
 pub fn note_path(root: impl AsRef<Path>, name: &str) -> Result<PathBuf, NoteNameError> {
     let name = note_filename(name)?;

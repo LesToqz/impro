@@ -234,7 +234,7 @@ fn graph_and_commit_use_the_real_windows_engine() {
     );
     let opened_file = Rc::new(Cell::new(false));
     let out = opened_file.clone();
-    let expected = repo.path.join("sample.txt").canonicalize().unwrap();
+    let expected = impro_core::platform::canonicalize(repo.path.join("sample.txt")).unwrap();
     commit.connect_open_file(move |path, line| {
         assert_eq!(path, expected);
         assert_eq!(line, 2);

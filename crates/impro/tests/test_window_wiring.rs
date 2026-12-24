@@ -123,6 +123,27 @@ fn test_titlebar_toggles_explorer_and_bottom_dock_and_stay_synced() {
     });
 }
 #[test]
+fn test_files_other_programs_change_load_again_without_and_with_focus() {
+    run(|| {
+        let h = Harness::new();
+        let path = h.write("main.rs", "fn main() {}\n");
+        let other = h.open("other.rs", "// other\n");
+        let tab = h.open("main.rs", "fn main() {}\n");
+        // As many editors and formatters do: a new file takes the place of the old one. The
+        // window has not lost the focus, so only the explorer's watcher can tell.
+        let new = h.write("main.rs.tmp", "fn main() { run() }\n");
+        std::fs::rename(new, &path).unwrap();
+        poll(|| tab.text() == "fn main() { run() }\n");
+        assert!(!h.w.editor.has_unsaved());
+        // Files in other tabs follow when the window gets the focus.
+        h.write("other.rs", "// changed, and longer\n");
+        let event = gdk::Event::new(gdk::EventType::FocusChange);
+        h.w.window.emit_by_name::<bool>("focus-in-event", &[&event]);
+        poll(|| other.text() == "// changed, and longer\n");
+        assert!(!h.w.editor.has_unsaved());
+    });
+}
+#[test]
 fn test_note_toolbar_only_on_notes_and_buttons_insert_markdown() {
     run(|| {
         let h = Harness::new();

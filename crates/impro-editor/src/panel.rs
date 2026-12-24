@@ -25,6 +25,8 @@ pub enum Response {
     Discard,
     Cancel,
     Overwrite,
+    /// Take over the version another program wrote.
+    Reload,
 }
 #[derive(Clone, Debug)]
 pub enum Prompt {
@@ -125,6 +127,7 @@ mod imp {
         pub root_revision: Cell<u64>,
         pub dialog: RefCell<Option<DialogHook>>,
         pub last_error: RefCell<Option<String>>,
+        pub(crate) disk: crate::disk::Disk,
     }
     #[glib::object_subclass]
     impl ObjectSubclass for EditorPanel {
@@ -210,6 +213,7 @@ impl EditorPanel {
         let overlay = gtk::Overlay::new();
         overlay.add(&stack);
         self.pack_start(&overlay, true, true, 0);
+        self.pack_start(&self.build_notice(), false, false, 0);
         let search_bar = gtk::SearchBar::new();
         search_bar.style_context().add_class("impro-find-bar");
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
@@ -408,11 +412,15 @@ impl EditorPanel {
                     ("Cancel", Response::Cancel),
                 ],
             ),
-            Prompt::Overwrite(_) => (
-                "Overwrite",
-                "File changed on disk. Overwrite?".into(),
+            Prompt::Overwrite(p) => (
+                "File changed",
+                format!(
+                    "{} was changed by another program.",
+                    p.file_name().unwrap_or_default().to_string_lossy()
+                ),
                 vec![
                     ("Overwrite", Response::Overwrite),
+                    ("Reload", Response::Reload),
                     ("Cancel", Response::Cancel),
                 ],
             ),
@@ -442,8 +450,18 @@ impl EditorPanel {
             dialog.set_secondary_text(Some("Unsaved changes will be lost if you discard them."));
             dialog.set_default_response(gtk::ResponseType::Other(2));
         }
+        if matches!(prompt, Prompt::Overwrite(_)) {
+            dialog.set_secondary_text(Some(
+                "Overwrite saves your text over the other version. Reload shows that version \
+                 instead; Undo brings your text back.",
+            ));
+        }
         for (i, (label, _)) in choices.iter().enumerate() {
             dialog.add_button(label, gtk::ResponseType::Other(i as u16));
+        }
+        if matches!(prompt, Prompt::Overwrite(_)) {
+            // Enter must not throw away the other version. Only existing buttons can be the default.
+            dialog.set_default_response(gtk::ResponseType::Other(2));
         }
         let response = dialog.run();
         unsafe {
@@ -458,7 +476,7 @@ impl EditorPanel {
             Response::Cancel
         }
     }
-    fn error(&self, message: String) {
+    pub(crate) fn error(&self, message: String) {
         self.imp().last_error.replace(Some(message.clone()));
         self.emit_by_name::<()>("error", &[&message]);
     }
@@ -506,15 +524,7 @@ impl EditorPanel {
             }
         }
         if let Some(t) = self.tab_for_path(&path) {
-            if !preview {
-                t.set_preview(false);
-            }
-            let n = self.notebook();
-            n.set_current_page(n.page_num(&t.page));
-            if focus {
-                t.view.grab_focus();
-            }
-            self.announce_current();
+            self.show_open(&t, preview, focus);
             done(Some(t));
             return;
         }
@@ -545,6 +555,11 @@ impl EditorPanel {
                 if !p.imp().closed.get() && p.imp().pending.borrow().contains_key(&key) {
                     match result {
                         Ok((doc, language)) => {
+                            let open = p.tabs().into_iter().find(|t| t.shows(&doc.resolved_path));
+                            if let Some(tab) = open {
+                                p.open_under_other_name(&key, tab);
+                                return glib::ControlFlow::Break;
+                            }
                             let tab = p.insert_document(key.clone(), doc, language);
                             if !tab.loading.get() {
                                 let pending = p.imp().pending.borrow_mut().remove(&key);
@@ -604,6 +619,36 @@ impl EditorPanel {
                 focus,
             },
         );
+    }
+    fn show_open(&self, tab: &Rc<EditorTab>, preview: bool, focus: bool) {
+        if !preview {
+            tab.set_preview(false);
+        }
+        let n = self.notebook();
+        n.set_current_page(n.page_num(&tab.page));
+        if focus {
+            tab.view.grab_focus();
+        }
+        self.announce_current();
+    }
+    /// `path` is a second name (a link, other upper and lower case, ...) of the file in `tab`.
+    /// Two tabs with one file would overwrite each other, so bring the first one forward.
+    fn open_under_other_name(&self, path: &Path, tab: Rc<EditorTab>) {
+        let pending = self.imp().pending.borrow_mut().remove(path);
+        let Some(pending) = pending else {
+            return;
+        };
+        self.show_open(&tab, pending.preview, pending.focus);
+        if tab.loading.get() {
+            // The callbacks expect the whole text: they wait along with those of the tab.
+            if let Some(own) = self.imp().pending.borrow_mut().get_mut(&tab.path()) {
+                own.callbacks.extend(pending.callbacks);
+                return;
+            }
+        }
+        for callback in pending.callbacks {
+            callback((!tab.is_closed()).then(|| tab.clone()));
+        }
     }
     fn insert_document(
         &self,
@@ -737,14 +782,18 @@ impl EditorPanel {
             .shown
             .replace(current.as_ref().map(Rc::downgrade))
             .and_then(|tab| tab.upgrade());
-        if let Some(previous) = previous {
-            if !current.as_ref().is_some_and(|t| Rc::ptr_eq(t, &previous)) {
-                previous.highlighter.set_active(false);
-            }
+        let same = |tab: &Rc<EditorTab>| previous.as_ref().is_some_and(|p| Rc::ptr_eq(p, tab));
+        let came = !current.as_ref().is_some_and(same);
+        if let Some(previous) = previous.filter(|_| came) {
+            previous.highlighter.set_active(false);
         }
         if let Some(tab) = &current {
             tab.highlighter.set_active(!tab.loading.get());
+            if came {
+                self.check_tabs(vec![tab.clone()]);
+            }
         }
+        self.update_notice();
         self.update_tabs();
         self.update_status();
         self.announce_current();
@@ -994,7 +1043,7 @@ impl EditorPanel {
         }
         if tab.buffer.is_modified() || tab.deleted() {
             match self.ask(Prompt::Close(tab.path())) {
-                Response::Cancel | Response::Overwrite => {
+                Response::Cancel | Response::Overwrite | Response::Reload => {
                     done(false);
                     return;
                 }
@@ -1033,6 +1082,10 @@ impl EditorPanel {
     }
     pub fn save_current(&self, done: impl FnOnce(bool) + 'static) {
         if let Some(tab) = self.current_tab() {
+            // Saving a file that another program removed writes it again.
+            if tab.missing.get() {
+                tab.buffer.set_modified(true);
+            }
             self.save_tab(&tab, done);
         } else {
             done(true);
@@ -1083,7 +1136,7 @@ impl EditorPanel {
         let path = tab.path();
         let check = path.clone();
         let expected = tab.mtime.get();
-        let deleted = tab.deleted();
+        let deleted = tab.deleted() || tab.missing.get();
         let weak = self.downgrade();
         let t = Rc::downgrade(tab);
         self.worker(
@@ -1111,13 +1164,16 @@ impl EditorPanel {
                         return;
                     }
                 };
-                if current != Some(expected)
-                    && !(deleted && current.is_none())
-                    && p.ask(Prompt::Overwrite(path.clone())) != Response::Overwrite
-                {
-                    tab.saving.set(false);
-                    done(false);
-                    return;
+                if current != Some(expected) && !(deleted && current.is_none()) {
+                    let answer = p.ask(Prompt::Overwrite(path.clone()));
+                    if answer != Response::Overwrite {
+                        tab.saving.set(false);
+                        if answer == Response::Reload {
+                            p.reload_tab(&tab);
+                        }
+                        done(false);
+                        return;
+                    }
                 }
                 if tab.is_closed() {
                     tab.saving.set(false);
@@ -1126,7 +1182,7 @@ impl EditorPanel {
                 }
                 let text = tab.text();
                 let copy = text.clone();
-                let ending = tab.ending;
+                let ending = tab.ending();
                 let revision = tab.revision.get();
                 let target = tab.path();
                 let write_target = target.clone();
@@ -1144,8 +1200,11 @@ impl EditorPanel {
                             Ok(mtime) => {
                                 if !tab.is_closed() && tab.path() == target {
                                     tab.mtime.set(mtime);
+                                    tab.conflict.set(None);
+                                    tab.missing.set(false);
                                     tab.mark_saved(text, revision);
                                     p.dirty_changed();
+                                    p.update_notice();
                                     p.emit_by_name::<()>("file-saved", &[&signal_path(&target)]);
                                 }
                                 done(true);
@@ -1161,7 +1220,7 @@ impl EditorPanel {
         );
     }
     #[allow(deprecated)]
-    fn worker<T: Send + 'static>(
+    pub(crate) fn worker<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,
         done: impl FnOnce(T) + 'static,
@@ -1215,6 +1274,7 @@ impl EditorPanel {
         let path = file::absolute(path.as_ref());
         for t in self.tabs() {
             if t.path().starts_with(&path) {
+                t.known_at.set(std::time::Instant::now());
                 t.deleted.set(true);
                 t.buffer.set_modified(true);
                 t.update_title();
@@ -1611,6 +1671,9 @@ impl EditorPanel {
                 .state()
                 .intersects(gdk::ModifierType::MOD1_MASK | gdk::ModifierType::SUPER_MASK)
         {
+            if key == k::BackSpace && t.remove_empty_pair() {
+                return true;
+            }
             if let Some(c) = key.to_unicode() {
                 let b = &t.buffer;
                 let cursor = b.iter_at_mark(&b.get_insert().expect("buffer insert mark"));
@@ -1629,6 +1692,16 @@ impl EditorPanel {
                     '"' => Some('"'),
                     _ => None,
                 };
+                let before = {
+                    let mut previous = cursor;
+                    previous.backward_char().then(|| previous.char()).flatten()
+                };
+                // A selection is always wrapped. Rust writes lifetimes with a single quote.
+                let closer = closer.filter(|_| {
+                    selection.is_some()
+                        || wants_partner(c, before, cursor.char())
+                            && !(c == '\'' && t.language() == "Rust")
+                });
                 if let Some(closer) = closer {
                     let start = selection
                         .map(|(a, _)| a.offset())
@@ -1646,6 +1719,7 @@ impl EditorPanel {
                         );
                     } else {
                         b.place_cursor(&b.iter_at_offset(start + 1));
+                        t.remember_pair();
                     }
                     b.end_user_action();
                     return true;
@@ -1683,20 +1757,27 @@ impl EditorPanel {
             return;
         }
         let b = &t.buffer;
-        let cursor = b.iter_at_mark(&b.get_insert().expect("buffer insert mark"));
+        let insert = b.get_insert().expect("buffer insert mark");
+        let bound = b.selection_bound().expect("buffer selection mark");
+        let cursor = b.iter_at_mark(&insert);
         let mut start = cursor;
         start.set_line_offset(0);
+        let width = self.indent_width() as usize;
+        let unit = if self.indent_tabs() {
+            "\t".to_owned()
+        } else {
+            " ".repeat(width)
+        };
         b.begin_user_action();
-        if command == "enter" || command == "tab" {
+        // Tab moves selected lines to the right. It never replaces them.
+        if command == "enter" || command == "tab" && !b.has_selection() {
             let content = if command == "enter" {
                 format!(
                     "\n{}",
                     file::leading_whitespace(&b.text(&start, &cursor, true).unwrap_or_default())
                 )
-            } else if self.indent_tabs() {
-                "\t".into()
             } else {
-                " ".repeat(self.indent_width() as usize)
+                unit
             };
             b.delete_selection(true, true);
             b.insert_at_cursor(&content);
@@ -1719,13 +1800,27 @@ impl EditorPanel {
             } else {
                 content
                     .split('\n')
-                    .map(|s| file::unindent(s, self.indent_width() as usize))
+                    .map(|line| {
+                        if command == "tab" {
+                            file::indent(line, &unit)
+                        } else {
+                            file::unindent(line, width).to_owned()
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("\n")
             };
-            let offset = start.offset();
-            b.delete(&mut start, &mut end);
-            b.insert(&mut b.iter_at_offset(offset), &replacement);
+            if replacement != content {
+                let offset = start.offset();
+                // The selection stays on its text, so the command can be repeated.
+                let marks = [&insert, &bound].map(|mark| {
+                    let mark = (b.iter_at_mark(mark).offset() - offset).max(0) as usize;
+                    offset + file::follow_lines(&content, &replacement, mark) as i32
+                });
+                b.delete(&mut start, &mut end);
+                b.insert(&mut b.iter_at_offset(offset), &replacement);
+                b.select_range(&b.iter_at_offset(marks[0]), &b.iter_at_offset(marks[1]));
+            }
         }
         b.end_user_action();
     }
@@ -1733,6 +1828,7 @@ impl EditorPanel {
         if self.imp().closed.replace(true) {
             return;
         }
+        self.stop_disk();
         let pending = std::mem::take(&mut *self.imp().pending.borrow_mut());
         for (_, p) in pending {
             p.cancel.store(true, Ordering::Relaxed);
@@ -1752,6 +1848,15 @@ impl EditorPanel {
             t.destroy();
         }
     }
+}
+/// Whether an opening quote or bracket typed between `before` and `after` gets its partner. In
+/// front of a word the partner would be in the way (`()word`), and a quote behind a letter is an
+/// apostrophe (`don't`) or ends a string, as the third one of `"""` belongs to the two before.
+fn wants_partner(c: char, before: Option<char>, after: Option<char>) -> bool {
+    let room = after.is_none_or(|a| a.is_whitespace() || ")]}>,;:.=".contains(a));
+    let quote = matches!(c, '\'' | '"');
+    room && !(quote
+        && before.is_some_and(|b| b == c || matches!(b, '_' | '\\') || b.is_alphanumeric()))
 }
 fn signal_path(path: &Path) -> String {
     path.to_str()

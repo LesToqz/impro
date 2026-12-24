@@ -799,6 +799,8 @@ impl Inner {
                     .canonicalize()
                     .ok()
                     .filter(|p| p.starts_with(&r) && p.is_file())
+                    // The spelling the explorer uses, so that an open file is found again.
+                    .map(|p| impro_core::platform::simplified(&p))
             });
             let _ = tx.send(result);
         });

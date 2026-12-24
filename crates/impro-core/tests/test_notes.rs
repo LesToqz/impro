@@ -66,6 +66,17 @@ fn test_invalid_names_are_refused() {
         assert!(note_filename(n).is_err(), "{n}");
     }
 }
+#[cfg(windows)]
+#[test]
+fn test_note_names_windows_cannot_store_leave_nothing_behind() {
+    let root = tempfile::tempdir().unwrap();
+    for name in ["Meeting: Monday", r"a\b", "Why?", "con", "nul.md"] {
+        let error = create_note(root.path(), name).unwrap_err().to_string();
+        assert!(error.contains("name"), "{name}: {error}");
+    }
+    assert!(!notes_dir(root.path()).exists());
+    assert_eq!(note_filename("Version 1.0.").unwrap(), "Version 1.0..md");
+}
 #[test]
 fn test_folder_created_lazily_on_first_note() {
     let root = tempfile::tempdir().unwrap();

@@ -191,15 +191,7 @@ fn simplify_verbatim(text: &str) -> Option<String> {
         .split('\\')
         .filter(|part| !part.is_empty())
         .all(|part| {
-            let stem = part.split('.').next().unwrap_or(part).trim_end();
-            let upper = stem.to_ascii_uppercase();
-            let device = matches!(
-                upper.as_str(),
-                "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
-            ) || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-                && upper.len() == 4
-                && matches!(upper.as_bytes()[3], b'1'..=b'9'));
-            !device
+            !is_device_name(part)
                 && part != "."
                 && part != ".."
                 && !part.ends_with('.')
@@ -209,6 +201,48 @@ fn simplify_verbatim(text: &str) -> Option<String> {
                     .any(|c| c < ' ' || matches!(c, '<' | '>' | ':' | '"' | '/' | '|' | '?' | '*'))
         });
     safe.then_some(plain)
+}
+
+/// Names Windows keeps for devices, in any case and with any ending (`CON`, `nul.txt`, `COM1`).
+fn is_device_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+        && upper.len() == 4
+        && matches!(upper.as_bytes()[3], b'1'..=b'9'))
+}
+
+/// Why this system cannot keep a file under `name`, in words for the user, else `None`.
+pub(crate) fn name_problem(name: &str) -> Option<String> {
+    if cfg!(windows) {
+        windows_name_problem(name)
+    } else {
+        None
+    }
+}
+
+/// [`name_problem`] on Windows.
+///
+/// Windows itself refuses only some of these. `a:b` makes an empty file `a` with a hidden part,
+/// `..\a` lands in the folder above, and `a.` turns into `a`. Pure, so every host can test it.
+fn windows_name_problem(name: &str) -> Option<String> {
+    const REFUSED: &str = r#"\ / : * ? " < > |"#;
+    if let Some(c) = name.chars().find(|c| *c != ' ' && REFUSED.contains(*c)) {
+        return Some(format!(
+            "A name cannot contain '{c}'. Windows does not allow {REFUSED} in names."
+        ));
+    }
+    if name.chars().any(|c| c < ' ') {
+        return Some("A name cannot contain control characters.".into());
+    }
+    if name.ends_with(['.', ' ']) {
+        return Some("A name cannot end with a dot or a space.".into());
+    }
+    is_device_name(name)
+        .then(|| format!("Windows keeps the name '{name}' for a device. Choose another one."))
 }
 
 #[cfg(test)]
@@ -353,6 +387,43 @@ mod tests {
         assert!(simplify_verbatim(r"\\?\C:\a\com10").is_some());
         assert!(simplify_verbatim(r"\\?\C:\a\console").is_some());
         assert!(simplify_verbatim(r"\\?\C:\a\.git").is_some());
+    }
+
+    #[test]
+    fn names_windows_cannot_keep_are_explained() {
+        for name in [
+            "a.txt",
+            ".git",
+            "a b",
+            "\u{3bb}.py",
+            "com10",
+            "console.log",
+            "a.b.c",
+            "-",
+            "a'b",
+        ] {
+            assert_eq!(windows_name_problem(name), None, "{name}");
+        }
+        for (name, reason) in [
+            ("Meeting: Monday.md", "':'"),
+            (r"..\escaped.txt", r"'\'"),
+            ("a/b", "'/'"),
+            ("what?.txt", "'?'"),
+            ("a*b", "'*'"),
+            ("\"a\"", "'\"'"),
+            ("<a>", "'<'"),
+            ("a|b", "'|'"),
+            ("a\tb", "control"),
+            ("dotted.", "end with a dot"),
+            ("..", "end with a dot"),
+            ("spaced ", "end with a dot or a space"),
+            ("con", "'con' for a device"),
+            ("NUL.txt", "'NUL.txt' for a device"),
+            ("Lpt1.md", "for a device"),
+        ] {
+            let problem = windows_name_problem(name).unwrap_or_default();
+            assert!(problem.contains(reason), "{name}: {problem}");
+        }
     }
 
     #[test]
