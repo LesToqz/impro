@@ -218,6 +218,79 @@ fn test_home_left_selection_copy_click_and_undo_clamp() {
 }
 
 #[test]
+fn test_selecting_whole_lines_includes_their_hidden_characters() {
+    run(|| {
+        let fx = Fx::new();
+        let clipboard = gtk::Clipboard::default(&gdk::Display::default().unwrap()).unwrap();
+        for text in [
+            "# Title\n\nText\n",
+            "# Title",
+            "- one\n- two",
+            "> quote\n",
+            "```rust\nfn a() {}\n```\n\nText",
+            "Text\n\n```\ncode\n```",
+        ] {
+            fx.reset(text, Some(4));
+            fx.tab.view.emit_by_name::<()>("select-all", &[&true]);
+            fx.ready();
+            assert_eq!(selected(&fx), text);
+            fx.key(k::c, ctrl());
+            assert_eq!(clipboard.wait_for_text().unwrap(), text);
+            fx.press(k::Delete);
+            assert_eq!(fx.text(), "", "{text}");
+            fx.key(k::z, ctrl());
+            assert_eq!(fx.text(), text);
+        }
+        let select = |caret: i32, other: i32| {
+            let b = &fx.tab.buffer;
+            b.select_range(&b.iter_at_offset(caret), &b.iter_at_offset(other));
+            fx.ready();
+        };
+        // Inside one line they stay: with new words the line is still a heading.
+        fx.reset("# Title\n\nText", None);
+        select(0, 7);
+        assert_eq!(selected(&fx), "Title");
+        // A line with its line break goes as a whole.
+        select(0, 9);
+        fx.press(k::Delete);
+        assert_eq!(fx.text(), "Text");
+        // Text up to the start of a list item leaves the item alone.
+        fx.reset("one\n- two", None);
+        select(4, 0);
+        fx.press(k::Delete);
+        assert_eq!(fx.text(), "- two");
+    });
+}
+
+#[test]
+fn test_tab_never_removes_a_selection() {
+    run(|| {
+        let fx = Fx::new();
+        for (text, expected) in [
+            ("One\nTwo", "One\nTwo"),
+            ("# Title\n\nText", "# Title\n\nText"),
+            ("Text\n- one\n- two\n", "Text\n    - one\n    - two\n"),
+        ] {
+            fx.reset(text, None);
+            fx.tab.view.emit_by_name::<()>("select-all", &[&true]);
+            fx.ready();
+            fx.press(k::Tab);
+            assert_eq!(fx.text(), expected);
+            assert!(fx.tab.buffer.has_selection(), "{text}");
+        }
+        // The lines of a code block move as in a source file.
+        fx.reset("```\na\n\nb\n```\n", Some(4));
+        let b = &fx.tab.buffer;
+        b.select_range(&b.iter_at_offset(4), &b.iter_at_offset(8));
+        fx.ready();
+        fx.press(k::Tab);
+        assert_eq!(fx.text(), "```\n    a\n\n    b\n```\n");
+        fx.press(k::ISO_Left_Tab);
+        assert_eq!(fx.text(), "```\na\n\nb\n```\n");
+    });
+}
+
+#[test]
 fn test_list_keys_children_renumber_and_one_step_undo() {
     run(|| {
         let fx = Fx::new();

@@ -94,6 +94,9 @@ struct Widgets {
     cells: [gtk::CellRendererText; 2],
 }
 
+/// Space kept for line numbers, so that most searches need no second layout.
+const MIN_DIGITS: usize = 2;
+
 mod imp {
     use super::*;
 
@@ -116,6 +119,8 @@ mod imp {
         pub(super) render_source: RefCell<Option<glib::SourceId>>,
         pub(super) has_names_group: Cell<bool>,
         pub(super) focus_first: Cell<bool>,
+        /// Digits of the longest line number shown, which set the width of that column.
+        pub(super) digits: Cell<usize>,
     }
 
     #[glib::object_subclass]
@@ -273,6 +278,7 @@ impl SearchPanel {
         let number = gtk::CellRendererText::new();
         number.set_xalign(1.0);
         number.set_ypad(2);
+        number.set_xpad(2);
         util::pack(&column, &number, false);
         util::attribute(&column, &number, "markup", 1);
         let label = gtk::CellRendererText::new();
@@ -516,12 +522,30 @@ impl SearchPanel {
         description.set_size((size * f64::from(pango::SCALE)) as i32);
         let metrics = context.metrics(Some(&description), None);
         let height = f64::from(metrics.ascent() + metrics.descent()) / f64::from(pango::SCALE);
-        for cell in &w.cells {
+        // Rows of one height are not measured one by one, so the numbers need a width of their own.
+        let digits = "0".repeat(self.imp().digits.get().max(MIN_DIGITS));
+        let layout = w.tree.create_pango_layout(Some(&digits));
+        layout.set_font_description(Some(&description));
+        let number = layout.pixel_size().0 + 2 * w.cells[0].padding().0;
+        for (cell, width) in w.cells.iter().zip([number, -1]) {
             cell.set_size_points(size);
-            cell.set_fixed_size(-1, 20.max(((height + 0.999) as i32) + 4));
+            cell.set_fixed_size(width, 20.max(((height + 0.999) as i32) + 4));
         }
         w.tree.columns_autosize();
         w.tree.queue_resize();
+    }
+
+    fn clear_rows(&self) {
+        self.w().store.clear();
+        self.fit_numbers(0);
+    }
+
+    /// Make the number column wide enough for so many digits.
+    fn fit_numbers(&self, digits: usize) {
+        let digits = digits.max(MIN_DIGITS);
+        if self.imp().digits.replace(digits) != digits {
+            self.set_font_size(self.font_size());
+        }
     }
 
     /// Show or hide the search row (the entry and its toggles).
@@ -608,7 +632,7 @@ impl SearchPanel {
         *imp.results.borrow_mut() = SearchResults::default();
         imp.queue.borrow_mut().clear();
         imp.has_names_group.set(false);
-        self.w().store.clear();
+        self.clear_rows();
         self.set_summary("No results");
     }
 
@@ -627,7 +651,7 @@ impl SearchPanel {
         *imp.results.borrow_mut() = SearchResults::default();
         imp.queue.borrow_mut().clear();
         imp.has_names_group.set(false);
-        self.w().store.clear();
+        self.clear_rows();
         self.set_summary(&error.0);
         imp.searching.set(false);
     }
@@ -736,7 +760,7 @@ impl SearchPanel {
         if batch.reset {
             imp.queue.borrow_mut().clear();
             imp.has_names_group.set(false);
-            self.w().store.clear();
+            self.clear_rows();
             imp.results.borrow_mut().groups.clear();
             imp.results.borrow_mut().file_names.clear();
         }
@@ -790,7 +814,7 @@ impl SearchPanel {
         }
         drop(queue);
         imp.has_names_group.set(false);
-        self.w().store.clear();
+        self.clear_rows();
         self.render_step();
     }
 
@@ -929,6 +953,8 @@ impl SearchPanel {
             }
             let m = &matches[next];
             next += 1;
+            let digits = (m.line + 1).to_string().len();
+            self.fit_numbers(digits.max(self.imp().digits.get()));
             let preview = &m.line_text;
             let length = preview.chars().count();
             let start = m.column.saturating_sub(m.preview_offset);
@@ -1053,8 +1079,14 @@ impl SearchPanel {
             format!("Showing the first {} results", results.total_matches)
         } else if results.total_matches > 0 {
             format!(
-                "{} results in {} files",
-                results.total_matches, results.total_files
+                "{} results in {} files{}",
+                results.total_matches,
+                results.total_files,
+                if imp.searching.get() {
+                    ", searching…"
+                } else {
+                    ""
+                }
             )
         } else if !results.file_names.is_empty() {
             format!("{} file name results", results.file_names.len())

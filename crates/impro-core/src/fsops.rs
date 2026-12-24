@@ -26,6 +26,9 @@ impl std::fmt::Display for FsOpError {
 }
 impl std::error::Error for FsOpError {}
 pub fn validate_name(name: &str) -> Result<(), FsOpError> {
+    if let Some(problem) = crate::platform::name_problem(name) {
+        return Err(FsOpError::Invalid(problem));
+    }
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
         return Err(FsOpError::Invalid(
             "Invalid name: enter a name without '/' or NUL; '.' and '..' are not allowed.".into(),

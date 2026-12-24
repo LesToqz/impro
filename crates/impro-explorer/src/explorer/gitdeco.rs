@@ -271,6 +271,7 @@ impl ExplorerPanel {
                 if hit {
                     if let Some(panel) = weak.upgrade() {
                         panel.refresh_git();
+                        panel.emit_by_name::<()>("current-file-touched", &[]);
                     }
                 }
             });

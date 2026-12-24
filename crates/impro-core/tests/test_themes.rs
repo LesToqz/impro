@@ -116,3 +116,16 @@ fn test_contrast_helpers() {
     assert_eq!(mix_color("#000000", "#ffffff", 0.5), "#808080");
     assert!(contrast(&legible("#444444", "#333333", 7.0), "#333333") >= 7.0);
 }
+#[test]
+fn test_terminal_text_is_visible_in_light_themes() {
+    // PowerShell writes arguments and numbers in the "white" colours.
+    for t in themes().iter().filter(|t| !t.dark) {
+        for (i, c) in t.terminal.ansi.iter().enumerate() {
+            assert!(
+                contrast(c, &t.terminal.background) >= 2.5,
+                "{} {i} {c}",
+                t.id
+            );
+        }
+    }
+}

@@ -94,6 +94,8 @@ preview replaces that tab until you edit the file, double-click its tab or doubl
 file in the tree, which opens it for editing.
 The explorer supports searching (see Search in Files), creating
 files/folders, renaming, deleting and refreshing. Renames retarget open files; deletions mark affected tabs deleted.
+On Windows, names with `\ / : * ? " < > |`, names that end with a dot or a space, and device
+names such as `con` are refused, with the reason. The same goes for notes.
 File → Open Folder changes the explorer root and the directory for new shells;
 existing shells keep their directories. Deletion is permanent by default; Settings →
 File explorer can move deleted items to the system trash instead.
@@ -108,6 +110,17 @@ undo/redo, indentation, line comments and zoom via Ctrl+Plus/Minus or Ctrl+wheel
 Ctrl+0 resets to the editor text size chosen in Settings (11 pt by default).
 Ctrl+F opens the in-file find bar (case-insensitive, Enter finds the next match).
 Unsaved files prompt on close/quit.
+Tab and Shift+Tab move the selected lines to the right and left and keep them selected.
+An opening quote or bracket gets its closing partner where there is room for it, so not in
+front of a word and not for an apostrophe. Backspace between the two removes both.
+
+**Files that other programs change:** impro compares open files with the disk when its window
+gets the focus, when you switch to a tab, at the first edit, and when something changes the
+file on screen, such as a command in the terminal. A file without unsaved changes shows the
+new text at once, and Undo goes back to the old one. A file with unsaved changes keeps them,
+and a bar below the editor offers **Reload** (show the version on disk) and **Keep mine**.
+A file that another program removed is marked "(deleted)"; saving it writes it again.
+
 The tab strip follows Zed's: tabs as wide as their title on a 32 px bar, the active tab in
 the editor colour and open towards the text, edges between the tabs, muted titles on the
 inactive ones, a dot before the title while a file has unsaved changes, and a close button
@@ -235,7 +248,8 @@ from the box to the results.
   binary files (a NUL byte in the first 8 KB), undecodable files and symlinks are
   skipped. Previews of very long lines are cut to 200 characters around the match.
 - **Ignored folders:** `.git .hg .svn __pycache__ node_modules .venv venv .mypy_cache
-  .pytest_cache .tox .idea .ceo`. Other hidden files are searched.
+  .pytest_cache .tox .idea .ceo`. In a Git repository, everything that `.gitignore` names is
+  skipped as well (build output, for example). Other hidden files are searched.
 - Results follow File → Open Folder, and are re-run after refresh, rename, delete
   and create, so they never point at files that are gone. While the box or results
   have focus, the explorer's F2 / Delete / F5 / Ctrl+Shift+N do nothing to the tree.
@@ -247,7 +261,7 @@ Both open as a box near the top of the window (no dimming; click outside or pres
 matching (matched letters are bold); **Up/Down** move, **Enter** chooses.
 
 - **Quick Switcher** — **Ctrl+P** or **Ctrl+O** (File → Quick Switcher…). Lists the
-  files of the open folder (the Search in Files ignored folders are skipped; hidden
+  files of the open folder (what Search in Files ignores is skipped here too; hidden
   files follow *Show hidden files*; at most 20,000 files). With an empty query the
   recently active and open files come first. Enter opens the file in the editor.
 - **Command Palette** — **Ctrl+Shift+P** (View → Command Palette…). Every File and

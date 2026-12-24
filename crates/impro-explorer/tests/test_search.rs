@@ -416,6 +416,53 @@ fn test_quick_switcher_listing_skips_excluded_and_hidden() {
     assert_eq!(list_project_files(f.root(), true, 2).len(), 2);
 }
 
+#[test]
+fn test_files_that_git_ignores_are_left_out() {
+    let f = Files::new();
+    for name in [
+        "app/target/a.txt",
+        "app/src/a.txt",
+        "app/src/a.log",
+        "app/src/keep.log",
+        "app/private.txt",
+        "app/vendor/lib/b.txt",
+        "app/vendor/lib/target/c.txt",
+        "app/vendor/lib/d.log",
+    ] {
+        f.write(name, "needle");
+    }
+    f.write("app/.gitignore", "/target/\n*.log\n");
+    f.write("app/src/.gitignore", "!keep.log\n");
+    let both = |root: &Path| -> Vec<String> {
+        let names = |paths: Vec<PathBuf>| -> Vec<String> {
+            let mut names: Vec<_> = paths
+                .iter()
+                .map(|p| relative_to(p, f.root()).replace('\\', "/"))
+                .filter(|p| !p.ends_with(".gitignore"))
+                .collect();
+            names.sort();
+            names
+        };
+        let found = names(iter_project_files(root).collect());
+        assert_eq!(found, names(list_project_files(root, false, 100)));
+        found
+    };
+    // Outside a repository the file means nothing.
+    assert_eq!(both(f.root()).len(), 8);
+    f.write("app/.git/info/exclude", "private.txt\n");
+    let rest = ["app/src/a.txt", "app/src/keep.log"];
+    let vendor = ["app/vendor/lib/b.txt", "app/vendor/lib/target/c.txt"];
+    assert_eq!(both(f.root()), [&rest[..], &vendor[..]].concat());
+    // The rules of the folders above count as well.
+    assert_eq!(both(&f.root().join("app/src")), rest);
+    // A repository inside another one has only its own rules.
+    f.write("app/vendor/lib/.git/HEAD", "");
+    assert_eq!(
+        both(&f.root().join("app/vendor")),
+        [vendor[0], "app/vendor/lib/d.log", vendor[1]]
+    );
+}
+
 // ---------------------------------------------------------------------------------------
 // SearchPanel (GTK) -----------------------------------------------------------------------
 
@@ -893,6 +940,7 @@ fn test_narrow_result_keeps_late_match_near_start_and_ellipsizes_tail() {
         // The navigator reserves a 12 px inset on either side.
         let t = tree.clone();
         pump_until("tree width", move || t.allocated_width() == 260 - 24);
+        pump(60); // The rows of the last batch get their layout.
         let scroll = tree
             .parent()
             .unwrap()
@@ -1009,6 +1057,7 @@ fn test_result_rows_share_geometry_and_full_width_tint_in_both_themes() {
         window.set_focus_visible(false);
         let t = tree.clone();
         pump_until("tree allocated", move || t.allocated_width() > 1);
+        pump(60); // The rows of the last batch get their layout.
         for name in ["impro-dark", "impro-light"] {
             let theme = themes::get_theme(Some(name));
             impro_ui::apply_theme(theme, None, None, None).unwrap();
@@ -1262,5 +1311,36 @@ fn test_snapshot_delivery_yields_before_applying_rows() {
         unsafe {
             panel.destroy();
         }
+    });
+}
+
+#[test]
+fn test_line_numbers_are_never_cut_off() {
+    run(|| {
+        let f = setup();
+        let mut text = "straw\n".to_owned();
+        text.push_str(&"-\n".repeat(1200));
+        text.push_str("straw\n");
+        f.files.write("long.txt", &text);
+        f.panel.search_now(Some("straw"));
+        wait_scan(&f.panel);
+        let panel = f.panel.clone();
+        pump_until("rows", move || {
+            row_count(&panel) > 0 && panel.store().iter_from_string("0:1").is_some()
+        });
+        pump(50);
+        let tree = f.panel.tree();
+        let column = tree.column(0).unwrap();
+        let [number, _] = f.panel.cells();
+        let (_, width) = column.cell_get_position(&number).unwrap();
+        let layout = tree.create_pango_layout(Some("1202"));
+        let mut font = tree.pango_context().font_description().unwrap();
+        font.set_size((f.panel.font_size() * f64::from(pango::SCALE)) as i32);
+        layout.set_font_description(Some(&font));
+        assert!(width >= layout.pixel_size().0, "{width}");
+        f.panel.search_now(Some("needle"));
+        wait_scan(&f.panel);
+        pump(50);
+        assert!(number.fixed_size().0 < width);
     });
 }

@@ -11,6 +11,42 @@ fn test_validate_name() {
         assert!(validate_name(n).is_err());
     }
 }
+/// Names Windows would store under another name or in another folder are refused before
+/// anything is created.
+#[cfg(windows)]
+#[test]
+fn test_names_windows_cannot_store_create_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let project = create_folder(d.path(), "project").unwrap();
+    let kept = create_file(&project, "kept.txt").unwrap();
+    for name in [
+        r"..\escaped.txt",
+        r"sub\file.txt",
+        "bad:name.txt",
+        "C:drive.txt",
+        "dotted.",
+        "spaced ",
+        "what?.txt",
+        "nul",
+        "com1.txt",
+    ] {
+        for result in [
+            create_file(&project, name),
+            create_folder(&project, name),
+            rename(&kept, name),
+        ] {
+            assert!(matches!(result, Err(FsOpError::Invalid(_))), "{name}");
+        }
+    }
+    let names = |dir: &Path| -> Vec<_> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    };
+    assert_eq!(names(d.path()), ["project"]);
+    assert_eq!(names(&project), ["kept.txt"]);
+}
 #[test]
 fn test_create_file_and_folder() {
     let d = tempfile::tempdir().unwrap();

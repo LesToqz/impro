@@ -22,7 +22,9 @@ impl Inner {
         }
     }
 
-    /// Keep the caret out of hidden prefixes, fences and divider text.
+    /// Keep the caret out of hidden prefixes, fences and divider text. A selection may still end
+    /// at the edge of a line or code block when it covers all or nothing of it: hidden characters
+    /// go with their text, else Ctrl+A and Delete would leave the `# ` of the first line behind.
     pub(super) fn clamp_cursor(&self) {
         if !self.enabled.get()
             || !self.view.is_editable()
@@ -32,6 +34,12 @@ impl Inner {
             return;
         }
         let offset = self.caret();
+        let other = self.offset_of(&self.bound_mark);
+        // The selection ends at an edge of `[a, b)` and covers all or nothing of it.
+        let edge = |a: i32, b: i32| {
+            other != offset
+                && (offset == a && (other < a || other >= b) || offset == b && other <= a)
+        };
         let mut first = self.iter(offset);
         first.set_line_offset(0);
         let mut last = first;
@@ -55,6 +63,7 @@ impl Inner {
         };
         let rebuilding = self.idle.borrow().is_some();
         match &block {
+            Some((Kind::Codeblock, _, _, a, b)) if edge(*a, *b) => {}
             Some((Kind::Codeblock, closed, text, a, b)) if !rebuilding => {
                 let opening = a + text.split('\n').next().unwrap_or("").chars().count() as i32 + 1;
                 let last_line = text.split_inclusive('\n').next_back().unwrap_or("");
@@ -86,7 +95,9 @@ impl Inner {
                 let start = first.offset();
                 let end = last.offset();
                 if let Some(prefix) = blockedit::prefix(&line) {
-                    if offset < start + prefix.end as i32 {
+                    // With its line break, unless the line is the whole note.
+                    let next = end + i32::from(start > 0 || end < self.char_count());
+                    if offset < start + prefix.end as i32 && !edge(start, next) {
                         target = start + prefix.end as i32;
                     }
                 } else if mdview::_RULE.is_match(&line) && start < offset && offset < end {

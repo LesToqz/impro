@@ -17,6 +17,7 @@ atk = "~0.18.2"
 impro-core.workspace = true
 impro-ui.workspace = true
 impro-chrome = { path = "../impro-chrome" }
+ignore = "0.4"
 
 [dev-dependencies]
 tempfile.workspace = true

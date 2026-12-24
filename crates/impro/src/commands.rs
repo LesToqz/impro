@@ -3,6 +3,9 @@ use gtk::prelude::*;
 use impro_chrome::{Command, CommandPalette, Prompt, PromptItem, QuickSwitcher};
 use std::path::PathBuf;
 
+/// The longest list the quick switcher takes.
+const SWITCHER_FILES: usize = 20_000;
+
 /// Human-readable accelerator text shared by the palette and Hotkeys page.
 pub fn accel_text(accelerator: &str) -> String {
     let (key, modifiers) = gtk::accelerator_parse(accelerator);
@@ -541,11 +544,14 @@ impl MainWindow {
             self.overlay.show_prompt(&switcher);
             let root = self.root();
             let show_hidden = self.values()["show_hidden"] == true;
+            switcher.set_empty_text("Looking for files…");
             let epoch = self.switcher_epoch.get() + 1;
             self.switcher_epoch.set(epoch);
             let weak = self.weak();
             self.worker(
-                move || impro_explorer::search::list_project_files(&root, show_hidden, 20000),
+                move || {
+                    impro_explorer::search::list_project_files(&root, show_hidden, SWITCHER_FILES)
+                },
                 move |files| {
                     if let Some(this) = weak.upgrade().map(Self) {
                         if this.switcher_epoch.get() != epoch {
@@ -559,6 +565,11 @@ impl MainWindow {
                             }
                         }
                         if let Some(switcher) = this.quick_switcher() {
+                            switcher.set_empty_text(if files.len() < SWITCHER_FILES {
+                                "No files found."
+                            } else {
+                                "No files found. This folder has more files than the list can hold."
+                            });
                             switcher.set_files(files, recent);
                             switcher.refresh();
                         }

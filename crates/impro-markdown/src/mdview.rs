@@ -647,7 +647,7 @@ pub fn link_target(target: &str, source_path: &Path) -> Option<LinkTarget> {
             for name in &variants {
                 let p = folder.join(name);
                 if p.is_file() {
-                    return p.canonicalize().ok().map(LinkTarget::File);
+                    return local_file(&p);
                 }
             }
         }
@@ -713,5 +713,12 @@ pub fn link_target(target: &str, source_path: &Path) -> Option<LinkTarget> {
     if !path.is_file() {
         return None;
     }
-    path.canonicalize().ok().map(LinkTarget::File)
+    local_file(&path)
+}
+/// The file as the rest of the application names it: another spelling of the same path, such as
+/// the `\\?\` one of Windows, would open it in a second tab.
+fn local_file(path: &Path) -> Option<LinkTarget> {
+    impro_core::platform::canonicalize(path)
+        .ok()
+        .map(LinkTarget::File)
 }

@@ -167,7 +167,12 @@ cross workers. Use `std::thread` and GLib main-context channels/invoke, cooperat
 cancellation and epochs. Directory/file I/O, Git commands, search, graph indexing
 and syntax lexing belong on workers. Apply results in small slices: the design
 budget is at most 4 ms of application work per batch. A slice does not bound GTK's
-subsequent allocation/paint time.
+subsequent allocation/paint time. The text of a file is the exception: it goes into the editor in one
+piece (a fraction of a second for the largest file), because GTK measures and paints again after every
+piece, which made large files read-only for up to a minute.
+
+Search in Files and the quick switcher leave out what Git ignores (`impro-explorer/src/gitignore.rs`).
+The walk reads the rules itself, folder by folder, and starts no `git` program.
 
 The native graph currently advances allocation-free layout steps in bounded
 frame-clock callbacks on GTK's thread; indexing/building and preference writes
@@ -183,10 +188,13 @@ re-entry is expected. User documents, paths and JSON must return errors rather
 than panic. The binary installs a logging panic hook.
 
 Idle has no recurring application timers: on the days after the start, the look for updates comes
-when the window gets the focus. Debounce sources exist only for pending changes; animation uses a
-shared frame-clock callback only while active. Unmapping or destroying a widget cancels its
-animation. A hidden graph pauses; a settled graph detaches its tick callback. VTE or WebKit may
-perform their own housekeeping.
+when the window gets the focus. Open files are compared with the disk at the same moment, at a tab
+switch, at the first edit, and when the explorer's watcher reports the current file
+(`impro-editor/src/disk.rs`). Reuse that watcher rather than adding another one: on Windows an open
+folder watcher keeps the folders above it from being renamed. Debounce sources exist only for
+pending changes; animation uses a shared frame-clock callback only while active. Unmapping or
+destroying a widget cancels its animation. A hidden graph pauses; a settled graph detaches its tick
+callback. VTE or WebKit may perform their own housekeeping.
 Reduce motion, `IMPRO_REDUCE_MOTION=1`, or disabled GTK animations finish new tweens
 immediately. Notice lifetimes use one-shot timers while notices are visible.
 
