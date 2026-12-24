@@ -231,6 +231,20 @@ impl EditorPanel {
         }
         search_bar.add(&row);
         search_bar.connect_entry(&search_entry);
+        let weak = self.downgrade();
+        search_bar.connect_search_mode_enabled_notify(move |bar| {
+            // The keyboard must not stay in a hidden field.
+            let inside = bar
+                .toplevel()
+                .and_then(|w| w.downcast::<gtk::Window>().ok())
+                .and_then(|w| GtkWindowExt::focused_widget(&w))
+                .is_some_and(|w| w.is_ancestor(bar));
+            if inside && !bar.is_search_mode() {
+                if let Some(p) = weak.upgrade() {
+                    p.focus_current();
+                }
+            }
+        });
         self.pack_start(&search_bar, false, false, 0);
         // The status pill (line, column, encoding, mode) is kept up to date but not shown: the
         // editor runs to the bottom edge, with its scrollbar there, as in the reference design.
@@ -570,25 +584,25 @@ impl EditorPanel {
                                 }
                                 return glib::ControlFlow::Break;
                             }
-                            let mut offset = tab.initial_load_offset();
                             let weak = p.downgrade();
                             let load_key = key.clone();
-                            let source = glib::idle_add_local(move || {
-                                let Some(panel) = weak.upgrade() else {
-                                    return glib::ControlFlow::Break;
-                                };
-                                if !tab.load_slice(&mut offset) {
-                                    return glib::ControlFlow::Continue;
-                                }
-                                let pending = panel.imp().pending.borrow_mut().remove(&load_key);
-                                if let Some(pending) = pending {
-                                    panel.update_status();
-                                    for callback in pending.callbacks {
-                                        callback((!tab.is_closed()).then(|| tab.clone()));
+                            // Right after the first lines: until then the text is read-only.
+                            let source =
+                                glib::idle_add_local_full(glib::Priority::HIGH_IDLE, move || {
+                                    let Some(panel) = weak.upgrade() else {
+                                        return glib::ControlFlow::Break;
+                                    };
+                                    tab.load_rest();
+                                    let pending =
+                                        panel.imp().pending.borrow_mut().remove(&load_key);
+                                    if let Some(pending) = pending {
+                                        panel.update_status();
+                                        for callback in pending.callbacks {
+                                            callback((!tab.is_closed()).then(|| tab.clone()));
+                                        }
                                     }
-                                }
-                                glib::ControlFlow::Break
-                            });
+                                    glib::ControlFlow::Break
+                                });
                             if let Some(pending) = p.imp().pending.borrow_mut().get_mut(&key) {
                                 pending.source = source;
                             } else {
@@ -1487,8 +1501,9 @@ impl EditorPanel {
         self.imp().config.borrow().font_family.clone()
     }
     pub fn set_font_family(&self, family: Option<&str>) {
-        self.imp().config.borrow_mut().font_family =
-            family.filter(|s| !s.is_empty()).map(str::to_owned);
+        // An empty name stands for the font of the style sheet.
+        let family = family.filter(|s| !s.is_empty());
+        self.imp().config.borrow_mut().font_family = family.map(str::to_owned);
         for t in self.tabs() {
             t.chrome.set_font_family(family);
             t.set_tab_stops();

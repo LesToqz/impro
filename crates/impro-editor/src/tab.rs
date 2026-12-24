@@ -50,6 +50,12 @@ pub struct EditorTab {
     restore: Rc<RefCell<Option<glib::SourceId>>>,
     pub(crate) revision: Cell<u64>,
     pub(crate) loading: Cell<bool>,
+    /// The view goes with the caret, until the person scrolls away from it.
+    follow: Cell<bool>,
+    /// A correction of the view waits or runs.
+    following: Cell<bool>,
+    /// Changes nothing, but GTK lays out again the lines that get it.
+    nudge: gtk::TextTag,
     max_load_slice: Cell<std::time::Duration>,
     paint_source: Rc<RefCell<Option<glib::SourceId>>>,
     preview: Cell<bool>,
@@ -164,6 +170,9 @@ impl EditorTab {
             restore: Rc::new(RefCell::new(None)),
             revision: Cell::new(0),
             loading: Cell::new(true),
+            follow: Cell::new(false),
+            following: Cell::new(false),
+            nudge: gtk::TextTag::builder().scale(1.0).build(),
             max_load_slice: Cell::new(initial_apply),
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
@@ -219,6 +228,7 @@ impl EditorTab {
                     return;
                 }
                 t.revision.set(t.revision.get() + 1);
+                t.follow_caret();
                 // Editing keeps a preview tab.
                 if t.preview.get() {
                     t.set_preview(false);
@@ -250,8 +260,11 @@ impl EditorTab {
             }
         });
         let weak = Rc::downgrade(&tab);
-        buffer.connect_mark_set(move |_, _, _| {
+        buffer.connect_mark_set(move |_, _, mark| {
             if let Some(t) = weak.upgrade() {
+                if mark.name().as_deref() == Some("insert") {
+                    t.follow_caret();
+                }
                 if let Some(p) = t.panel.upgrade() {
                     p.update_status();
                 }
@@ -267,6 +280,52 @@ impl EditorTab {
                         glib::Propagation::Proceed
                     };
                 }
+            }
+            glib::Propagation::Proceed
+        });
+        if let Some(tags) = buffer.tag_table() {
+            tags.add(&tab.nudge);
+        }
+        // GTK measures a large file for seconds, from the top. The lines above the visible ones grow
+        // meanwhile and push the view away from where the caret went, to the end for example.
+        let weak = Rc::downgrade(&tab);
+        tab.source_scroll.vadjustment().connect_changed(move |_| {
+            let Some(t) = weak.upgrade() else {
+                return;
+            };
+            if !t.follow.get() || t.following.replace(true) {
+                return;
+            }
+            // Before the next picture, but not in here: a correction makes GTK measure more lines,
+            // which would ask for the next correction, and so on. GTK scrolls between the two steps.
+            for (priority, last) in [(115, false), (119, true)] {
+                let weak = Rc::downgrade(&t);
+                glib::idle_add_local_full(glib::Priority::from(priority), move || {
+                    if let Some(t) = weak.upgrade() {
+                        t.keep_caret_in_view(last);
+                        if last {
+                            t.following.set(false);
+                        }
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+        });
+        let weak = Rc::downgrade(&tab);
+        if let Some(bar) = tab.source_scroll.vscrollbar() {
+            if let Ok(bar) = bar.downcast::<gtk::Range>() {
+                bar.connect_change_value(move |_, _, _| {
+                    if let Some(t) = weak.upgrade() {
+                        t.follow.set(false);
+                    }
+                    glib::Propagation::Proceed
+                });
+            }
+        }
+        let weak = Rc::downgrade(&tab);
+        view.connect_scroll_event(move |_, _| {
+            if let Some(t) = weak.upgrade() {
+                t.follow.set(false);
             }
             glib::Propagation::Proceed
         });
@@ -315,10 +374,9 @@ impl EditorTab {
         trace("font");
         tab.update_title();
         trace("done");
-        let mut offset = tab.initial_load_offset();
-        let complete = offset == tab.saved_text.borrow().len();
+        let complete = tab.initial_load_offset() == tab.saved_text.borrow().len();
         if complete {
-            tab.load_slice(&mut offset);
+            tab.load_rest();
         }
         tab
     }
@@ -330,63 +388,86 @@ impl EditorTab {
         }
         end
     }
-    /// Apply bounded UTF-8 chunks without recording file contents as edits.
-    /// Longest observed text-application slice, excluding GTK's later layout and draw.
+    /// How long the text took to go into the buffer, without GTK's later layout and drawing.
     pub fn max_load_slice(&self) -> std::time::Duration {
         self.max_load_slice.get()
     }
-    pub(crate) fn load_slice(self: &Rc<Self>, offset: &mut usize) -> bool {
-        let started = std::time::Instant::now();
-        let complete = self.apply_load_slice(offset);
-        self.max_load_slice
-            .set(self.max_load_slice.get().max(started.elapsed()));
-        complete
-    }
-    fn apply_load_slice(self: &Rc<Self>, offset: &mut usize) -> bool {
+    /// Put in what follows the first lines, all at once and not recorded as an edit. That takes a
+    /// fraction of a second even for the largest files. In small pieces it took up to a minute,
+    /// because GTK measures and paints the text again after each of them.
+    pub(crate) fn load_rest(self: &Rc<Self>) {
         if self.closed.get() {
-            return true;
+            return;
         }
         let started = std::time::Instant::now();
-        loop {
-            // Drop the document borrow before GTK emits synchronous signals.
-            let (chunk, end, complete) = {
-                let text = self.saved_text.borrow();
-                let mut end = (*offset + 4096).min(text.len());
-                while !text.is_char_boundary(end) {
-                    end -= 1;
-                }
-                (text[*offset..end].to_string(), end, end == text.len())
+        // Copied, because GTK emits synchronous signals.
+        let rest = self.saved_text.borrow()[self.initial_load_offset()..].to_string();
+        if !rest.is_empty() {
+            self.buffer.insert(&mut self.buffer.end_iter(), &rest);
+        }
+        self.max_load_slice
+            .set(self.max_load_slice.get().max(started.elapsed()));
+        // The caret stays where it is: at the start, unless the user moved it before.
+        self.saved_chars.set(self.buffer.char_count());
+        self.buffer.set_modified(false);
+        self.history.set_loading(false);
+        self.loading.set(false);
+        self.view.set_editable(true);
+        if is_markdown(&self.path()) {
+            self.sync_markdown();
+        } else {
+            self.sync_slash_menu();
+        }
+        self.highlighter.set_active(
+            self.panel
+                .upgrade()
+                .and_then(|p| p.current_tab())
+                .is_some_and(|tab| Rc::ptr_eq(&tab, self)),
+        );
+        self.update_title();
+    }
+    /// The caret was moved or used in this tab.
+    fn follow_caret(&self) {
+        let (start, end) = self.buffer.bounds();
+        // Selecting everything moves the caret, but not the view.
+        let all = self.buffer.selection_bounds() == Some((start, end));
+        self.follow
+            .set(self.view.is_focus() && !self.reloading.get() && !all);
+    }
+    fn keep_caret_in_view(&self, last: bool) {
+        if !self.follow.get() || self.closed.get() || self.markdown_mode() == Some("preview") {
+            return;
+        }
+        let Some(caret) = self.buffer.get_insert() else {
+            return;
+        };
+        let end = self.buffer.iter_at_mark(&caret);
+        let line = self.view.iter_location(&end);
+        let seen = self.view.visible_rect();
+        let (top, bottom) = (line.y(), line.y() + line.height());
+        if top >= seen.y() && bottom <= seen.y() + seen.height() {
+            return;
+        }
+        if last {
+            // Straight there. GTK would glide, and draw all the lines on the way that it has not
+            // measured yet, which takes seconds.
+            let target = if top < seen.y() {
+                top
+            } else {
+                bottom - seen.height()
             };
-            if !chunk.is_empty() {
-                self.buffer.insert(&mut self.buffer.end_iter(), &chunk);
-            }
-            self.buffer.set_modified(false);
-            *offset = end;
-            if complete {
-                // The caret stays where it is: at the start, unless the user moved it while
-                // the rest of the file streamed in.
-                self.saved_chars.set(self.buffer.char_count());
-                self.buffer.set_modified(false);
-                self.history.set_loading(false);
-                self.loading.set(false);
-                self.view.set_editable(true);
-                if is_markdown(&self.path()) {
-                    self.sync_markdown();
-                } else {
-                    self.sync_slash_menu();
-                }
-                self.highlighter.set_active(
-                    self.panel
-                        .upgrade()
-                        .and_then(|p| p.current_tab())
-                        .is_some_and(|tab| Rc::ptr_eq(&tab, self)),
-                );
-                self.update_title();
-                return true;
-            }
-            if started.elapsed() >= std::time::Duration::from_millis(2) {
-                return false;
-            }
+            self.source_scroll
+                .vadjustment()
+                .set_value(f64::from(target));
+            return;
+        }
+        // Makes GTK measure the lines around the caret. It would wait until the whole file is
+        // measured, but a line that needs a new layout makes it do so before the next picture.
+        self.view.scroll_mark_onscreen(&caret);
+        let mut start = end;
+        if start.backward_char() {
+            self.buffer.apply_tag(&self.nudge, &start, &end);
+            self.buffer.remove_tag(&self.nudge, &start, &end);
         }
     }
     pub fn path(&self) -> PathBuf {

@@ -102,6 +102,7 @@
 //! (Unicode simple folding), line splitting (all Unicode line boundaries, as
 //! `str.splitlines`) and character coordinates are identical.
 pub mod explorer;
+mod gitignore;
 pub mod gitstatus;
 #[doc(hidden)]
 pub mod icons;

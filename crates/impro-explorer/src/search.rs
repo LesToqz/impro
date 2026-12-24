@@ -4,6 +4,7 @@
 //! bytes. A match's preview string carries the character offset of its shortened display
 //! line. Everything here runs on worker threads; the panel in `searchpanel.rs` only
 //! renders what this module streams.
+use crate::gitignore::Rules;
 use crate::pool::CancelToken;
 use impro_core::{fsops::absolute, text::casefold};
 use regex::{Regex, RegexBuilder};
@@ -186,7 +187,11 @@ pub fn relative_to(path: &Path, root: &Path) -> String {
     }
 }
 
-/// Every regular, non-symlink file below `root` outside [`SKIP_DIRS`], sorted by
+fn has(listing: &[std::fs::DirEntry], name: &str) -> bool {
+    listing.iter().any(|entry| entry.file_name() == name)
+}
+
+/// Every regular, non-symlink file below `root` that Git does not ignore, outside [`SKIP_DIRS`], by
 /// case-folded relative path. Files are not opened here.
 pub fn project_files(root: &Path, cancel: Option<&CancelToken>) -> Vec<PathBuf> {
     let root = absolute(root);
@@ -199,24 +204,31 @@ pub fn project_files(root: &Path, cancel: Option<&CancelToken>) -> Vec<PathBuf> 
         hook(cancel.unwrap_or(&CancelToken::new()));
     }
     let mut paths = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(directory) = stack.pop() {
+    let mut stack = vec![(root.clone(), Rules::above(&root))];
+    while let Some((directory, rules)) = stack.pop() {
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Vec::new();
         }
         let Ok(listing) = std::fs::read_dir(&directory) else {
             continue;
         };
-        for entry in listing.flatten() {
+        let listing: Vec<_> = listing.flatten().collect();
+        let rules = rules.enter(
+            &directory,
+            has(&listing, ".git"),
+            has(&listing, ".gitignore"),
+        );
+        for entry in listing {
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
+            let path = entry.path();
             if kind.is_dir() {
-                if !is_skip_dir(&entry.file_name().to_string_lossy()) {
-                    stack.push(entry.path());
+                if !is_skip_dir(&entry.file_name().to_string_lossy()) && !rules.skip(&path, true) {
+                    stack.push((path, rules.clone()));
                 }
-            } else if kind.is_file() {
-                paths.push(entry.path());
+            } else if kind.is_file() && !rules.skip(&path, false) {
+                paths.push(path);
             }
         }
     }
@@ -237,24 +249,29 @@ pub fn iter_project_files(root: &Path) -> impl Iterator<Item = PathBuf> {
         .filter(|path| read_text(path).is_some())
 }
 
-/// Files for the quick switcher: [`SKIP_DIRS`] and (unless `show_hidden`) dot-entries are
-/// left out; directories are visited depth-first in name order, at most `limit` files.
+/// Files for the quick switcher: [`SKIP_DIRS`], what Git ignores and (unless `show_hidden`)
+/// dot-entries are left out; directories are visited depth-first in name order, at most `limit` files.
 pub fn list_project_files(root: &Path, show_hidden: bool, limit: usize) -> Vec<PathBuf> {
-    fn visit(dir: &Path, show_hidden: bool, limit: usize, out: &mut Vec<PathBuf>) {
+    fn visit(dir: &Path, rules: &Rules, show_hidden: bool, limit: usize, out: &mut Vec<PathBuf>) {
         if out.len() >= limit {
             return;
         }
         let Ok(listing) = std::fs::read_dir(dir) else {
             return;
         };
+        let listing: Vec<_> = listing.flatten().collect();
+        let rules = rules.enter(dir, has(&listing, ".git"), has(&listing, ".gitignore"));
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
-        for entry in listing.flatten() {
+        for entry in listing {
             let name = entry.file_name().to_string_lossy().into_owned();
             let is_dir = entry
                 .file_type()
                 .map(|kind| kind.is_dir() || (kind.is_symlink() && entry.path().is_dir()))
                 .unwrap_or(false);
             let symlink = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            if rules.skip(&entry.path(), is_dir) {
+                continue;
+            }
             if is_dir {
                 if !is_skip_dir(&name) && (show_hidden || !name.starts_with('.')) && !symlink {
                     dirs.push((name, entry.path()));
@@ -272,14 +289,15 @@ pub fn list_project_files(root: &Path, show_hidden: bool, limit: usize) -> Vec<P
             }
         }
         for (_, path) in dirs {
-            visit(&path, show_hidden, limit, out);
+            visit(&path, &rules, show_hidden, limit, out);
             if out.len() >= limit {
                 return;
             }
         }
     }
     let mut out = Vec::new();
-    visit(&absolute(root), show_hidden, limit, &mut out);
+    let root = absolute(root);
+    visit(&root, &Rules::above(&root), show_hidden, limit, &mut out);
     out
 }
 

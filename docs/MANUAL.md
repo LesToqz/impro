@@ -248,7 +248,8 @@ from the box to the results.
   binary files (a NUL byte in the first 8 KB), undecodable files and symlinks are
   skipped. Previews of very long lines are cut to 200 characters around the match.
 - **Ignored folders:** `.git .hg .svn __pycache__ node_modules .venv venv .mypy_cache
-  .pytest_cache .tox .idea .ceo`. Other hidden files are searched.
+  .pytest_cache .tox .idea .ceo`. In a Git repository, everything that `.gitignore` names is
+  skipped as well (build output, for example). Other hidden files are searched.
 - Results follow File → Open Folder, and are re-run after refresh, rename, delete
   and create, so they never point at files that are gone. While the box or results
   have focus, the explorer's F2 / Delete / F5 / Ctrl+Shift+N do nothing to the tree.
@@ -260,7 +261,7 @@ Both open as a box near the top of the window (no dimming; click outside or pres
 matching (matched letters are bold); **Up/Down** move, **Enter** chooses.
 
 - **Quick Switcher** — **Ctrl+P** or **Ctrl+O** (File → Quick Switcher…). Lists the
-  files of the open folder (the Search in Files ignored folders are skipped; hidden
+  files of the open folder (what Search in Files ignores is skipped here too; hidden
   files follow *Show hidden files*; at most 20,000 files). With an empty query the
   recently active and open files come first. Enter opens the file in the editor.
 - **Command Palette** — **Ctrl+Shift+P** (View → Command Palette…). Every File and

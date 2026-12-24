@@ -258,6 +258,8 @@ impl OverlayHost {
             self.add_overlay(prompt.widget());
         }
         prompt.set_child_visible(true);
+        // A cached prompt was added before the catcher, which would cover it and take its clicks.
+        self.reorder_overlay(prompt.widget(), -1);
         for n in self.all_notices() {
             self.reorder_overlay(n.widget(), -1);
         }
@@ -276,6 +278,15 @@ impl OverlayHost {
         });
         prompt.prepare();
         prompt.show();
+        // The order above is that of drawing; clicks go by the order of the windows.
+        let notices = self.all_notices();
+        for widget in std::iter::once(prompt.widget().upcast_ref::<gtk::Widget>())
+            .chain(notices.iter().map(|n| n.widget().upcast_ref()))
+        {
+            if let Some(window) = widget.parent_window() {
+                window.raise();
+            }
+        }
         prompt.focus_input();
         let callbacks = self.0.shown.borrow().clone();
         for f in callbacks {

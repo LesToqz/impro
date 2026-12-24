@@ -305,3 +305,26 @@ fn test_cached_prompt_stays_realised_and_restores_focus_on_reopen() {
         assert_eq!(replacement.items().len(), 1);
     });
 }
+#[test]
+fn test_cached_prompt_lies_above_the_layer_that_catches_clicks() {
+    run(|| {
+        let f = Fixture::new();
+        let p = prompt(10);
+        f.host.cache_prompt(&p);
+        for _ in 0..2 {
+            f.show(&p);
+            pump(30);
+            let window = p.parent_window().unwrap();
+            // The window under the pointer gets the click: the first one from the top.
+            let (_, x, y) = window.origin();
+            let (_, left, top) = window.parent().unwrap().origin();
+            let (x, y) = (x - left + 5, y - top + 5);
+            let hit = window.parent().unwrap().children().into_iter().find(|w| {
+                let (wx, wy, ww, wh) = w.geometry();
+                w.is_visible() && (wx..wx + ww).contains(&x) && (wy..wy + wh).contains(&y)
+            });
+            assert_eq!(hit, Some(window));
+            f.host.hide_prompt();
+        }
+    });
+}

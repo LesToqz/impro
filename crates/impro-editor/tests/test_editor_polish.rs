@@ -560,3 +560,46 @@ fn test_component_css_parses_every_theme() {
         }
     });
 }
+#[test]
+fn test_closing_find_gives_the_keyboard_back_to_the_text() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.txt", "one two");
+        h.window.show_all();
+        h.panel.focus_find();
+        pump(30);
+        assert!(!t.view.is_focus());
+        h.panel.search_entry().set_text("two");
+        h.panel.find(false, false);
+        h.panel.search_bar().set_search_mode(false);
+        assert!(t.view.is_focus());
+        // The hit stays selected.
+        assert!(t.buffer.has_selection());
+        // Closing the bar does not take the keyboard from anything else.
+        h.panel.focus_find();
+        t.view.grab_focus();
+        let other = gtk::Button::new();
+        h.panel.pack_start(&other, false, false, 0);
+        other.show();
+        other.grab_focus();
+        h.panel.search_bar().set_search_mode(false);
+        assert!(other.is_focus());
+    });
+}
+#[test]
+fn test_empty_font_name_keeps_the_code_font_in_open_tabs() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.txt", "one");
+        let css = || t.chrome.provider().to_str().to_string();
+        let before = css();
+        assert!(!before.contains("font-family"), "{before}");
+        // What a change of the theme does when no font is chosen in the settings.
+        h.panel.set_font_family(Some(""));
+        assert_eq!(css(), before);
+        h.panel.set_font_family(Some("Consolas"));
+        assert!(css().contains("Consolas"));
+        h.panel.set_font_family(Some(""));
+        assert_eq!(css(), before);
+    });
+}

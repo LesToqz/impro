@@ -688,7 +688,7 @@ impl Inner {
         aliases.extend(self.ignored_folders.iter().map(String::as_str));
         let ignored = SettingRow::new(
             "Ignored folders",
-            "Folders skipped by Search in Files.",
+            "Skipped by Search in Files and the Quick Switcher, along with everything that .gitignore names.",
             None,
             RowOptions {
                 aliases: &aliases,

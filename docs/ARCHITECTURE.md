@@ -167,7 +167,12 @@ cross workers. Use `std::thread` and GLib main-context channels/invoke, cooperat
 cancellation and epochs. Directory/file I/O, Git commands, search, graph indexing
 and syntax lexing belong on workers. Apply results in small slices: the design
 budget is at most 4 ms of application work per batch. A slice does not bound GTK's
-subsequent allocation/paint time.
+subsequent allocation/paint time. The text of a file is the exception: it goes into the editor in one
+piece (a fraction of a second for the largest file), because GTK measures and paints again after every
+piece, which made large files read-only for up to a minute.
+
+Search in Files and the quick switcher leave out what Git ignores (`impro-explorer/src/gitignore.rs`).
+The walk reads the rules itself, folder by folder, and starts no `git` program.
 
 The native graph currently advances allocation-free layout steps in bounded
 frame-clock callbacks on GTK's thread; indexing/building and preference writes

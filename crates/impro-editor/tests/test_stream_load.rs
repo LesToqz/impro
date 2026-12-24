@@ -107,3 +107,58 @@ fn language_detection_uses_the_complete_worker_first_line() {
         assert!(!tab.buffer.is_modified());
     });
 }
+
+#[test]
+fn a_large_file_can_be_edited_at_once() {
+    run(|| {
+        let h = Harness::new();
+        let path = h.dir.path().join("large.txt");
+        let source = "a line of ordinary text, about as long as this one\n".repeat(90_000);
+        std::fs::write(&path, &source).unwrap();
+        let ready = Rc::new(Cell::new(None));
+        let shown = Rc::new(Cell::new(None));
+        let seen = shown.clone();
+        h.panel.connect_current_file_changed(move |_, path| {
+            if path.is_some() && seen.get().is_none() {
+                seen.set(Some(std::time::Instant::now()));
+            }
+        });
+        let done = ready.clone();
+        h.panel.open_file_with(&path, move |tab| {
+            assert!(tab.unwrap().view.is_editable());
+            done.set(Some(std::time::Instant::now()));
+        });
+        poll(|| ready.get().is_some());
+        // Seconds even on a slow machine; it was most of a minute.
+        let wait = ready.get().unwrap() - shown.get().unwrap();
+        assert!(wait < std::time::Duration::from_secs(5), "{wait:?}");
+        assert_eq!(h.panel.current_tab().unwrap().text(), source);
+    });
+}
+
+#[test]
+fn the_end_of_a_large_file_stays_in_view_while_gtk_measures_it() {
+    run(|| {
+        let h = Harness::new();
+        h.window.set_default_size(800, 500);
+        h.window.show_all();
+        let tab = h.open("large.txt", &"a line of ordinary text\n".repeat(40_000));
+        tab.view.grab_focus();
+        let bottom = || {
+            let rect = tab.view.visible_rect();
+            tab.view.line_at_y(rect.y() + rect.height() - 2).0.line()
+        };
+        tab.view
+            .emit_move_cursor(gtk::MovementStep::BufferEnds, 1, false);
+        for _ in 0..4 {
+            pump(300);
+            assert!(bottom() >= 39_998, "{}", bottom());
+        }
+        // Scrolling away is respected.
+        tab.view
+            .emit_by_name::<bool>("scroll-event", &[&gdk::Event::new(gdk::EventType::Scroll)]);
+        tab.view.vadjustment().unwrap().set_value(0.0);
+        pump(600);
+        assert!(bottom() < 100, "{}", bottom());
+    });
+}
