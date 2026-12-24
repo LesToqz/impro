@@ -24,7 +24,12 @@ use windows::{
     Win32::{
         Foundation::{HWND, RECT},
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
-        UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
+        UI::{
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_MENU, VK_SHIFT,
+            },
+            WindowsAndMessaging::IsChild,
+        },
     },
 };
 
@@ -435,6 +440,7 @@ impl State {
         *self.navigations.borrow_mut() = policy::Navigations::default();
         let session = self.session.borrow_mut().take();
         if let Some(session) = session {
+            self.take_keyboard_back();
             session.close();
         }
         self.environment.borrow_mut().take();
@@ -1015,6 +1021,27 @@ impl State {
         session.removals.borrow_mut().push(Box::new(move || {
             let _ = unsafe { controller.remove_GotFocus(token) };
         }));
+        // Whatever gets the GTK focus next (the editor, a terminal, the palette) gets the keys too.
+        let window = self
+            .surface
+            .toplevel()
+            .and_then(|w| w.downcast::<gtk::Window>().ok());
+        if let Some(window) = window {
+            let weak = Rc::downgrade(self);
+            let id = window.connect_set_focus(move |_, widget| {
+                if let Some(s) = weak.upgrade().filter(|s| s.current(epoch)) {
+                    if widget != Some(s.surface.upcast_ref()) {
+                        s.take_keyboard_back();
+                    }
+                }
+            });
+            let window = window.downgrade();
+            session.removals.borrow_mut().push(Box::new(move || {
+                if let Some(window) = window.upgrade() {
+                    window.disconnect(id);
+                }
+            }));
+        }
         let weak = Rc::downgrade(self);
         let lost = FocusChangedEventHandler::create(Box::new(move |_, _| {
             if let Some(s) = weak.upgrade().filter(|s| s.current(epoch)) {
@@ -1226,6 +1253,23 @@ impl State {
     fn visible(&self, visible: bool) {
         if let Some(session) = self.session() {
             let _ = unsafe { session.controller.SetIsVisible(visible) };
+        }
+    }
+    /// The page is a window of another process. GTK moves its own focus inside the main window
+    /// without telling Windows, so keys would still go to the page after a click elsewhere.
+    fn take_keyboard_back(&self) {
+        let handle = |window: Option<gdk::Window>| {
+            window.map(|w| HWND(unsafe { gdk_win32_window_get_handle(w.to_glib_none().0) }))
+        };
+        let page = handle(self.surface.window());
+        let main = handle(self.surface.toplevel().and_then(|w| w.window()));
+        if let (Some(page), Some(main)) = (page, main) {
+            unsafe {
+                let focus = GetFocus();
+                if focus == page || IsChild(page, focus).as_bool() {
+                    let _ = SetFocus(Some(main));
+                }
+            }
         }
     }
     fn move_focus(&self, reason: COREWEBVIEW2_MOVE_FOCUS_REASON) {

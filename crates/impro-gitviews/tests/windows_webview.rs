@@ -111,6 +111,17 @@ fn commit_js(commit: &CommitView, script: &str) -> Value {
     let result = result.borrow_mut().take().unwrap();
     result.expect("commit ExecuteScript failed")
 }
+/// Whether Windows sends keys to this window itself, not to a page inside it.
+fn keyboard_in(window: &gtk::Window) -> bool {
+    use glib::translate::ToGlibPtr;
+    #[link(name = "gdk-3")]
+    extern "C" {
+        fn gdk_win32_window_get_handle(window: *mut gdk::ffi::GdkWindow) -> *mut std::ffi::c_void;
+    }
+    let native = window.window().expect("realized window");
+    let handle = unsafe { gdk_win32_window_get_handle(native.to_glib_none().0) };
+    unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetFocus() }.0 == handle
+}
 fn graph_ready(graph: &GitGraphView) {
     wait_for(
         "graph ready handshake (check runtime/loader/fallback reason)",
@@ -170,6 +181,15 @@ fn graph_and_commit_use_the_real_windows_engine() {
     let rendered = geometry["width"].as_f64().unwrap() * geometry["ratio"].as_f64().unwrap();
     assert!((rendered - f64::from(physical)).abs() <= 2., "WebView2 must fill the GTK native child in physical pixels: {geometry}, GTK physical width={physical}");
     eprintln!("WebView2 DPI geometry: {geometry}; GTK physical width={physical}");
+
+    // The page is a window of another process. Keys must follow the GTK focus out of it.
+    for entry in [&before, &after] {
+        graph.grab_focus();
+        wait("keyboard in the page", || !keyboard_in(&window));
+        entry.grab_focus();
+        wait("keyboard back in the main window", || keyboard_in(&window));
+    }
+    eprintln!("WebView2 keyboard focus returns to the main window");
 
     // The existing standalone fixture must also render unchanged through WebView2.
     let fixture: Value =
