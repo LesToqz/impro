@@ -22,7 +22,15 @@ you used (falling back to your home directory, or Documents on Windows):
 
 Any other directory, such as a terminal inside a project, is used as is. The last
 folder and the ten most recent folders are kept in `state.json` next to
-`settings.json`. With no file open, the editor shows a start page with Open Folder,
+`settings.json`.
+
+impro comes back as you left it: the size of the window and, for each of the recent
+folders, the open files, the docks with their panes and the explorer. Terminals start
+anew. This is written to `state.json` too, a moment after a change and when the window
+closes. A launch that names files opens only those and leaves what is remembered alone.
+Text you have not saved is not kept; impro asks about it before it closes.
+
+With no file open, the editor shows a start page with Open Folder,
 Quick Switcher, Command Palette, New Note and Settings (each with its shortcut) and
 the recent folders; **File → Open Recent** lists the same folders. Open Folder uses
 the system folder picker.
@@ -93,11 +101,15 @@ file opens it in a preview tab (italic title) and leaves the keyboard in the tre
 preview replaces that tab until you edit the file, double-click its tab or double-click the
 file in the tree, which opens it for editing.
 The explorer supports searching (see Search in Files), creating
-files/folders, renaming, deleting and refreshing. Renames retarget open files; deletions mark affected tabs deleted.
+files/folders, renaming, deleting and refreshing. The box that asks for the name of a new file
+says in which folder it will be, and the new file opens at once. Renames retarget open files;
+deletions mark affected tabs deleted.
 On Windows, names with `\ / : * ? " < > |`, names that end with a dot or a space, and device
 names such as `con` are refused, with the reason. The same goes for notes.
-File → Open Folder changes the explorer root and the directory for new shells;
-existing shells keep their directories. Deletion is permanent by default; Settings →
+File → Open Folder and the recent folders go to another project: impro asks about unsaved
+files, closes the files of this one and brings back those that were open in the other one.
+Terminals that only wait for a command start again in the new folder. One in which a program
+runs stays as it is. Deletion is permanent by default; Settings →
 File explorer can move deleted items to the system trash instead.
 
 Git colours in the explorer mark untracked and staged new files green, modified
@@ -106,8 +118,12 @@ descendant status, including while collapsed.
 Decorations follow the theme and refresh after saves, file operations and window focus.
 
 The editor has tabs, line numbers, current-line and matching-bracket highlights,
-undo/redo, indentation, line comments and zoom via Ctrl+Plus/Minus or Ctrl+wheel;
+undo/redo, indentation, comments and zoom via Ctrl+Plus/Minus or Ctrl+wheel;
 Ctrl+0 resets to the editor text size chosen in Settings (11 pt by default).
+Undo takes back typed text word by word and shows where it did so. Ctrl+/ makes the selected
+lines comments and back, in the way of the language: `#`, `//`, `--` and so on, and around the
+line in CSS (`/* */`), HTML and Markdown (`<!-- -->`). In a file without comments, such as JSON, or
+of a kind that impro does not know, a notice says so.
 Ctrl+F opens the in-file find bar (case-insensitive, Enter finds the next match).
 Unsaved files prompt on close/quit.
 Tab and Shift+Tab move the selected lines to the right and left and keep them selected.
@@ -130,13 +146,20 @@ Syntax highlighting detects filenames and shebangs: examples include Python,
 JavaScript/TypeScript/JSX/TSX, HTML/XML, CSS, JSON, YAML, TOML, shell, C/C++, Rust,
 Go, Java, SQL, Markdown, Dockerfile and Makefile through syntect.
 Highlighting is skipped above 1.5 MB or for lines longer than 20,000 characters.
-The editor accepts regular UTF-8 text files up to 5 MiB.
+
+**Encodings and line ends:** the editor opens text files up to 5 MB. It knows UTF-8, UTF-16 with a
+byte order mark and, for files that are neither, Windows-1252 (the usual one of older Western
+files). A file is saved the way it was: in its encoding, with or without its byte order mark, and
+with its line ends. Where a file mixes Windows and Unix line ends, each line keeps its own. If
+you type a letter that the encoding of the file lacks, impro asks before it saves the file as
+UTF-8.
 
 ## Graph view
 
 Graph view draws the project's notes and source files as an interactive network.
 Open it from either dock's **+ → Graph view** chooser, **View → Graph view**,
-**Ctrl+Alt+G**, or the command palette's **Graph view: Open graph view** command.
+**Ctrl+Shift+G** (or Ctrl+Alt+G, which some other programs take for themselves), or the
+command palette's **Graph view: Open graph view** command.
 The menu/shortcut/palette reuse the graph in the right dock. Each dock supports
 one graph alongside terminals; pane focus, fullscreen and dock toggling also work
 with graph panes. Ctrl+P/Ctrl+O, Ctrl+Shift+P and Ctrl+, remain available while the
@@ -145,10 +168,10 @@ graph has focus.
 The index understands wikilinks, aliases, heading/block link targets, embeds,
 relative Markdown links, inline/frontmatter tags, referenced attachments,
 unresolved targets and supported code imports. Heading/block targets connect to
-the containing file. Click a file node to open it in the editor, a tag to search
-files, or an unresolved node to create a note with a simple name in the project
-root. Context actions reveal files and copy absolute paths; the open modes
-currently open or focus a normal editor tab.
+the containing file. Click a file node to open it in the editor or a tag to search
+files. A click on an unresolved node offers to create that note in the project root;
+nothing is created before you say so. The context menu opens the file in the preview
+tab or in a tab of its own, reveals it in the explorer and copies its path.
 
 The controls panel has **Filters / Groups / Display / Forces** sections. Filters
 remove non-matching nodes; **Hide missing targets** hides unresolved targets.
@@ -191,8 +214,10 @@ alongside Graph view and terminals. The shortcut also works from a terminal.
 
 The default branch has a main line, with coloured branch lanes and labels,
 merge callouts, a HEAD pointer, tag and remote chips, and a dashed tail showing
-the number of uncommitted changes. Deleted branch names are inferred from merge
-messages when possible. Hover a commit dot for its hash, message and time;
+the number of uncommitted changes. Tags stand at their commit; one that finds no room there
+has a line to it, and where many commits are crowded together some show only in the box of
+their commit. Deleted branch names are inferred from merge
+messages when possible. Hover a commit dot for its hash, message, tags and time;
 click it to open a read-only commit tab at the right end of the editor tabs.
 Opening the same commit again selects its tab. Parent chips open more commit
 tabs; file names open the working-tree file when it still exists. The active
@@ -244,9 +269,10 @@ from the box to the results.
   name matching is always a plain, case-insensitive substring. Look-around and
   back-references are unsupported; use `\z` for end-of-input.
 - **Limits.** At most 200 matches per file and 1000 in total (the summary then reads
-  "Showing the first N results"). Only UTF-8 text files up to 1 MiB are searched;
-  binary files (a NUL byte in the first 8 KB), undecodable files and symlinks are
-  skipped. Previews of very long lines are cut to 200 characters around the match.
+  "Showing the first N results"). The text of files up to 5 MB is searched, in the
+  encodings that the editor opens; the summary says how many larger ones were left out.
+  Binary files (a NUL byte in the first 8 KB) are found by their name only, and symlinks
+  are skipped. Previews of very long lines are cut to 200 characters around the match.
 - **Ignored folders:** `.git .hg .svn __pycache__ node_modules .venv venv .mypy_cache
   .pytest_cache .tox .idea .ceo`. In a Git repository, everything that `.gitignore` names is
   skipped as well (build output, for example). Other hidden files are searched.
@@ -307,7 +333,7 @@ switches the daily look for a newer one ([Updates](#updates)).
 | `explorer_compact` | `false` | boolean |
 | `explorer_auto_fold` | `true` | boolean |
 | `terminal_max_panes` | `6` | 1–8 |
-| `terminal_shell` | `""` | executable path; empty = default shell |
+| `terminal_shell` | `""` | name of a program on the PATH, or its path; empty = default shell |
 | `terminal_copy_on_select` | `false` | boolean |
 | `terminal_bell` | `false` | boolean |
 | `graph_default_type` | `"global"` | `global`, `local`, `note` |
@@ -392,14 +418,23 @@ box opens the release's page, which says how to get the new version.
 
 ## Markdown live preview
 
-Files ending in `.md` or `.markdown` open in one editable live preview: type directly into the document, with Markdown markers revealed on the caret's line. Headings, lists, clickable tasks, quotes, local images, links, highlighted code with Copy buttons, and pipe tables render around your edits; tables reveal their source when entered. Save, undo, find, and line/column positions use the exact Markdown source. Click the status language label, use **Ctrl+Shift+M**, or choose **Markdown: Toggle source mode** in the command palette for plain source with line numbers. Readable width centres a 700 px column. Files larger than 1 MiB open in source mode.
+Files ending in `.md` or `.markdown` open in one editable live preview: type directly into the document, with Markdown markers revealed on the caret's line. Headings, lists, clickable tasks, quotes, local images, links, highlighted code with Copy buttons, and pipe tables render around your edits; tables reveal their source when entered. Save, undo, find, and line/column positions use the exact Markdown source. Use **Ctrl+Shift+M**, the buttons at the top right, or **Markdown: Toggle source mode** in the command palette for plain source with line numbers. Readable width centres a 700 px column. Files larger than 1 MiB open in source mode.
+
+A click on a link opens it. `[[note]]` finds the file by its name anywhere in the project (the nearest
+one, if there are several), and `[[note#heading]]`, `[[#heading]]` or `[text](file.md#heading)` go to
+the heading. When there is no such file, a notice says so.
+
+In a table, the code button makes inline code of the selected text or of a new word, because a cell
+cannot hold a block. Headings and lists do not fit into a table either, and a notice says so.
 
 ## Terminal docks
 
-The bottom terminal dock starts open with side-by-side panes; the right dock
-starts hidden and stacks panes vertically. Both can be open together. Drag the
+In a new project the bottom terminal dock is open, with side-by-side panes, and the
+right dock is hidden; it stacks its panes vertically. Afterwards both are as you left
+them. Terminals that open by themselves leave the keyboard to the editor. Both docks can be open together. Drag the
 bottom divider to the very top or the right divider to the far left to collapse
-the editor area. Hiding a dock preserves its shells; showing an empty dock
+the editor area. In a narrow window it is the right dock that gives way, not the editor.
+Hiding a dock preserves its shells; showing an empty dock
 starts a new shell.
 
 - Drag between panes to resize them left/right in the bottom dock or up/down in
@@ -448,7 +483,7 @@ shells; new tabs and terminals inherit the theme. The selection is saved in the
 settings file described above. Fresh installs, and missing, invalid or unreadable
 settings, use **impro Dark**; a theme you saved before is kept.
 
-- **impro Dark** — blue-grey surfaces with a muted green accent; the default.
+- **impro Dark** — blue-grey surfaces with a blue accent; the default.
 - **impro Light** — the light counterpart: green-tinted paper with darker ink.
 - **Dark+** — charcoal with familiar blue and purple syntax accents.
 - **Light+** — white editor with blue and purple accents.
@@ -483,7 +518,7 @@ These are app bindings; GTK text editing and shell bindings also apply.
 | Ctrl+Shift+5 | Split terminal in focused dock, otherwise bottom |
 | Ctrl+Shift+F11 | Toggle whole-window terminal fullscreen |
 | Ctrl+Alt+T | Next theme, wrapping after the last |
-| Ctrl+Alt+G / Ctrl+Shift+Alt+G | Open global / local project graph |
+| Ctrl+Shift+G (or Ctrl+Alt+G) / Ctrl+Shift+Alt+G | Open global / local project graph |
 | Ctrl+Alt+H | Open or focus Git graph |
 | Ctrl+W | Close tab (editor) |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo (editor) |
@@ -492,7 +527,7 @@ These are app bindings; GTK text editing and shell bindings also apply.
 | Esc | Close the Quick Switcher / Command Palette / update box; in the explorer search box or results: clear the query, back to the editor |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous editor tab |
 | Ctrl+PageDown / Ctrl+PageUp | Next / previous editor tab |
-| Ctrl+/ | Toggle line comments (Python, shell, TOML, YAML, conf) |
+| Ctrl+/ | Make the selected lines comments and back, in the way of the language |
 | Tab / Shift+Tab | Indent / unindent (editor) |
 | Enter | Newline with automatic indentation (editor) |
 | Ctrl+Plus (or Ctrl+=) / Ctrl+Minus / Ctrl+0 | Increase / decrease / reset editor font to the size set in Settings |

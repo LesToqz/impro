@@ -42,6 +42,7 @@
 //! offset ranges for the core theme kinds. Syntax data loads lazily in workers.
 //! [`gutter::ViewChrome`] uses cached digit layouts and only visits visible lines.
 //! It owns bounded bracket scans and caret tags, with no recurring idle timer.
+mod comments;
 mod disk;
 mod file;
 pub mod gutter;
@@ -49,9 +50,10 @@ pub mod highlight;
 mod history;
 mod panel;
 mod tab;
+pub use comments::toggle_comments;
 pub use file::{
-    atomic_write, detect_line_ending, leading_whitespace, read_file, toggle_comments, unindent,
-    Document, MAX_FILE_SIZE,
+    atomic_write, detect_line_ending, leading_whitespace, read_file, unindent, Document,
+    MAX_FILE_SIZE,
 };
 use gtk::prelude::*;
 pub use panel::{

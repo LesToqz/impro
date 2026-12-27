@@ -32,7 +32,11 @@ pub enum Response {
 pub enum Prompt {
     Close(PathBuf),
     Overwrite(PathBuf),
+    /// The text has a character that the encoding of the file lacks.
+    Encoding(PathBuf, impro_core::textfile::Encoding, char),
     Quit,
+    /// Another folder is about to open.
+    Leave,
 }
 pub type DialogHook = Rc<dyn Fn(&EditorPanel, &Prompt) -> Response>;
 type Done = Box<dyn FnOnce(bool)>;
@@ -204,6 +208,8 @@ impl EditorPanel {
         self.set_orientation(gtk::Orientation::Vertical);
         self.style_context().add_class("impro-editor");
         let stack = gtk::Stack::new();
+        // The start page is wide; it does not keep a narrow window from giving a file less.
+        stack.set_hhomogeneous(false);
         let placeholder = gtk::Label::new(Some("impro  -  open a file from the explorer"));
         placeholder.style_context().add_class("impro-empty");
         stack.add_named(&placeholder, "empty");
@@ -438,9 +444,29 @@ impl EditorPanel {
                     ("Cancel", Response::Cancel),
                 ],
             ),
-            Prompt::Quit => (
-                "Quit",
-                "Save changes before quitting?".into(),
+            Prompt::Encoding(p, encoding, c) => (
+                "Save",
+                format!(
+                    "{} is a {} file, which cannot contain \u{201c}{c}\u{201d}.",
+                    p.file_name().unwrap_or_default().to_string_lossy(),
+                    encoding.label()
+                ),
+                vec![
+                    ("Save as UTF-8", Response::Save),
+                    ("Cancel", Response::Cancel),
+                ],
+            ),
+            Prompt::Quit | Prompt::Leave => (
+                if matches!(prompt, Prompt::Quit) {
+                    "Quit"
+                } else {
+                    "Open Folder"
+                },
+                if matches!(prompt, Prompt::Quit) {
+                    "Save changes before quitting?".into()
+                } else {
+                    "Save changes before opening the other folder?".into()
+                },
                 vec![
                     ("Save All", Response::Save),
                     ("Discard", Response::Discard),
@@ -459,7 +485,7 @@ impl EditorPanel {
             &text,
         );
         impro_chrome::frame_dialog(&dialog, title);
-        if matches!(prompt, Prompt::Quit) {
+        if matches!(prompt, Prompt::Quit | Prompt::Leave) {
             dialog.set_message_type(gtk::MessageType::Warning);
             dialog.set_secondary_text(Some("Unsaved changes will be lost if you discard them."));
             dialog.set_default_response(gtk::ResponseType::Other(2));
@@ -468,6 +494,12 @@ impl EditorPanel {
             dialog.set_secondary_text(Some(
                 "Overwrite saves your text over the other version. Reload shows that version \
                  instead; Undo brings your text back.",
+            ));
+        }
+        if matches!(prompt, Prompt::Encoding(..)) {
+            dialog.set_secondary_text(Some(
+                "UTF-8 has every character. Some older programs show accented letters of a \
+                 UTF-8 file wrongly.",
             ));
         }
         for (i, (label, _)) in choices.iter().enumerate() {
@@ -509,6 +541,10 @@ impl EditorPanel {
     /// place. A file that is already open is only brought forward.
     pub fn open_file_preview(&self, path: impl AsRef<Path>) {
         self.open_file_options(path, true, false, |_| {});
+    }
+    /// [`Self::open_file_preview`] with the keyboard focus, for a file the person goes to.
+    pub fn open_file_for_now(&self, path: impl AsRef<Path>) {
+        self.open_file_options(path, true, true, |_| {});
     }
     /// The preview tab, if one is open.
     pub fn preview_tab(&self) -> Option<Rc<EditorTab>> {
@@ -611,7 +647,8 @@ impl EditorPanel {
                         }
                         Err(e) => {
                             let pending = p.imp().pending.borrow_mut().remove(&key);
-                            p.error(e.to_string());
+                            let name = key.file_name().unwrap_or(key.as_os_str());
+                            p.error(format!("Cannot open {}: {e}.", name.to_string_lossy()));
                             if let Some(pending) = pending {
                                 for callback in pending.callbacks {
                                     callback(None);
@@ -759,6 +796,21 @@ impl EditorPanel {
             }
         });
     }
+    /// Open a Markdown file at the heading that a link names; without such a heading, at the top.
+    pub fn open_heading(&self, path: impl AsRef<Path>, heading: &str) {
+        let heading = heading.to_owned();
+        self.open_file_with(path, move |tab| {
+            let Some(t) = tab else {
+                return;
+            };
+            let Some(line) = impro_markdown::mdview::heading_line(&t.text(), &heading) else {
+                return;
+            };
+            t.buffer.place_cursor(&t.buffer.iter_at_line(line as i32));
+            t.view.grab_focus();
+            t.show_at_top(line as i32);
+        });
+    }
     pub fn focus_current(&self) -> bool {
         if let Some(t) = self.current_tab() {
             t.view.grab_focus();
@@ -853,9 +905,10 @@ impl EditorPanel {
                 .iter_at_mark(&t.buffer.get_insert().expect("buffer insert mark"))
         });
         status.set_text(&format!(
-            "Ln {}, Col {}  |  UTF-8  |  {}  |  {}",
+            "Ln {}, Col {}  |  {}  |  {}  |  {}",
             cursor.as_ref().map(|i| i.line() + 1).unwrap_or(1),
             cursor.as_ref().map(|i| i.line_offset() + 1).unwrap_or(1),
+            t.as_ref().map(|t| t.encoding()).unwrap_or_default().label(),
             t.as_ref().map(|t| t.ending()).unwrap_or("LF"),
             t.as_ref()
                 .map(|t| t.language())
@@ -1189,6 +1242,16 @@ impl EditorPanel {
                         return;
                     }
                 }
+                let mut format = tab.format.borrow().clone();
+                if let Some(c) = format.encoding.lacks(&tab.text()) {
+                    let question = Prompt::Encoding(path.clone(), format.encoding, c);
+                    if p.ask(question) != Response::Save {
+                        tab.saving.set(false);
+                        done(false);
+                        return;
+                    }
+                    format.encoding = Default::default();
+                }
                 if tab.is_closed() {
                     tab.saving.set(false);
                     done(false);
@@ -1196,14 +1259,14 @@ impl EditorPanel {
                 }
                 let text = tab.text();
                 let copy = text.clone();
-                let ending = tab.ending();
+                let saved = (format.line_ends.as_ref()).map(|_| tab.saved_text.borrow().clone());
                 let revision = tab.revision.get();
                 let target = tab.path();
                 let write_target = target.clone();
                 let weak = p.downgrade();
                 let t = Rc::downgrade(&tab);
                 p.worker(
-                    move || file::atomic_write(write_target, &copy, ending),
+                    move || file::save(&write_target, &copy, saved.as_deref(), &format),
                     move |result| {
                         let (Some(p), Some(tab)) = (weak.upgrade(), t.upgrade()) else {
                             done(false);
@@ -1211,13 +1274,15 @@ impl EditorPanel {
                         };
                         tab.saving.set(false);
                         match result {
-                            Ok(mtime) => {
+                            Ok((mtime, format)) => {
                                 if !tab.is_closed() && tab.path() == target {
                                     tab.mtime.set(mtime);
+                                    tab.format.replace(format);
                                     tab.conflict.set(None);
                                     tab.missing.set(false);
                                     tab.mark_saved(text, revision);
                                     p.dirty_changed();
+                                    p.update_status();
                                     p.update_notice();
                                     p.emit_by_name::<()>("file-saved", &[&signal_path(&target)]);
                                 }
@@ -1269,11 +1334,24 @@ impl EditorPanel {
         self.imp().jobs.borrow_mut().insert(id, (cancel, source));
     }
     pub fn request_quit(&self, done: impl FnOnce(bool) + 'static) {
+        self.request_end(Prompt::Quit, done);
+    }
+    /// [`Self::request_quit`] for going to another folder; [`Self::close_files`] can follow.
+    pub fn request_leave(&self, done: impl FnOnce(bool) + 'static) {
+        self.request_end(Prompt::Leave, done);
+    }
+    /// Close every file without a question.
+    pub fn close_files(&self) {
+        for tab in self.tabs() {
+            self.discard_tab(&tab);
+        }
+    }
+    fn request_end(&self, prompt: Prompt, done: impl FnOnce(bool) + 'static) {
         if !self.has_unsaved() {
             done(true);
             return;
         }
-        match self.ask(Prompt::Quit) {
+        match self.ask(prompt) {
             Response::Discard => done(true),
             Response::Save => {
                 let weak = self.downgrade();
@@ -1762,14 +1840,15 @@ impl EditorPanel {
         if !t.view.is_editable() {
             return;
         }
-        if command == "comment"
-            && !t.path().extension().is_some_and(|e| {
-                ["py", "sh", "toml", "yaml", "yml", "conf"]
-                    .iter()
-                    .any(|s| e.eq_ignore_ascii_case(s))
-            })
-        {
-            return;
+        let mut comment = ("", "");
+        if command == "comment" {
+            match crate::comments::marks(t.language_name.get(), &t.path()) {
+                Some(marks) => comment = marks,
+                None => {
+                    self.error(crate::comments::missing(t.language_name.get(), &t.path()));
+                    return;
+                }
+            }
         }
         let b = &t.buffer;
         let insert = b.get_insert().expect("buffer insert mark");
@@ -1810,8 +1889,11 @@ impl EditorPanel {
                 end.forward_to_line_end();
             }
             let content = b.text(&start, &end, true).unwrap_or_default();
+            let mut tail = 0;
             let replacement = if command == "comment" {
-                file::toggle_comments(&content)
+                let (text, added) = crate::comments::toggle(&content, comment.0, comment.1);
+                tail = added;
+                text
             } else {
                 content
                     .split('\n')
@@ -1830,7 +1912,7 @@ impl EditorPanel {
                 // The selection stays on its text, so the command can be repeated.
                 let marks = [&insert, &bound].map(|mark| {
                     let mark = (b.iter_at_mark(mark).offset() - offset).max(0) as usize;
-                    offset + file::follow_lines(&content, &replacement, mark) as i32
+                    offset + file::follow_lines(&content, &replacement, mark, tail) as i32
                 });
                 b.delete(&mut start, &mut end);
                 b.insert(&mut b.iter_at_offset(offset), &replacement);

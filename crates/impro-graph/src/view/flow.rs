@@ -585,10 +585,13 @@ impl Inner {
 
     pub(super) fn set_font(self: &Rc<Self>, family: Option<&str>) {
         *self.font.borrow_mut() = family.map(str::to_string);
-        self.painter
-            .borrow_mut()
-            .labels
-            .set_family(family.unwrap_or("sans"));
+        self.painter.borrow_mut().labels.set_family(&match family
+            .filter(|family| !family.is_empty())
+        {
+            Some(family) => impro_core::platform::with_fallbacks(family),
+            None if cfg!(windows) => impro_core::platform::SANS_FAMILY.to_owned(),
+            None => "sans".to_owned(),
+        });
         self.canvas.queue_draw();
     }
 
@@ -1069,7 +1072,6 @@ impl Inner {
         match action {
             ContextAction::Open => self.emit_open(&path, OpenMode::Current),
             ContextAction::OpenNewTab => self.emit_open(&path, OpenMode::NewTab),
-            ContextAction::OpenRightPane => self.emit_open(&path, OpenMode::RightPane),
             ContextAction::Reveal => {
                 for f in self.handlers.reveal.borrow().clone() {
                     f(&path);

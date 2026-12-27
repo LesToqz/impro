@@ -706,6 +706,7 @@ dependencies = [
 name = "impro-core"
 version = "1.0.0"
 dependencies = [
+ "ignore",
  "libc",
  "regex",
  "serde",
@@ -748,7 +749,6 @@ dependencies = [
  "gio",
  "glib",
  "gtk",
- "ignore",
  "impro-chrome",
  "impro-core",
  "impro-ui",
@@ -866,6 +866,7 @@ dependencies = [
  "gtk",
  "impro-core",
  "pango",
+ "pangocairo",
  "serde_json",
 ]
 

@@ -10,6 +10,21 @@ pub(crate) struct SavedLayout {
     pending: [bool; 2],
 }
 
+/// The divider between the left part (editor and bottom dock) and the right dock, as it was looked at
+/// last (see `MainWindow::share_width`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Split {
+    /// The width of both sides, and of the left one in it.
+    whole: i32,
+    place: i32,
+    /// The left part needs this much; when it gets less, GTK lets the explorer cover the rest.
+    least: i32,
+    /// The width that the right dock takes when there is room, with the divider.
+    wanted: i32,
+    /// The person dragged the divider over the left part.
+    over_left: bool,
+}
+
 impl MainWindow {
     pub(crate) fn panels(&self) -> [TerminalPanel; 2] {
         [self.terminal_bottom.clone(), self.terminal_right.clone()]
@@ -296,6 +311,9 @@ impl MainWindow {
     /// Later allocations are coalesced in an idle.
     fn dock_allocated(&self, right: bool) {
         let i = usize::from(right);
+        if right {
+            self.share_width();
+        }
         if self.painted_once.get() || self.closed.get() || !self.size_pending[i].get() {
             self.schedule_dock_size(right);
             return;
@@ -304,6 +322,54 @@ impl MainWindow {
             source.remove();
         }
         self.size_terminal(right);
+    }
+    /// In a narrow window the right dock gives way to the left part, and it takes its width back
+    /// when there is room again. A divider that the person dragged over the left part stays there.
+    fn share_width(&self) {
+        let (dock, before) = (&self.dock, self.split.get());
+        let both = self.terminal_right.get_visible() && self.dock_bottom.get_visible();
+        if self.size_pending[1].get() || !both || self.is_terminal_fullscreen() {
+            return;
+        }
+        let mut now = Split {
+            whole: dock.allocated_width(),
+            place: dock.position(),
+            least: self.left_minimum(),
+            ..before
+        };
+        if now == before {
+            return;
+        }
+        let moved = (now.whole, now.least) == (before.whole, before.least);
+        if moved || before.over_left || before.whole == 0 {
+            now.wanted = now.whole - now.place;
+            now.over_left = now.place < now.least;
+        } else {
+            let divider = dock.handle_window().map_or(0, |window| window.width());
+            let place = (now.whole - now.wanted).max(now.least);
+            let place = place.min(now.whole - divider).max(0);
+            if place != now.place {
+                now.place = place;
+                self.split.set(now);
+                dock.set_position(place);
+                // GTK is just laying out the two sides, and forgets that they need it again.
+                let allocation = dock.allocation();
+                dock.preferred_width();
+                dock.preferred_height_for_width(allocation.width());
+                dock.size_allocate(&allocation);
+                return;
+            }
+        }
+        self.split.set(now);
+    }
+    fn left_minimum(&self) -> i32 {
+        self.dock_bottom.preferred_width().0.max(300)
+    }
+    /// The width of the right dock when there is room for it.
+    pub(crate) fn right_dock_width(&self) -> i32 {
+        let split = self.split.get();
+        let taken = split.whole - split.place;
+        self.terminal_right.allocated_width() + (split.wanted - taken).max(0)
     }
     fn schedule_dock_size(&self, right: bool) {
         let i = usize::from(right);
@@ -360,18 +426,32 @@ impl MainWindow {
         };
         let handle = (extent - first - second).max(0);
         let available = extent - handle;
-        let size = if right {
+        let last = self.dock_sizes[i].get();
+        let wanted = if last > 0 {
+            last
+        } else if right {
             ((extent as f64 * 0.4).round() as i32)
                 .max(380)
                 .min((extent as f64 * 0.6) as i32)
-                .min(available - 300)
         } else {
-            ((extent as f64 * 0.3).round() as i32)
-                .max(150)
-                .min(available - 150)
-        }
-        .max(0);
+            ((extent as f64 * 0.3).round() as i32).max(150)
+        };
+        let least = if right { self.left_minimum() } else { 150 };
+        let size = wanted.min(available - least).max(0);
         self.size_pending[i].set(second != size);
+        if second == size {
+            self.dock_sizes[i].set(0);
+            if right {
+                let place = dock.position();
+                self.split.set(Split {
+                    whole: extent,
+                    place,
+                    least,
+                    wanted: extent - place + wanted - size,
+                    over_left: false,
+                });
+            }
+        }
         panel.set_initial_dock_extent(right, size);
         let position = (available - size).max(0);
         if dock.position() != position {

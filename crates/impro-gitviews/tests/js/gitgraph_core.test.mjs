@@ -183,6 +183,32 @@ test('deleted branches are named by merged_name', () => {
   assert.ok(L.maxSlot - L.minSlot + 1 <= 3, 'short-lived branches reuse lanes');
 });
 
+test('a tag stands at its own commit in both directions', () => {
+  // Merges with a callout below and tags on neighbouring commits leave little room.
+  const rows = [['a', [], [{ name: 'v0.1.0', kind: 'tag' }]]];
+  for (let i = 0; i < 6; i++) {
+    const last = i ? 'm' + (i - 1) : 'a';
+    rows.push(['f' + i, [last]], ['n' + i, [last], [{ name: 'n0.' + i, kind: 'tag' }]]);
+    const refs = [{ name: 'v1.' + i + '.0', kind: 'tag' }, { name: 'stable-' + i, kind: 'tag' }];
+    if (i === 5) refs.push({ name: 'master', kind: 'branch', current: true });
+    rows.push(['m' + i, ['n' + i, 'f' + i], refs, { subject: "Merge branch 'bugfix/crash-" + i + "'" }]);
+  }
+  for (const orientation of ['horizontal', 'vertical']) for (const gap of [76, 50]) {
+    const L = G.assignColors(G.layout(build(rows), orientation), 8, 1);
+    const tags = G.placeLabels(L, { gap }).filter((l) => l.kind === 'tag' && !l.hidden);
+    assert.ok(tags.length >= 10, `${orientation} ${gap}: ${tags.length} tags shown`);
+    assert.ok(tags.filter((t) => !t.lead).length >= 2, `${orientation} ${gap}: some stand at their commit`);
+    // Those further away have a line to their commit.
+    for (const t of tags.filter((l) => !l.lead)) {
+      const along = orientation === 'vertical' ? 'y' : 'x';
+      const size = orientation === 'vertical' ? t.h : t.w;
+      const over = (n) => { const at = G.position(L, n.i, gap)[along]; return at > t[along] && at < t[along] + size; };
+      assert.ok(over(L.nodes[t.node]), `${orientation} ${gap}: ${t.text} does not stand at its commit`);
+      for (const n of L.nodes) if (n.lane === t.lane && n.i !== t.node) assert.ok(!over(n), `${orientation} ${gap}: ${t.text} stands at ${n.short} as well`);
+    }
+  }
+});
+
 test('label collision pass: no overlaps on the showcase, priorities respected', () => {
   for (const gap of [76, 50, 34]) {
     const L = G.assignColors(G.layout(SHOW), 8, 1);

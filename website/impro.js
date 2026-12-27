@@ -180,7 +180,7 @@ const MENUS = {
         ["Toggle Terminal Fullscreen", "Shift+Ctrl+F11", fullTerminal],
         ["Toggle Explorer Sidebar", "Ctrl+B", () => show("side", !shown.side)],
         ["Search in Files", "Shift+Ctrl+F", () => startSearch()],
-        ["Graph view", "Ctrl+Alt+G", () => show("graph", !shown.graph)],
+        ["Graph view", "Ctrl+Shift+G", () => show("graph", !shown.graph)],
         ["Git graph", "Ctrl+Alt+H", () => showGit(!shown.git)],
     ],
     Notes: () => [["New note", "", newNote], [notesOpen ? "Hide notes" : "Show notes", "", () => { notesOpen = !notesOpen; show("side"); renderSide(); }]],
@@ -205,7 +205,7 @@ const COMMANDS = [
     ["File: Quick Switcher", "Ctrl+P", () => palette("files")], ["File: Save", "Ctrl+S", () => save()], ["File: Save All", "Ctrl+Shift+S", saveAll],
     ["View: Terminal Below", "Ctrl+`", () => show("terminal", !shown.terminal)], ["View: Toggle Terminal Fullscreen", "Ctrl+Shift+F11", fullTerminal],
     ["View: Toggle Explorer Sidebar", "Ctrl+B", () => show("side", !shown.side)], ["View: Search in Files", "Ctrl+Shift+F", () => startSearch()],
-    ["Graph view: Open graph view", "Ctrl+Alt+G", () => show("graph")], ["Git graph: Open git graph", "Ctrl+Alt+H", () => showGit(true)],
+    ["Graph view: Open graph view", "Ctrl+Shift+G", () => show("graph")], ["Git graph: Open git graph", "Ctrl+Alt+H", () => showGit(true)],
     ["Markdown: Toggle Markdown preview", "", () => toggleSource()], ["Theme: Next theme", "", () => chooseTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length].id)],
     ["Updates: Check for updates", "", () => updates()],
 ];

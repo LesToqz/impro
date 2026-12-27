@@ -338,9 +338,10 @@ impl ViewChrome {
         let family = self.0.font_family.borrow().clone();
         let family = family
             .map(|s| {
+                let families = impro_core::platform::with_fallbacks(&s);
                 format!(
                     "font-family: \"{}\";",
-                    s.replace('\\', "\\\\").replace('"', "\\\"")
+                    families.replace('\\', "\\\\").replace('"', "\\\"")
                 )
             })
             .unwrap_or_default();

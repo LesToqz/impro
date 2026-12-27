@@ -133,10 +133,13 @@ impl MainWindow {
             }
         }
         let weak = self.weak();
-        view.connect_open_file(move |path, _mode| {
+        view.connect_open_file(move |path, mode| {
             if let Some(this) = weak.upgrade().map(Self) {
                 this.restore_terminal_fullscreen();
-                this.editor.open_file(path);
+                match mode {
+                    impro_graph::OpenMode::Current => this.editor.open_file_for_now(path),
+                    impro_graph::OpenMode::NewTab => this.editor.open_file(path),
+                }
             }
         });
         let weak = self.weak();
@@ -152,7 +155,7 @@ impl MainWindow {
         let weak = self.weak();
         view.connect_create_note(move |name| {
             if let Some(this) = weak.upgrade().map(Self) {
-                this.create_graph_note(name);
+                this.offer_graph_note(name);
             }
         });
         let weak = self.weak();
@@ -250,20 +253,62 @@ impl MainWindow {
         view.open_local_with_depth(&path, 1);
         Some(view)
     }
-    pub fn create_graph_note(&self, name: &str) {
+    /// The file name for a note that a link names but nobody has written yet.
+    fn graph_note_name(&self, name: &str) -> Option<String> {
         if name.trim().is_empty() || name.contains(['/', '\\']) || name.contains("..") {
             self.notify("Graph note names must be simple file names.", "info");
-            return;
+            return None;
         }
-        let name = if name.to_ascii_lowercase().ends_with(".md") {
+        Some(if name.to_ascii_lowercase().ends_with(".md") {
             name.to_owned()
         } else {
             format!("{name}.md")
+        })
+    }
+    /// A click on a missing note: files appear in the project only when the person says so.
+    fn offer_graph_note(&self, name: &str) {
+        let Some(file) = self.graph_note_name(name) else {
+            return;
+        };
+        let dialog = gtk::MessageDialog::new(
+            Some(&self.window),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Question,
+            gtk::ButtonsType::None,
+            &format!("There is no \u{201c}{file}\u{201d} yet."),
+        );
+        impro_chrome::frame_dialog(&dialog, "New Note");
+        dialog.set_secondary_text(Some("Create it in the project folder?"));
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Create", gtk::ResponseType::Ok);
+        dialog.set_default_response(gtk::ResponseType::Ok);
+        let weak = self.weak();
+        let name = name.to_owned();
+        dialog.connect_response(move |dialog, response| {
+            unsafe {
+                dialog.destroy();
+            }
+            if let (gtk::ResponseType::Ok, Some(this)) = (response, weak.upgrade().map(Self)) {
+                this.create_graph_note(&name);
+            }
+        });
+        dialog.show();
+    }
+    pub fn create_graph_note(&self, name: &str) {
+        let Some(name) = self.graph_note_name(name) else {
+            return;
         };
         let root = self.root();
         let weak = self.weak();
         self.worker(
-            move || impro_core::fsops::create_file(root, &name),
+            move || {
+                let path = impro_core::fsops::create_file(root, &name)?;
+                // With its title, as a new note; the caret goes below it.
+                let title = &name[..name.len() - 3];
+                std::fs::write(&path, format!("# {title}\n\n"))
+                    .map_err(|e| impro_core::fsops::FsOpError::Io(e.to_string()))?;
+                Ok::<_, impro_core::fsops::FsOpError>(path)
+            },
             move |result| {
                 if let Some(this) = weak.upgrade().map(Self) {
                     match result {

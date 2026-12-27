@@ -126,33 +126,26 @@ fn shortcut() -> gdk::ModifierType {
 }
 
 #[test]
-fn test_project_buttons_editability_rendering_and_buffer_survival() {
+fn test_project_buttons_editing_in_both_views_and_buffer_survival() {
     common::run(|| {
         let fx = Fx::new();
         let tab = fx.open("guide.md", GUIDE);
         let toggle = toggle_of(&tab).expect("toggle");
         assert!(toggle.is_mapped());
-        assert!(!tab.view.is_editable());
-        assert!(!tab.view.is_cursor_visible());
+        // The preview is there to write in, as for a note.
+        assert!(tab.view.is_editable());
+        assert!(tab.view.is_cursor_visible());
         let button = button_of(&tab);
         assert_eq!(shown(&button).as_deref(), Some("eye"));
-        assert!(fx.status().contains("Markdown (Preview)"));
-        // Even the block holding the insertion mark stays fully rendered.
-        assert!(tab
-            .buffer
-            .start_iter()
-            .has_tag(&live(&tab).tag("hidden").unwrap()));
+        assert!(fx.status().contains("Markdown (Live)"));
         assert_eq!(tab.chrome.width(), 0);
         let original = text(&tab);
-        tab.view
-            .emit_by_name::<()>("insert-at-cursor", &[&"blocked"]);
-        fx.key(k::Return, gdk::ModifierType::empty());
-        fx.panel.edit("tab");
-        for (index, block) in live(&tab).blocks().iter().enumerate() {
-            if block.kind == "line" && block.text.starts_with("- [") {
-                live(&tab).toggle_task(index, 3);
-            }
-        }
+        tab.view.emit_by_name::<()>("insert-at-cursor", &[&"typed"]);
+        // The caret stands behind the hidden mark of the heading.
+        assert_eq!(text(&tab), original.replacen("# ", "# typed", 1));
+        tab.undo(false);
+        assert_eq!(text(&tab), original);
+        fx.ready(&tab);
         let checks: Vec<gtk::CheckButton> = live(&tab)
             .blocks()
             .iter()
@@ -160,9 +153,7 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
             .filter_map(|w| w.downcast::<gtk::CheckButton>().ok())
             .collect();
         assert_eq!(checks.len(), 1);
-        assert!(!checks[0].is_sensitive());
-        checks[0].set_active(true);
-        assert_eq!(text(&tab), original);
+        assert!(checks[0].is_sensitive());
         button.clicked();
         fx.ready(&tab);
         assert_eq!(shown(&button).as_deref(), Some("code"));
@@ -170,7 +161,7 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
         assert!(tab.view.is_cursor_visible());
         assert!(tab.chrome.width() > 0);
         poll(|| !tab.highlighter.pending());
-        assert!(fx.status().contains("Markdown (Code)"));
+        assert!(fx.status().contains("Markdown (Source)"));
         tab.view
             .emit_by_name::<()>("insert-at-cursor", &[&"unsaved "]);
         let edited = text(&tab);
@@ -178,11 +169,11 @@ fn test_project_buttons_editability_rendering_and_buffer_survival() {
         button.clicked();
         fx.ready(&tab);
         assert_eq!(shown(&button).as_deref(), Some("eye"));
-        tab.undo(false);
-        fx.key(k::parenleft, gdk::ModifierType::empty());
         assert_eq!(text(&tab), edited);
         assert!(tab.buffer.is_modified());
-        // A plain click on a rendered web link opens it even in the read-only preview.
+        tab.undo(false);
+        assert_eq!(text(&tab), original);
+        // A plain click on a rendered web link opens it.
         let opened = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
         let log = opened.clone();
         live(&tab).set_uri_opener(Some(Rc::new(move |uri| log.borrow_mut().push(uri.into()))));
@@ -232,7 +223,7 @@ fn test_defaults_tab_switching_shortcut_and_outside_root() {
         fx.panel.set_markdown_mode("preview", None).unwrap();
         fx.key(k::M, shortcut());
         assert_eq!(outside.markdown_mode(), Some("source"));
-        assert!(fx.status().contains("Markdown (Code)"));
+        assert!(fx.status().contains("Markdown (Source)"));
     });
 }
 
@@ -250,7 +241,7 @@ fn test_rename_reclassifies_modes() {
         let renamed = fx.root.join("renamed.md");
         fx.panel.on_path_renamed(&note, &renamed);
         fx.ready(&tab);
-        assert!(!tab.view.is_editable());
+        assert!(tab.view.is_editable());
         assert!(toggle_of(&tab).expect("toggle").is_mapped());
         let outside = fx.root.parent().unwrap().join("outside.md");
         fx.panel.on_path_renamed(&renamed, &outside);
@@ -315,7 +306,7 @@ fn test_root_switch_reclassifies_existing_tabs_without_losing_edits() {
         fx.panel.set_root(Some(&second_root));
         poll(|| !fx.panel.is_busy());
         assert_eq!(project.markdown_mode(), Some("preview"));
-        assert!(!project.view.is_editable());
+        assert!(project.view.is_editable());
         for _ in 0..2 {
             fx.panel.set_root(Some(&fx.root));
             poll(|| !fx.panel.is_busy());

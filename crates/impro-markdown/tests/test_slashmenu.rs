@@ -451,7 +451,9 @@ fn test_theme_font_and_fallback() {
             .clone();
         #[allow(deprecated)]
         let font = title.style_context().font(gtk::StateFlags::NORMAL);
-        assert_eq!(font.family().unwrap(), "DejaVu Serif");
+        // On Windows the fonts for the scripts it lacks follow behind it.
+        let family = font.family().unwrap();
+        assert_eq!(family.split(',').next(), Some("DejaVu Serif"));
         let _ = impro_ui::apply_style(None);
     });
 }

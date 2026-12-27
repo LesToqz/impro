@@ -480,7 +480,6 @@ fn menus_markers_panel_and_modes_leave_the_graph_in_view() {
         for label in [
             "Open file",
             "Open another tab",
-            "Open in right pane",
             "Locate in project tree",
             "Copy file location",
         ] {
@@ -547,6 +546,15 @@ fn menus_markers_panel_and_modes_leave_the_graph_in_view() {
         click(&view, spot(&view, &node(&view, "topic")), 1, NONE);
         assert_shown(&h, &view, "a click on a tag");
         click(&view, spot(&view, &node(&view, "Missing thing")), 1, NONE);
+        // Nothing is created before the person says so.
+        let question = || {
+            gtk::Window::list_toplevels()
+                .into_iter()
+                .find_map(|w| w.downcast::<gtk::MessageDialog>().ok())
+        };
+        poll(|| question().is_some());
+        assert!(!h.dir.path().join("Missing thing.md").exists());
+        question().unwrap().response(gtk::ResponseType::Ok);
         wait_path(&h.w, &h.dir.path().join("Missing thing.md"));
         assert_shown(&h, &view, "a click on a missing target");
 

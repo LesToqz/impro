@@ -255,3 +255,46 @@ fn parsing_performance() {
         max.as_secs_f64() * 1000.
     );
 }
+
+#[test]
+fn test_links_name_headings_and_files_anywhere_in_the_project() {
+    for (link, name, heading) in [
+        ("[[note]]", Some("note"), None),
+        ("[[note#Part one|shown]]", Some("note"), Some("Part one")),
+        ("[[note#part#section]]", Some("note"), Some("section")),
+        ("[[#here]]", None, Some("here")),
+        ("guide.md#set%20up", None, Some("set up")),
+        ("guide.md", None, None),
+    ] {
+        assert_eq!(wiki_name(link).as_deref(), name, "{link}");
+        assert_eq!(link_heading(link).as_deref(), heading, "{link}");
+    }
+    let text = "# Title\n\n```\n## Set up\n```\n\n##  Set up ##\ntext\n### What's new?\n#text\n";
+    for (heading, line) in [
+        ("title", Some(0)),
+        ("Set up", Some(6)),
+        ("set-up", Some(6)),
+        ("What's new?", Some(8)),
+        ("whats-new", Some(8)),
+        ("text", None),
+    ] {
+        assert_eq!(heading_line(text, heading), line, "{heading}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = impro_core::platform::canonicalize(dir.path()).unwrap();
+    let write = |name: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        path
+    };
+    let deep = write("docs/a/b/Plan.md");
+    write("docs/plan.txt");
+    let source = write("notes/today.md");
+    let find = |name: &str| find_wiki(name, &source, Some(&root));
+    assert_eq!(find("plan"), Some(deep));
+    assert_eq!(find("docs/plan"), None);
+    assert_eq!(find("nothing"), None);
+    // A file outside of the open folder looks around itself.
+    assert_eq!(find_wiki("plan", &source, Some(&root.join("docs"))), None);
+}

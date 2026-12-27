@@ -380,6 +380,37 @@ fn test_right_divider_collapses_left_part_and_restores() {
     });
 }
 #[test]
+fn test_right_dock_gives_way_in_a_narrow_window_and_comes_back() {
+    run(|| {
+        let h = Harness::new();
+        impro::welcome::install(&h.w);
+        let resize = |width: i32| {
+            h.w.window.resize(width, 760);
+            poll(|| h.w.window.size().0 == width);
+            frame(&h.w.window);
+        };
+        resize(1500);
+        h.w.toggle_terminal_right();
+        poll(|| h.w.layout_ready());
+        frame(&h.w.window);
+        let width = h.w.terminal_right.allocated_width();
+        let least = h.w.dock_bottom.preferred_width().0.max(300);
+        let left = || h.w.dock_bottom.allocated_width();
+        resize(h.w.sidebar.position() + least + width / 2);
+        poll(|| h.w.dock.position() == least && left() == least);
+        // A file needs less room than the start page.
+        h.open("a.txt", "text\n");
+        poll(|| left() < least);
+        resize(1500);
+        poll(|| h.w.terminal_right.allocated_width() == width);
+        // Dragged over the left part, the divider stays there.
+        h.w.dock.set_position(least / 2);
+        frame(&h.w.window);
+        resize(1480);
+        assert!(h.w.dock.position() < least);
+    });
+}
+#[test]
 fn test_both_collapsed_then_restored() {
     run(|| {
         let h = Harness::new();

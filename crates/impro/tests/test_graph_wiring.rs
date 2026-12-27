@@ -10,7 +10,7 @@ fn test_graph_focus_shortcuts_and_hotkeys_without_webkit() {
         let tab = h.open("a.md", "[[b]]\n");
         h.write("b.md", "[[a]]\n");
         assert!(h.w.graph_views().is_empty());
-        assert!(key(&h.w, "<Control><Alt>g"));
+        assert!(key(&h.w, "<Control><Shift>g"));
         let view = h.w.graph_views()[0].clone();
         poll(|| view.summary().nodes >= 2);
         assert!(!h.w.terminal_focused());
@@ -18,14 +18,14 @@ fn test_graph_focus_shortcuts_and_hotkeys_without_webkit() {
         assert!(key(&h.w, "<Control><Shift><Alt>g"));
         assert_eq!(view.graph_type(), GraphType::Local);
         h.w.editor.open_file(tab.path());
-        h.w.open_graph();
+        assert!(key(&h.w, "<Control><Alt>g"));
         assert_eq!(view.graph_type(), GraphType::Global);
         assert_eq!(h.w.terminal_right.graph_count(), 1);
         assert_eq!(h.w.terminal_right.terminal_count(), 0);
-        assert!(h
-            .w
-            .hotkeys()
-            .contains(&("Graph view: Open graph view".into(), "Ctrl+Alt+G".into())));
+        assert!(h.w.hotkeys().contains(&(
+            "Graph view: Open graph view".into(),
+            "Ctrl+Shift+G / Ctrl+Alt+G".into()
+        )));
     });
 }
 #[test]
@@ -140,7 +140,7 @@ fn test_graph_create_action_validates_and_opens_project_note() {
         h.w.create_graph_note("Created");
         let path = h.dir.path().join("Created.md");
         wait_path(&h.w, &path);
-        assert!(path.is_file());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Created\n\n");
         h.w.create_graph_note("../escape");
         assert!(h
             .w

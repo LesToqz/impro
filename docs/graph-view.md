@@ -63,9 +63,8 @@ defaults, plus traversal defaults in local mode, while retaining search text,
 zoom and section visibility. “Replay project history” is the timeline button's
 accessible label.
 
-A file's menu offers “Open file”, “Open another tab”, “Open in right pane”,
-“Locate in project tree”, and “Copy file location”, in that order. These labels
-express project actions; host action identifiers remain stable.
+A file's menu offers “Open file”, “Open another tab”, “Locate in project tree”, and
+“Copy file location”, in that order.
 
 ## Project data and filters
 
@@ -176,17 +175,17 @@ results, not promises for every project or viewport. See
 ## Window integration and persistence
 
 Either dock's + chooser can host a graph alongside terminal and Git panes, sharing
-the per-dock capacity. View → Graph view, Ctrl+Alt+G and the palette reuse the right
+the per-dock capacity. View → Graph view, Ctrl+Shift+G (or Ctrl+Alt+G) and the palette reuse the right
 graph. View → Local graph or Ctrl+Shift+Alt+G opens the active file at one hop;
 the engine preference defaults to two hops and the panel supports one through six.
 Local traversal follows editor tab changes. The type menu also offers Note graph,
 restricted to `.impro/Notes`. Rebuild graph rescans; Reset camera recentres at zoom
 1 and restarts the layout. Fit frames the existing layout.
 
-Click a file to open it; Ctrl+click or middle click requests another tab. Context
-menu open modes currently converge on the normal tabbed editor, including the
-right-pane request. Tags focus explorer search; unresolved targets with safe,
-simple names create a note in the project root. Drag a marker to pin it during
+Click a file to open it in the preview tab, which the next one takes over, as in the
+explorer; Ctrl+click or middle click opens it in a tab of its own. Tags focus explorer
+search; for an unresolved target with a safe, simple name impro asks whether to create
+a note in the project root. Drag a marker to pin it during
 interaction, drag empty space to pan, and scroll to zoom using the centre/pointer
 anchor rule described under Drawing and motion.
 Arrow keys pan, Shift speeds movement, plus/minus zoom, Enter opens the hovered

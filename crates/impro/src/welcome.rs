@@ -264,7 +264,7 @@ impl Inner {
             let path = path.clone();
             button.connect_clicked(move |_| {
                 if let Some(window) = weak.upgrade().map(MainWindow) {
-                    window.set_root(&path);
+                    window.switch_folder(&path);
                 }
             });
             self.density.restyle(&button);

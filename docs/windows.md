@@ -218,8 +218,8 @@ See [Architecture](ARCHITECTURE.md#platform-backends) for the seams.
 - The installer and `impro.exe` are unsigned.
 - The fit to the screen (see above) was verified on a 1024 x 768 runner only. Windows
   placed on a second monitor, mixed-DPI setups and unusual taskbar positions have not
-  been tried, and the size is not remembered between launches.
-- Several shortcuts use Ctrl+Alt (Graph view Ctrl+Alt+G, Git graph Ctrl+Alt+H, the
+  been tried. The size is remembered between launches, the position is not.
+- Several shortcuts use Ctrl+Alt (local graph Ctrl+Shift+Alt+G, Git graph Ctrl+Alt+H, the
   right dock Ctrl+Alt+`). On keyboard layouts where AltGr produces characters,
   Windows reports AltGr as Ctrl+Alt, so these can collide with typing. They have not
   been audited for this yet.

@@ -116,12 +116,34 @@ fn expand_tilde_with(home: Option<PathBuf>, path: &Path) -> PathBuf {
     }
 }
 
+/// Fonts of Windows for scripts that the usual ones lack: Indian scripts, Korean, Thai, Japanese,
+/// Chinese, Ethiopic, Burmese, symbols and emoji. Pango does not find them there by itself and draws
+/// boxes with numbers. Elsewhere fontconfig does the searching.
+macro_rules! fallback_families {
+    () => {
+        "Nirmala UI,Malgun Gothic,Leelawadee UI,Yu Gothic UI,Microsoft YaHei UI,Ebrima,\
+         Myanmar Text,Segoe UI Symbol,Segoe UI Emoji"
+    };
+}
+/// `family` followed by the fonts for what it lacks (Pango syntax, comma separated).
+pub fn with_fallbacks(family: &str) -> String {
+    if cfg!(windows) {
+        format!("{family},{}", fallback_families!())
+    } else {
+        family.to_owned()
+    }
+}
+
 /// Default family list (Pango syntax, comma separated) for terminals and code. On Windows Pango
 /// resolves the generic `Monospace` to Courier New; Windows' own console and editor fonts read
 /// better and match other Windows software (Cascadia Mono ships with recent Windows and Windows
-/// Terminal, Consolas with every supported Windows).
+/// Terminal, Consolas with every supported Windows). MS Gothic has the Japanese letters exactly two
+/// columns wide.
 pub const MONOSPACE_FAMILY: &str = if cfg!(windows) {
-    "Cascadia Mono,Consolas,Courier New"
+    concat!(
+        "Cascadia Mono,Consolas,Courier New,MS Gothic,",
+        fallback_families!()
+    )
 } else {
     "Monospace"
 };
@@ -129,7 +151,7 @@ pub const MONOSPACE_FAMILY: &str = if cfg!(windows) {
 /// Default family for running text outside the chrome (notes). On Windows the generic
 /// `sans-serif` resolves to Arial; the system's interface font is Segoe UI.
 pub const SANS_FAMILY: &str = if cfg!(windows) {
-    "Segoe UI"
+    concat!("Segoe UI,", fallback_families!())
 } else {
     "sans-serif"
 };

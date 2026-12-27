@@ -248,7 +248,7 @@ fn keys_pan_zoom_activate_and_dismiss() {
 }
 
 #[test]
-fn the_context_menu_has_exactly_the_five_documented_entries_and_acts() {
+fn the_context_menu_has_exactly_the_four_documented_entries_and_acts() {
     run(|| {
         let f = Fixture::new();
         assert!(t::open_context_menu(&f.view, "a.md"));
@@ -261,15 +261,14 @@ fn the_context_menu_has_exactly_the_five_documented_entries_and_acts() {
             [
                 "Open file",
                 "Open another tab",
-                "Open in right pane",
                 "Locate in project tree",
                 "Copy file location"
             ]
         );
         // the title shows the file's name and a separator splits the groups
         let children = menu.children();
-        assert_eq!(children.len(), 7, "title + 3 + separator + 2");
-        assert!(children[4].is::<gtk::SeparatorMenuItem>());
+        assert_eq!(children.len(), 6, "title + 2 + separator + 2");
+        assert!(children[3].is::<gtk::SeparatorMenuItem>());
         let title = children[0]
             .clone()
             .downcast::<gtk::MenuItem>()
@@ -294,14 +293,12 @@ fn the_context_menu_has_exactly_the_five_documented_entries_and_acts() {
         activate(1);
         activate(2);
         activate(3);
-        activate(4);
         let seen = f.seen();
         assert_eq!(
             seen.opened,
             [
                 (f.path("a.md"), OpenMode::Current),
-                (f.path("a.md"), OpenMode::NewTab),
-                (f.path("a.md"), OpenMode::RightPane)
+                (f.path("a.md"), OpenMode::NewTab)
             ]
         );
         assert_eq!(seen.revealed, [f.path("a.md")]);

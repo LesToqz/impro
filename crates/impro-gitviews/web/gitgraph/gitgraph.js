@@ -712,6 +712,15 @@
   function drawChip(lb, p) {
     const x = p.x, y = p.y, w = lb.w, h = lb.h, k = h / 17;
     const isRef = lb.kind === 'ref', c = laneCol(lb.lane);
+    if (lb.lead) {
+      // from the commit to the near end of the label
+      const dx = D.x[lb.node], dy = D.y[lb.node], cy = y + h / 2, ex = x > dx ? x : x + w, r = C.dotR + 1.5;
+      ctx.strokeStyle = c.soft; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (lb.vertical) { ctx.moveTo(dx + (ex > dx ? r : -r), dy); ctx.quadraticCurveTo((dx + ex) / 2, dy, ex, cy); }
+      else { ctx.moveTo(dx, dy + (cy < dy ? -r : r)); ctx.quadraticCurveTo(dx, cy, ex, cy); }
+      ctx.stroke();
+    }
     ctx.fillStyle = pal.tagBg; ctx.strokeStyle = isRef && !lb.dashed ? c.soft : pal.tagBorder; ctx.lineWidth = 1;
     if (lb.dashed) ctx.setLineDash([3, 2]);
     ctx.beginPath(); ctx.rect(x + 0.5, y + 0.5, w - 1, h - 1); ctx.fill(); ctx.stroke();

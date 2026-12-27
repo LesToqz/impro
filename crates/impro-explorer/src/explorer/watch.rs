@@ -242,6 +242,48 @@ impl ExplorerPanel {
         }
     }
 
+    /// Stop watching `path` and everything in it. Windows does not rename a folder while something
+    /// deeper inside is watched. [`Self::watch_again`] goes on.
+    pub(super) fn release_watches(&self, path: &Path) {
+        let imp = self.imp();
+        for monitors in [&imp.dir_monitors, &imp.notes_monitors] {
+            let inside: Vec<PathBuf> = {
+                let monitors = monitors.borrow();
+                monitors
+                    .keys()
+                    .filter(|d| d.starts_with(path))
+                    .cloned()
+                    .collect()
+            };
+            for dir in inside {
+                if let Some(monitor) = monitors.borrow_mut().remove(&dir) {
+                    monitor.cancel();
+                }
+            }
+        }
+        if imp
+            .git_dir
+            .borrow()
+            .as_ref()
+            .is_some_and(|d| d.starts_with(path))
+        {
+            self.set_git_monitor(None);
+        }
+        let active = imp.active_file.borrow().clone();
+        if active.is_some_and(|file| file.starts_with(path)) {
+            self.watch_current_file(None);
+        }
+    }
+
+    /// Watch what [`Self::release_watches`] let go, by its present name.
+    pub(super) fn watch_again(&self) {
+        let active = self.imp().active_file.borrow().clone();
+        self.watch_current_file(active.as_deref());
+        self.schedule_watch_sync();
+        self.refresh_git();
+        self.refresh_notes();
+    }
+
     pub(super) fn stop_watches(&self) {
         let imp = self.imp();
         if let Some(source) = imp.dir_sync.take() {

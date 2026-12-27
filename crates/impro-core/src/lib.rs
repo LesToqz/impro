@@ -8,5 +8,7 @@ pub mod platform;
 pub mod process;
 pub mod settings;
 pub mod text;
+pub mod textfile;
 pub mod themes;
+pub mod walk;
 pub fn init() {}

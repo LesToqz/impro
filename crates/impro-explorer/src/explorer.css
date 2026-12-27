@@ -53,6 +53,7 @@
 .impro-explorer treeview.view.impro-file-tree:selected {{
     background: alpha({ui['overlay']}, 0.095); color: {ui['foreground']}; }}
 .impro-explorer.impro-explorer-compact treeview.view.impro-file-tree {{ -GtkTreeView-vertical-separator: 0; }}
+.impro-dialog-place {{ color: {ui['muted']}; font-size: 12px; padding: 6px 12px; }}
 .impro-dialog-error {{ color: {ui['danger']}; font-size: 12px; padding: 0 12px 6px; }}
 messagedialog.impro-explorer-confirm button.destructive-action {{ color: {ui['danger']}; }}
 /* The notes section repeats the panel above it: a header as tall as the explorer's with a rule

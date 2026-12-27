@@ -168,7 +168,7 @@ pub fn font_family(name: Option<&str>) -> String {
     if name.is_empty() {
         name
     } else {
-        format!("\"{name}\"")
+        format!("\"{}\"", impro_core::platform::with_fallbacks(&name))
     }
 }
 pub fn build_overrides(ui_font: Option<&str>, editor_font: Option<&str>) -> String {

@@ -57,11 +57,23 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
             return;
         }
         timing("activate", started);
-        let owner = MainWindow::with_values(app, &launch.root, preferences.borrow().clone());
+        // Files named on the command line are a visit: they do not become what is open here.
+        let named = !launch.files.is_empty();
+        let keep = qa_path.is_none();
+        let session = (keep && !named).then(|| launch.state.session(&launch.root));
+        let session = session.flatten();
+        let owner = MainWindow::with_workplace(
+            app,
+            &launch.root,
+            preferences.borrow().clone(),
+            launch.state.frame.filter(|_| keep),
+            session.as_ref(),
+        );
         timing("window-shell", started);
         crate::welcome::install(&owner);
         if qa_path.is_none() {
             crate::updates::install(&owner);
+            owner.keep_workplace(!named);
         }
         timing("window-built", started);
         let window = &owner.window;
@@ -97,7 +109,10 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
             }
         }
         crate::launch::start_background(launch.record_target());
-        open_startup_files(&owner.editor, launch.files.clone());
+        match &session {
+            Some(session) => owner.restore_files(session),
+            None => open_startup_files(&owner.editor, launch.files.clone()),
+        }
     });
     let exit = app.run_with_args::<&str>(&[]);
     crate::launch::flush();
@@ -110,23 +125,37 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
 /// Open the files named on the command line once the window exists. Loads are chained so
 /// the tabs appear in argument order, and the first file ends up selected.
 pub fn open_startup_files(editor: &impro_editor::EditorPanel, files: Vec<PathBuf>) {
+    if let Some(first) = files.first().cloned() {
+        open_files(editor, files, first, || {});
+    }
+}
+/// Open files one after the other, so that the tabs keep this order, and end at `front`.
+pub(crate) fn open_files(
+    editor: &impro_editor::EditorPanel,
+    files: Vec<PathBuf>,
+    front: PathBuf,
+    done: impl FnOnce() + 'static,
+) {
     fn step(
         editor: impro_editor::EditorPanel,
         mut files: std::vec::IntoIter<PathBuf>,
-        first: PathBuf,
+        front: PathBuf,
+        done: Box<dyn FnOnce()>,
     ) {
         match files.next() {
             Some(path) => {
                 let again = editor.clone();
-                editor.open_file_with(path, move |_| step(again, files, first));
+                editor.open_file_with(path, move |_| step(again, files, front, done));
             }
-            None if editor.tab_for_path(&first).is_some() => editor.open_file(first),
-            None => {}
+            None => {
+                if editor.tab_for_path(&front).is_some() {
+                    editor.open_file(front);
+                }
+                done();
+            }
         }
     }
-    if let Some(first) = files.first().cloned() {
-        step(editor.clone(), files.into_iter(), first);
-    }
+    step(editor.clone(), files.into_iter(), front, Box::new(done));
 }
 
 /// Attach before show_all(). Captures the first completed paint, with no fixed sleep/timer.

@@ -35,7 +35,8 @@ the crate also contains its native GTK view. No async runtime is used.
 | Module in `crates/impro/src` | Responsibility |
 | --- | --- |
 | `main.rs`, `cli.rs` | Argument parsing (`impro [path ...]`), logging panic hook and process exit |
-| `launch.rs` | Pure launch resolution (project root and files from the arguments, "ambient launch" detection) and the `state.json` store of the last and recent folders and of what the updater remembers |
+| `launch.rs` | Pure launch resolution (project root and files from the arguments, "ambient launch" detection) and the `state.json` store of the last and recent folders, the workplace and what the updater remembers |
+| `session.rs` | The workplace: window size and, per folder, open files, docks and explorer; saving it, bringing it back and going to another folder |
 | `updates.rs` | The update icon and its popup in the window, the daily look, the notice when a download ends |
 | `welcome.rs` | Start page shown while no tab is open: actions with their real shortcuts and recent folders, installed through `EditorPanel::set_empty_widget` |
 | `win/` | Window-frame seam. `policy.rs` holds the pure decisions (title, DWM attribute list, first-run theme, reduce motion) and is tested on Linux; `sys.rs` and `frame.rs` make the Windows OS calls and compile to no-ops elsewhere |
@@ -65,9 +66,12 @@ Project epochs reject responses from a previous Open Folder operation.
    complete widget skeleton: titlebar, explorer, editor, dock containers and
    overlay. Wire menus/signals and apply in-memory preferences. Initial directory
    scanning is asynchronous; it does not wait for the complete tree.
-3. Create the default bottom terminal only when autostart is enabled. Custom
+3. Create the terminals of the remembered workplace, or the default bottom one, only
+   when autostart is enabled. They leave the keyboard to the editor. Custom
    shell paths are validated on a worker before their first pane is spawned.
-   VTE spawning is asynchronous. No graph index or WebKit view is created here.
+   VTE spawning is asynchronous. No graph index or WebKit view is created here: remembered
+   graph and Git panes follow after the first draw, at LOW idle priority. Remembered files
+   are looked up on a worker and then open like those of the command line.
 4. Prepare the first-frame icons, show the window and let GTK allocate/draw the
    complete layout. `layout_ready()` gates the first-paint screenshot milestone.
 5. After that draw, warm the command palette at LOW idle priority. Realisation
@@ -114,6 +118,11 @@ Git/native graph styles also receive explicit theme/font updates from the host.
 `current_theme()` supplies the effective palette after accent overrides.
 See [design-tokens.md](design-tokens.md) for geometry and motion constants.
 
+On Windows Pango finds no replacement font by itself, so every font list ends with the fonts for the
+other scripts (`impro_core::platform::with_fallbacks`). Pango would load such a list again for each
+piece of text, ten times the cost of the layout; `impro-ui/src/fontsets.rs` remembers the loaded fonts
+instead. Without it, large files take twice as long to measure.
+
 ## Data, settings and Markdown
 
 `impro-core` contains pure themes, validation, note transformations and filesystem
@@ -122,9 +131,15 @@ roles. Editor highlighting maps syntect scopes to these roles off-thread.
 Filesystem operations return structured errors, protect project/filesystem roots,
 and do not silently replace a failed trash operation with permanent deletion.
 
-The last and recent folders, and when impro last looked for updates and what it found, are kept
-apart from settings in `state.json` next to `settings.json` (see `launch.rs`), so the settings
-schema is untouched.
+The last and recent folders, the workplace, and when impro last looked for updates and what it
+found, are kept apart from settings in `state.json` next to `settings.json` (see `launch.rs`), so
+the settings schema is untouched. The workplace (`session.rs`) is written two seconds after files or
+panes open and close, when the folder changes and when the window closes; a run that was started
+with files, and a QA run, keep only the size of the window.
+
+`impro-core/src/textfile.rs` turns the bytes of a file into text and back. It keeps the encoding,
+the byte order mark and, in a file that mixes them, the line end of every line; the editor and the
+search share it.
 Settings resolve to `$XDG_CONFIG_HOME/impro/settings.json`, or
 `~/.config/impro/settings.json`. Defaults, ranges and choices are embedded in
 `crates/impro-core/src/{defaults,limits,choices}.json`. Invalid input falls back
@@ -171,7 +186,7 @@ subsequent allocation/paint time. The text of a file is the exception: it goes i
 piece (a fraction of a second for the largest file), because GTK measures and paints again after every
 piece, which made large files read-only for up to a minute.
 
-Search in Files and the quick switcher leave out what Git ignores (`impro-explorer/src/gitignore.rs`).
+Search in Files and the quick switcher leave out what Git ignores (`impro-core/src/walk.rs`).
 The walk reads the rules itself, folder by folder, and starts no `git` program.
 
 The native graph currently advances allocation-free layout steps in bounded

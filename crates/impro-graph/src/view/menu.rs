@@ -52,16 +52,14 @@ impl GraphType {
 pub enum ContextAction {
     Open,
     OpenNewTab,
-    OpenRightPane,
     Reveal,
     CopyPath,
 }
 
-/// Menu entries in display order; a separator follows the third.
-pub const CONTEXT_ITEMS: [(&str, ContextAction); 5] = [
+/// Menu entries in display order; a separator follows the second.
+pub const CONTEXT_ITEMS: [(&str, ContextAction); 4] = [
     ("Open file", ContextAction::Open),
     ("Open another tab", ContextAction::OpenNewTab),
-    ("Open in right pane", ContextAction::OpenRightPane),
     ("Locate in project tree", ContextAction::Reveal),
     ("Copy file location", ContextAction::CopyPath),
 ];
@@ -76,7 +74,7 @@ pub fn context_menu(title: &str, on_action: impl Fn(ContextAction) + 'static) ->
     menu.append(&header);
     let on_action = std::rc::Rc::new(on_action);
     for (i, (text, action)) in CONTEXT_ITEMS.iter().enumerate() {
-        if i == 3 {
+        if i == 2 {
             let sep = gtk::SeparatorMenuItem::new();
             sep.style_context().add_class("impro-graph-menu-separator");
             menu.append(&sep);
@@ -143,14 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn context_entries_are_exactly_the_documented_five() {
+    fn context_entries_are_exactly_the_documented_four() {
         let labels: Vec<&str> = CONTEXT_ITEMS.iter().map(|i| i.0).collect();
         assert_eq!(
             labels,
             [
                 "Open file",
                 "Open another tab",
-                "Open in right pane",
                 "Locate in project tree",
                 "Copy file location"
             ]

@@ -603,3 +603,72 @@ fn test_empty_font_name_keeps_the_code_font_in_open_tabs() {
         assert_eq!(css(), before);
     });
 }
+#[test]
+fn test_undo_takes_words_and_shows_the_place() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.txt", "");
+        let typed = |text: &str| {
+            for c in text.chars() {
+                let letter = c.to_string();
+                t.view.emit_by_name::<()>("insert-at-cursor", &[&letter]);
+            }
+        };
+        typed("two words");
+        for left in ["two ", ""] {
+            t.undo(false);
+            assert_eq!(t.text(), left);
+        }
+        for back in ["two ", "two words"] {
+            t.undo(true);
+            assert_eq!(t.text(), back);
+        }
+        // A save is a place to come back to.
+        assert!(h.save());
+        typed("!?");
+        t.undo(false);
+        assert_eq!(t.text(), "two words");
+        assert!(!h.panel.has_unsaved());
+        // Letters deleted in one go come back in one go, but not together with typed ones.
+        for _ in 0..5 {
+            t.view.emit_by_name::<()>("backspace", &[]);
+        }
+        typed("x");
+        assert_eq!(t.text(), "two x");
+        for left in ["two ", "two words"] {
+            t.undo(false);
+            assert_eq!(t.text(), left);
+        }
+        // Typing over a selection, and in another place.
+        t.buffer
+            .select_range(&t.buffer.iter_at_offset(4), &t.buffer.end_iter());
+        t.buffer.begin_user_action();
+        t.buffer.delete_selection(true, true);
+        typed("l");
+        t.buffer.end_user_action();
+        typed("ines");
+        t.buffer.place_cursor(&t.buffer.start_iter());
+        typed("a");
+        assert_eq!(t.text(), "atwo lines");
+        for left in ["two lines", "two words"] {
+            t.undo(false);
+            assert_eq!(t.text(), left);
+        }
+        // The view goes to where something was undone.
+        let t = h.open("long.txt", &"line\n".repeat(400));
+        h.window.show_all();
+        pump(60);
+        t.view.grab_focus();
+        t.view.emit_by_name::<()>("insert-at-cursor", &[&"new "]);
+        let scroll = t.source_scroll.vadjustment();
+        let bar = t.source_scroll.vscrollbar().unwrap();
+        poll(|| {
+            let end = scroll.upper();
+            bar.emit_by_name::<bool>("change-value", &[&gtk::ScrollType::Jump, &end]);
+            pump(60);
+            scroll.value() > 1000.0
+        });
+        t.undo(false);
+        poll(|| scroll.value() < 100.0);
+    });
+}

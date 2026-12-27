@@ -252,11 +252,15 @@ impl ExplorerPanel {
         let expanded = self.expanded_paths();
         let (old, name) = (path.to_path_buf(), new_name.to_owned());
         let job_old = old.clone();
+        self.release_watches(&old);
         let weak = self.downgrade();
         self.run_op(
             move || fsops::rename(&job_old, &name),
             move |result| {
                 let Some(panel) = weak.upgrade() else { return };
+                if result.is_err() {
+                    panel.watch_again();
+                }
                 if let Ok(new) = &result {
                     let remapped = expanded
                         .into_iter()
@@ -277,8 +281,7 @@ impl ExplorerPanel {
                         .emit_by_name::<()>("path-renamed", &[&model_path(&old), &model_path(new)]);
                     // After the signal, so open tabs already carry their new paths.
                     panel.refresh_search();
-                    panel.refresh_git();
-                    panel.refresh_notes();
+                    panel.watch_again();
                 }
                 done(result);
             },
@@ -334,6 +337,17 @@ impl ExplorerPanel {
 
     /// Ask for a name. `action` runs on OK; an error it reports keeps the dialog open.
     pub fn name_dialog(&self, title: &str, initial: &str, action: NameAction) {
+        self.name_dialog_in(title, initial, None, action);
+    }
+
+    /// [`Self::name_dialog`] that says where the new thing will be.
+    fn name_dialog_in(
+        &self,
+        title: &str,
+        initial: &str,
+        place: Option<String>,
+        action: NameAction,
+    ) {
         let hook = self.imp().hooks.borrow().name_dialog.clone();
         if let Some(hook) = hook {
             hook(title, initial, action);
@@ -371,6 +385,14 @@ impl ExplorerPanel {
             entry.connect_changed(move |_| error_label.set_visible(false));
         }
         content.add(&entry);
+        if let Some(place) = place {
+            let label = gtk::Label::new(Some(&format!("In {place}")));
+            label.set_xalign(0.0);
+            label.set_ellipsize(pango::EllipsizeMode::Start);
+            label.set_tooltip_text(Some(&place));
+            label.style_context().add_class("impro-dialog-place");
+            content.add(&label);
+        }
         content.add(&error_label);
         dialog.show_all();
         entry.grab_focus();
@@ -411,16 +433,30 @@ impl ExplorerPanel {
     pub fn new_dialog(&self, folder: bool) {
         let parent = self.target_folder();
         let weak = self.downgrade();
-        self.name_dialog(
+        let root = self.root();
+        // The folder as the tree shows it, from the name of the project on.
+        let place = match (root.file_name(), parent.strip_prefix(&root)) {
+            (Some(name), Ok(rest)) => join_rest(Path::new(name), rest),
+            _ => parent.clone(),
+        };
+        self.name_dialog_in(
             if folder { "New Folder" } else { "New File" },
             "",
+            Some(place.to_string_lossy().into_owned()),
             Rc::new(move |name, done| {
                 let Some(panel) = weak.upgrade() else { return };
+                let weak = weak.clone();
                 panel.create(
                     &parent,
                     &name,
                     folder,
-                    Box::new(move |r| done(r.map(|_| ()))),
+                    Box::new(move |result| {
+                        // Whoever makes a file wants to write in it.
+                        if let (Ok(path), false, Some(panel)) = (&result, folder, weak.upgrade()) {
+                            panel.emit_file_activated(path);
+                        }
+                        done(result.map(|_| ()));
+                    }),
                 );
             }),
         );

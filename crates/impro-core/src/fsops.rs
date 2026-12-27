@@ -135,7 +135,28 @@ pub fn rename(path: impl AsRef<Path>, new_name: &str) -> Result<PathBuf, FsOpErr
     validate_name(new_name)?;
     let source = absolute(path);
     let target = source.with_file_name(new_name);
-    rename_no_replace(&source, &target).map_err(|e| error(e, &target))?;
+    let mut result = rename_no_replace(&source, &target);
+    // Windows does not rename a folder while anything in it is in use. Watchers and virus scanners
+    // let go after a moment.
+    for _ in 0..8 {
+        let busy = |e: &io::Error| e.kind() == io::ErrorKind::PermissionDenied;
+        if !cfg!(windows) || !result.as_ref().is_err_and(busy) || !source.is_dir() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        result = rename_no_replace(&source, &target);
+    }
+    result.map_err(|e| {
+        if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied && source.is_dir() {
+            FsOpError::Io(
+                "Permission denied. A program may be using this folder, such as a terminal that \
+                 is in it."
+                    .into(),
+            )
+        } else {
+            error(e, &target)
+        }
+    })?;
     Ok(target)
 }
 pub fn removal_target(

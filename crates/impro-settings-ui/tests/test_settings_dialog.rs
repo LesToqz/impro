@@ -320,6 +320,7 @@ fn test_every_new_key_persists_clamps_and_emits() {
                 json!(high as i64)
             } else if let Some(entry) = control.downcast_ref::<gtk::Entry>() {
                 entry.set_text("/bin/bash");
+                entry.emit_activate();
                 json!("/bin/bash")
             } else if let Some(button) = control.downcast_ref::<gtk::FontButton>() {
                 button.set_font("Serif 12");
@@ -517,13 +518,15 @@ fn test_all_controls_silent_initialization_and_graph_roundtrip() {
         let mut snapshot = dialog.values();
         snapshot["graph"]["colorGroups"][0]["query"] = json!("changed");
         assert_eq!(dialog.values()["graph"]["colorGroups"], groups);
-        dialog
-            .control("terminal_shell")
-            .unwrap()
-            .downcast_ref::<gtk::Entry>()
-            .unwrap()
-            .set_text("/missing/impro-shell");
+        let shell = dialog.control("terminal_shell").unwrap();
+        let shell = shell.downcast_ref::<gtk::Entry>().unwrap();
+        let before = changes.borrow().len();
+        shell.set_text("/missing/impro");
+        shell.set_text("/missing/impro-shell");
         assert!(dialog.shell_hint().text().contains("not found"));
+        // Nothing is taken over while the name is being typed.
+        assert_eq!(changes.borrow().len(), before);
+        shell.emit_activate();
         assert_eq!(
             last(&changes),
             ("terminal_shell".to_owned(), json!("/missing/impro-shell"))

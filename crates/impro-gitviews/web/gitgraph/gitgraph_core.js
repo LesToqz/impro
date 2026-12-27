@@ -568,8 +568,13 @@
         const inward = nd.slot < 0 ? 1 : (nd.slot > 0 ? -1 : 1);
         const off = C.dotR + 7 * k;
         const yFor = (sd) => (sd > 0 ? ay + off : ay - off - h);
+        // Above or below its commit, but never above or below the next one as well. Further away only
+        // with a line to it (`lead`). Without any room it is hidden: the card of the commit lists it.
+        const reach = clamp(colW - w / 2 - 8, 0, w / 2 - 4);
         const cands = [];
-        for (const row of [0, 1]) for (const sd of [inward, -inward]) for (const dx of [-w / 2, 4, -w + 4, colW * 0.5, -colW * 0.5 - w]) cands.push({ x: ax + dx, y: yFor(sd) + sd * row * (h + 6), side: sd });
+        const rows = (list, lead) => { for (const row of [0, 1]) for (const sd of [inward, -inward]) for (const dx of list) cands.push({ x: ax + dx, y: yFor(sd) + sd * row * (h + 6), side: sd, lead }); };
+        rows([-w / 2, reach - w / 2, -reach - w / 2], false);
+        rows([colW * 0.5, -colW * 0.5 - w], true);
         want.push({ kind, node: nd.i, lane: nd.lane, text, full: (r.kind === 'tag' ? 'tag ' : r.kind === 'remote' ? 'remote ' : 'branch ') + r.name, w, h, ax, ay, cands, dashed: r.kind === 'remote', refKind: r.kind, priority: (kind === 'tag' ? PRIORITY.tag : PRIORITY.ref) - nd.i / 1e7 });
       }
     }
@@ -592,8 +597,9 @@
         if (lb.kind === 'pill') {
           for (const dy of [38, 68, 98]) lb.cands.push({ x: ax - w / 2, y: ay - dy - h, side: -1 });
         }
+        const chip = lb.kind === 'tag' || lb.kind === 'ref';
         for (const sd of [1, -1]) for (const dy of [0, -28, 28, -56, 56]) {
-          lb.cands.push({ x: sd > 0 ? ax + 25 : ax - 25 - w, y: ay - h / 2 + dy, side: sd });
+          lb.cands.push({ x: sd > 0 ? ax + 25 : ax - 25 - w, y: ay - h / 2 + dy, side: sd, lead: chip && Math.abs(dy) >= 28 });
         }
       }
     }
@@ -633,10 +639,10 @@
       for (const c of lb.cands) {
         const r = { x: c.x, y: c.y, w: lb.w, h: lb.h };
         if (placed.hits(r, 5) || hard.hits(r, 0)) continue;
-        const s = soft.area(r);
+        const s = soft.area(r) + (c.lead ? 120 : 0);       // a line more to follow
         if (s < bestSoft) { best = c; bestSoft = s; if (!s) break; }
       }
-      const res = Object.assign({}, lb, { x: best ? best.x : lb.cands[0].x, y: best ? best.y : lb.cands[0].y, side: best ? best.side : lb.cands[0].side, hidden: !best });
+      const res = Object.assign({}, lb, { x: best ? best.x : lb.cands[0].x, y: best ? best.y : lb.cands[0].y, side: best ? best.side : lb.cands[0].side, lead: !!(best && best.lead), hidden: !best });
       delete res.cands;
       if (res.kind === 'callout') res.px = clamp(res.ax, res.x + 9, res.x + res.w - 9);
       if (best) placed.add({ x: res.x, y: res.y, w: res.w, h: res.h });

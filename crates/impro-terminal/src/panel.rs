@@ -273,6 +273,8 @@ mod imp {
         pub toast: RefCell<Option<LimitToast>>,
         pub animation_ms: Cell<u32>,
         pub resize_gate: Cell<bool>,
+        /// New panes leave the keyboard where it is.
+        pub quiet: Cell<bool>,
         pub initial_extent: Cell<Option<(bool, i32)>>,
         pub commit_pending: Cell<bool>,
         pub commit_clock: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
@@ -313,6 +315,7 @@ mod imp {
                 toast: RefCell::new(None),
                 animation_ms: Cell::new(ANIMATION_MS),
                 resize_gate: Cell::new(true),
+                quiet: Cell::new(false),
                 initial_extent: Cell::new(None),
                 commit_pending: Cell::new(false),
                 commit_clock: RefCell::new(None),
@@ -862,6 +865,9 @@ impl TerminalPanel {
             let f = terminal_bar::fade(&pane.frame, 0.0, 1.0, self.imp().animation_ms.get(), None);
             *pane.fade.borrow_mut() = Some(f);
         }
+        if self.imp().quiet.get() {
+            return true;
+        }
         let weak = self.downgrade();
         let id = pane.id;
         glib::idle_add_local_once(move || {
@@ -872,6 +878,13 @@ impl TerminalPanel {
             }
         });
         true
+    }
+    /// Panes that `add` makes do not take the keyboard, as those that open by themselves.
+    pub fn in_background(&self, add: impl FnOnce() -> bool) -> bool {
+        let before = self.imp().quiet.replace(true);
+        let added = add();
+        self.imp().quiet.set(before);
+        added
     }
     fn animated(&self) -> bool {
         self.imp().animation_ms.get() > 0

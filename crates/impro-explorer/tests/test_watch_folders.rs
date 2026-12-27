@@ -145,3 +145,29 @@ fn test_watching_can_be_switched_off_and_stops_with_the_panel() {
         assert!(panel.watched_folders().is_empty());
     });
 }
+
+/// Windows refuses to rename a folder while something deeper inside is watched.
+#[test]
+fn test_a_folder_is_renamed_while_a_deeper_one_is_watched() {
+    run(|| {
+        let f = setup();
+        let sub = f.p("sub");
+        std::fs::write(sub.join("inner/deep.txt"), "").unwrap();
+        expand(&f.panel, &sub);
+        expand(&f.panel, &sub.join("inner"));
+        f.panel.set_current_file(Some(&sub.join("inner/deep.txt")));
+        pump(50);
+        assert!(f.panel.watched_folders().contains(&sub.join("inner")));
+        let new = rename(&f.panel, &sub, "renamed").unwrap();
+        let watched = |folder: PathBuf| {
+            let panel = f.panel.clone();
+            poll(4000, move || panel.watched_folders().contains(&folder))
+        };
+        assert!(watched(new.join("inner")));
+        std::fs::write(new.join("inner/late.txt"), "").unwrap();
+        assert!(listed(&f, &new.join("inner"), &["deep.txt", "late.txt"]));
+        // A name that is taken changes nothing, and the watching goes on.
+        assert!(rename(&f.panel, &new, "other").is_err());
+        assert!(watched(new.join("inner")));
+    });
+}

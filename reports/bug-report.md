@@ -11,6 +11,8 @@ graph, Git pages, settings, themes and updates.
 - **Impro never crashed.** It also closed cleanly and left no program behind.
 - I found **74 problems: 14 serious, 20 medium and 40 small.**
 - **All 14 serious bugs are fixed in Impro 1.0.0**, and number 18 with them. 1.0.0-rc3 still has them.
+- **The other 19 medium bugs are fixed after 1.0.0.** The next version will have these fixes; 1.0.0 still
+  has the bugs.
 - Numbers 1 to 6 were the worst: they can delete or damage what people write.
 - Number 73 is serious too. It was found late, like number 74, so both come after the small ones.
 
@@ -51,7 +53,7 @@ Line numbers belong to the code of 24 December 2026, with these fixes in it.
 ![Four selected lines, and the same place after pressing Tab: the lines are gone](bug-report/tab-deletes-lines.png)
 
 **Cause:** the Tab command first deletes the selection and then types the spaces
-([panel.rs:1787](../crates/impro-editor/src/panel.rs#L1787)).
+([panel.rs:1866](../crates/impro-editor/src/panel.rs#L1866)).
 
 **Fix idea:** if more than one line is selected, indent each line instead.
 
@@ -70,7 +72,7 @@ with "Reload" and "Keep mine".
 ![The question has only Overwrite and Cancel](bug-report/changed-on-disk.png)
 
 **Cause:** the editor only compares the file when you save. The question is in
-[panel.rs:429](../crates/impro-editor/src/panel.rs#L429).
+[panel.rs:435](../crates/impro-editor/src/panel.rs#L435).
 
 ### 3. The same file opens twice (fixed)
 
@@ -84,8 +86,8 @@ explorer does not show the second one.
 
 **Cause:** the link opens the file as `\\?\C:\...`, the explorer opens it as `C:\...`. Impro thinks these
 are two files. Three places use Rust's own `canonicalize()`:
-[mdview.rs:650](../crates/impro-markdown/src/mdview.rs#L650),
-[mdview.rs:716](../crates/impro-markdown/src/mdview.rs#L716) and
+[mdview.rs:724](../crates/impro-markdown/src/mdview.rs#L724),
+[mdview.rs:790](../crates/impro-markdown/src/mdview.rs#L790) and
 [gitviews.rs:797](../crates/impro-gitviews/src/gitviews.rs#L797).
 
 **Fix idea:** use `impro_core::platform::canonicalize` there. It was made for exactly this problem.
@@ -128,7 +130,7 @@ heading is normal text where you paste it.
 | `"""` | four quotes |
 
 **Cause:** every quote and opening bracket gets a partner, always
-([panel.rs:1702](../crates/impro-editor/src/panel.rs#L1702)).
+([panel.rs:1780](../crates/impro-editor/src/panel.rs#L1780)).
 
 **Fix idea:** no partner for `'` after a letter, and none if a letter follows. Backspace between a new
 pair should remove both.
@@ -158,7 +160,7 @@ added later, so it lies on top of the palette
 
 **What happens:** nothing, until you click into the text.
 
-**Cause:** opening Find gives it the keyboard ([panel.rs:1560](../crates/impro-editor/src/panel.rs#L1560)).
+**Cause:** opening Find gives it the keyboard ([panel.rs:1638](../crates/impro-editor/src/panel.rs#L1638)).
 Nothing gives the keyboard back to the text when Find closes.
 
 ### 9. Changing the theme or accent breaks the code font (fixed)
@@ -170,7 +172,7 @@ right. The old ones stay wrong until you open them again or restart Impro.
 
 ![Code in a normal text font after a theme change](bug-report/theme-breaks-code-font.png)
 
-**Cause:** open tabs get an empty font name ([panel.rs:1503](../crates/impro-editor/src/panel.rs#L1503)).
+**Cause:** open tabs get an empty font name ([panel.rs:1581](../crates/impro-editor/src/panel.rs#L1581)).
 The setting itself is checked for "empty" one line earlier, but the unchecked name goes to the tabs.
 
 ### 10. impro Light: some terminal text cannot be seen (fixed)
@@ -197,7 +199,7 @@ impro Paper has a similar fault: its "black" is the same colour as the backgroun
 ![Many different lines show the same two digits](bug-report/search-line-numbers-cut.png)
 
 **Cause:** the number column takes its width from the first results and never grows
-([searchpanel.rs:279](../crates/impro-explorer/src/searchpanel.rs#L279)).
+([searchpanel.rs:280](../crates/impro-explorer/src/searchpanel.rs#L280)).
 
 ### 12. Quick Switcher and Search are full of build files (fixed)
 
@@ -212,8 +214,8 @@ I opened the Impro project itself in Impro.
 ![The search for "website index" finds only a copy in another folder](bug-report/quick-switcher-wrong-file.png)
 
 **Cause:** the ignored folders do not include `target`, `dist` or `build`
-([search.rs:16](../crates/impro-explorer/src/search.rs#L16)), and `.gitignore` is not used. The limit is
-in [commands.rs:552](../crates/impro/src/commands.rs#L552).
+([walk.rs:10](../crates/impro-core/src/walk.rs#L10)), and `.gitignore` is not used. The limit is
+in [commands.rs:553](../crates/impro/src/commands.rs#L553).
 
 **Fix idea:** follow `.gitignore`. Say "searching..." while it works, and say so when a list is cut.
 
@@ -229,7 +231,7 @@ you. What you type is lost, and Ctrl+End stops at the part that is loaded. The p
 times for other file sizes.
 
 **Cause:** the file goes into the editor in small pieces, for 2 milliseconds at a time, and is locked
-until the end ([tab.rs:398](../crates/impro-editor/src/tab.rs#L398)).
+until the end ([tab.rs:404](../crates/impro-editor/src/tab.rs#L404)).
 
 **Fix idea:** load faster, and show "Loading..." until it is ready.
 
@@ -259,82 +261,95 @@ focus or a palette opens.
 
 ## Medium
 
-**14. Many text files cannot be opened.** Only UTF-8 works. Files in Windows-1252 or UTF-16 are refused,
+**14. Many text files cannot be opened (fixed).** Only UTF-8 works. Files in Windows-1252 or UTF-16 are refused,
 even files you made with `>` in Impro's own PowerShell. The message does not name the file.
-([file.rs:50](../crates/impro-editor/src/file.rs#L50))
+([file.rs:72](../crates/impro-editor/src/file.rs#L72))
+Now the editor and the search also read UTF-16 with a byte order mark and Windows-1252, and a file is saved
+the way it was. Other old encodings, Japanese or Russian ones for example, are still not known: such a file
+opens with wrong letters, but saving it does not damage it.
 
-**15. Some languages show as boxes.** Hindi and Tamil everywhere, Korean and Thai in the code editor,
+**15. Some languages show as boxes (fixed).** Hindi and Tamil everywhere, Korean and Thai in the code editor,
 Japanese in the terminal. Windows has the fonts. Likely cause: the text library does not find a
 replacement font.
 
 ![Hindi and Tamil as boxes in a note](bug-report/missing-scripts.png)
 
-**16. Saving can change lines you did not touch.** If a file has mixed line endings, every line becomes
-CRLF, and Git shows them all as changed. ([file.rs:21](../crates/impro-editor/src/file.rs#L21))
+**16. Saving can change lines you did not touch (fixed).** If a file has mixed line endings, every line becomes
+CRLF, and Git shows them all as changed. ([file.rs:43](../crates/impro-editor/src/file.rs#L43))
 
-**17. Undo is slow to use.** It takes back one letter at a time
-([history.rs:102](../crates/impro-editor/src/history.rs#L102)). If the change is in another part of the
+**17. Undo is slow to use (fixed).** It takes back one letter at a time
+([history.rs:148](../crates/impro-editor/src/history.rs#L148)). If the change is in another part of the
 file, the view does not move there, so you do not see what was undone
-([history.rs:198](../crates/impro-editor/src/history.rs#L198)).
+([history.rs:266](../crates/impro-editor/src/history.rs#L266)).
 
 **18. Shift+Tab and Ctrl+/ lose your selection (fixed).** Press them a second time, and only the last line changes.
 
-**19. Ctrl+/ does nothing in most languages.** It works only in Python, shell, TOML, YAML and `.conf`
+**19. Ctrl+/ does nothing in most languages (fixed).** It works only in Python, shell, TOML, YAML and `.conf`
 files. In JavaScript nothing happens, and there is no message.
-([panel.rs:1767](../crates/impro-editor/src/panel.rs#L1767))
+Now it works in nearly every language, and in other files a message says why nothing happens.
+([panel.rs:1845](../crates/impro-editor/src/panel.rs#L1845))
 
-**20. The sidebar covers your work in a half-screen window.** It happens when something is docked on the
+**20. The sidebar covers your work in a half-screen window (fixed).** It happens when something is docked on the
 right. The left part of the editor, start page and terminal is hidden.
+Now the right dock gets narrower instead, and takes its width back in a wider window.
 
 ![The sidebar covers the start page](bug-report/half-screen-overlap.png)
 
-**21. A Git tag is drawn at the wrong commit.** In the horizontal Git graph, tag v0.2.0 belongs to the
+**21. A Git tag is drawn at the wrong commit (fixed).** In the horizontal Git graph, tag v0.2.0 belongs to the
 merge commit but is drawn under the commit before it. The vertical view is right.
-([gitgraph_core.js:571](../crates/impro-gitviews/web/gitgraph/gitgraph_core.js#L571))
+([gitgraph_core.js:574](../crates/impro-gitviews/web/gitgraph/gitgraph_core.js#L574))
 
 ![The tag v0.2.0 is one commit too far left](bug-report/git-tag-wrong-commit.png)
 
-**22. Search leaves files out without telling you.** Text in files over 1 MB gives "No results". "File
+**22. Search leaves files out without telling you (fixed).** Text in files over 1 MB gives "No results". "File
 names" does not find images: "logo" does not find `images/logo.png`.
-([search.rs:559](../crates/impro-explorer/src/search.rs#L559))
+([search.rs:552](../crates/impro-explorer/src/search.rs#L552))
 
-**23. The Shell setting refuses names.** It asks for a "name or path", but `cmd.exe` is refused; only the
+**23. The Shell setting refuses names (fixed).** It asks for a "name or path", but `cmd.exe` is refused; only the
 full path works. It also checks after every letter, so you get five messages.
 ([preferences.rs:270](../crates/impro/src/preferences.rs#L270); `exec::find_executable` could do this)
 
 ![Five messages while typing cmd.exe](bug-report/shell-field-errors.png)
 
-**24. New File does not open the new file.** The box also does not say in which folder it will be.
+**24. New File does not open the new file (fixed).** The box also does not say in which folder it will be.
 
-**25. New note: the cursor is before the title.** Your first words land in front of the title.
+**25. New note: the cursor is before the title (fixed).** Your first words land in front of the title.
 
-**26. "Code block" inside a table cell breaks the table.**
+**26. "Code block" inside a table cell breaks the table (fixed).** A cell cannot hold a block, so the button
+makes inline code there now.
 
-**27. Markdown files in the project cannot be edited in the preview.** Nothing tells you to switch to the
+**27. Markdown files in the project cannot be edited in the preview (fixed).** Nothing tells you to switch to the
 code view first. The manual says the opposite ("type directly into the document"). In the graph, a click
 on a missing file quietly makes an empty file in the project folder and opens it as a blank page like
-this. ([tab.rs:950](../crates/impro-editor/src/tab.rs#L950), [views.rs:253](../crates/impro/src/views.rs#L253))
+this. ([tab.rs:1023](../crates/impro-editor/src/tab.rs#L1023), [views.rs:256](../crates/impro/src/views.rs#L256))
+Now you can type into the preview of every Markdown file, and the graph asks before it makes a file.
 
-**28. `[[Links]]` often do nothing.** They work only for files in the main folder, the same folder or the
+**28. `[[Links]]` often do nothing (fixed).** They work only for files in the main folder, the same folder or the
 notes folder. For other files nothing happens on a click, although the graph finds them. The part after
-`#` is ignored. ([mdview.rs:642](../crates/impro-markdown/src/mdview.rs#L642))
+`#` is ignored. ([mdview.rs:716](../crates/impro-markdown/src/mdview.rs#L716))
 
-**29. Ctrl+Alt+G does not open the graph on this PC.** Google Drive for desktop uses the same keys and
+**29. Ctrl+Alt+G does not open the graph on this PC (fixed).** Google Drive for desktop uses the same keys and
 opens its own search. This can happen to everybody who has that program.
+Now Ctrl+Shift+G opens the graph, and Ctrl+Alt+G still does where it is free.
 
-**30. After the start the terminal has the keyboard, even if you opened a file.** Start Impro with a file
+**30. After the start the terminal has the keyboard, even if you opened a file (fixed).** Start Impro with a file
 and type: your words go to PowerShell, not into the file (10 of 10 starts). On the start page Ctrl+P types
 `^P` into the terminal, although the page advertises this key for the Quick Switcher. Every new terminal
-takes the keyboard, also the first one. ([panel.rs:870](../crates/impro-terminal/src/panel.rs#L870))
+takes the keyboard, also the first one. ([panel.rs:876](../crates/impro-terminal/src/panel.rs#L876))
 
-**31. Two graph menu entries do not do what they say.** "Open in right pane" and "Open another tab" both
+**31. Two graph menu entries do not do what they say (fixed).** "Open in right pane" and "Open another tab" both
 open a normal tab. ([views.rs:136](../crates/impro/src/views.rs#L136) ignores which one you chose)
+Impro has one group of tabs, so "Open in right pane" is gone. "Open file" now uses the preview tab, and "Open
+another tab" makes one that stays.
 
-**32. Impro forgets your workplace.** After a restart the window size, open files and docks are gone (the
+**32. Impro forgets your workplace (fixed).** After a restart the window size, open files and docks are gone (the
 docs list this as a known limit). "Open Folder" does the opposite: the old project's tabs and terminals
 stay open.
+Now each folder gets its files and docks back, and the window its size. "Open Folder" closes the files of
+the old project (it asks about unsaved ones) and starts its idle terminals again in the new folder. Text you
+did not save is not kept, and a terminal starts empty.
 
-**74. You cannot rename a folder while a file deeper inside it is open.** Example: `src\utils\deep.py` is
+**74. You cannot rename a folder while a file deeper inside it is open (fixed).** Example: `src\utils\deep.py` is
 open and you rename `src`. Impro only says "Permission denied". The reason: Impro watches the folder of the
 open file for changes, and Windows does not rename a folder above a watched one. An unfolded folder deeper
 inside is watched too, so it probably does the same. Fix idea: stop watching for the moment of the rename.
@@ -384,9 +399,9 @@ inside is watched too, so it probably does the same. Fix idea: stop watching for
 | 67 | Git pages | New files say "mode 000000 → 100644" instead of "new file". |
 | 68 | Git pages | Next to several terminals the Git graph is very narrow, and its buttons cover it. |
 | 69 | Settings | Half of the theme list is empty space, and 7 of the 14 themes are hidden above a small arrow. |
-| 70 | Settings | Windows texts name Linux things: "login shell" ([pages.rs:843](../crates/impro-settings-ui/src/pages.rs#L843)), VTE and WebKitGTK ([pages.rs:19](../crates/impro-settings-ui/src/pages.rs#L19)). |
+| 70 | Settings | Windows texts name Linux things: "login shell" ([pages.rs:853](../crates/impro-settings-ui/src/pages.rs#L853)), VTE and WebKitGTK ([pages.rs:19](../crates/impro-settings-ui/src/pages.rs#L19)). |
 | 71 | Settings | Only "Indent width" has no reset arrow. |
-| 72 | Manual | It mentions a "status language label" that is not shown ([line 395](../docs/MANUAL.md#L395)), and a green accent for impro Dark, which is blue now ([line 451](../docs/MANUAL.md#L451)). |
+| 72 | Manual | It mentioned a "status language label" that is not shown, and a green accent for impro Dark, which is blue now **(fixed)**. |
 
 ## Seen once
 

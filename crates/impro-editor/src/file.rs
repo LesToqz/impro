@@ -1,19 +1,41 @@
 //! Blocking file helpers. Panel operations call these on workers.
+use impro_core::textfile::{self, Encoding};
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Arc,
     time::SystemTime,
 };
 pub const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Document {
     pub text: String,
+    /// `LF`, `CRLF` or, if the file has both, `Mixed`.
     pub ending: &'static str,
+    pub encoding: Encoding,
+    /// Which line ends are CRLF, one entry for each, in a file that has both kinds.
+    pub line_ends: Option<Arc<Vec<bool>>>,
     pub mtime: SystemTime,
     pub resolved_path: PathBuf,
+}
+/// How a file stores its text: what a tab has to remember to save it the same way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Format {
+    pub ending: &'static str,
+    pub encoding: Encoding,
+    pub line_ends: Option<Arc<Vec<bool>>>,
+}
+impl Document {
+    pub(crate) fn format(&self) -> Format {
+        Format {
+            ending: self.ending,
+            encoding: self.encoding,
+            line_ends: self.line_ends.clone(),
+        }
+    }
 }
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -34,33 +56,69 @@ pub fn read_file(path: impl AsRef<Path>) -> io::Result<Document> {
     let stream = options.open(path)?;
     let meta = stream.metadata()?;
     if !meta.is_file() {
-        return Err(invalid("Cannot open a non-regular file"));
+        return Err(invalid("it is not a regular file"));
     }
     if meta.len() > MAX_FILE_SIZE as u64 {
-        return Err(invalid("Cannot open files larger than 5 MB"));
+        return Err(invalid("it is larger than 5 MB"));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
     stream
         .take(MAX_FILE_SIZE as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_FILE_SIZE {
-        return Err(invalid("Cannot open files larger than 5 MB"));
+        return Err(invalid("it is larger than 5 MB"));
     }
-    if bytes.contains(&0) {
-        return Err(invalid("cannot open binary or non-UTF-8 file"));
-    }
-    let text =
-        String::from_utf8(bytes).map_err(|_| invalid("cannot open binary or non-UTF-8 file"))?;
+    let (text, encoding) =
+        textfile::decode(bytes).ok_or_else(|| invalid("it is not a text file"))?;
+    let line_ends = textfile::mixed_line_ends(&text).map(Arc::new);
     Ok(Document {
-        ending: detect_line_ending(&text),
+        ending: if line_ends.is_some() {
+            "Mixed"
+        } else {
+            detect_line_ending(&text)
+        },
+        encoding,
+        line_ends,
         text: text.replace("\r\n", "\n"),
         mtime: meta.modified()?,
         resolved_path: impro_core::platform::canonicalize(path).unwrap_or_else(|_| absolute(path)),
     })
 }
-/// Follow symlinks, preserve mode, sync and replace in the destination directory.
+/// Write `text` as UTF-8 with the line ends `ending` (`LF` or `CRLF`).
 pub fn atomic_write(path: impl AsRef<Path>, text: &str, ending: &str) -> io::Result<SystemTime> {
-    let path = path.as_ref();
+    if ending == "CRLF" {
+        replace(path.as_ref(), text.replace('\n', "\r\n").as_bytes())
+    } else {
+        replace(path.as_ref(), text.as_bytes())
+    }
+}
+/// Write `text` the way the file was before, when its text was `saved` (needed for a file with
+/// mixed line ends only). Lines that did not change keep their line end.
+pub(crate) fn save(
+    path: &Path,
+    text: &str,
+    saved: Option<&str>,
+    format: &Format,
+) -> io::Result<(SystemTime, Format)> {
+    let mut format = format.clone();
+    let mut kept = None;
+    if let (Some(ends), Some(saved)) = (&format.line_ends, saved) {
+        let ends = textfile::keep_line_ends(saved, ends, text);
+        kept = Some(textfile::with_line_ends(text, &ends));
+        // The last line of one kind may be gone.
+        (format.ending, format.line_ends) = match (ends.contains(&true), ends.contains(&false)) {
+            (true, true) => ("Mixed", Some(Arc::new(ends))),
+            (true, false) => ("CRLF", None),
+            _ => ("LF", None),
+        };
+    } else if format.ending == "CRLF" {
+        kept = Some(text.replace('\n', "\r\n"));
+    }
+    let text = kept.as_deref().unwrap_or(text);
+    Ok((replace(path, &format.encoding.encode(text))?, format))
+}
+/// Follow symlinks, preserve mode, sync and replace in the destination directory.
+fn replace(path: &Path, bytes: &[u8]) -> io::Result<SystemTime> {
     let target = resolve_target(path)?;
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
     #[cfg(unix)]
@@ -87,11 +145,7 @@ pub fn atomic_write(path: impl AsRef<Path>, text: &str, ending: &str) -> io::Res
     let mut temp = tempfile::Builder::new()
         .prefix(".impro-")
         .tempfile_in(parent)?;
-    if ending == "CRLF" {
-        temp.write_all(text.replace('\n', "\r\n").as_bytes())?;
-    } else {
-        temp.write_all(text.as_bytes())?;
-    }
+    temp.write_all(bytes)?;
     #[cfg(unix)]
     temp.as_file()
         .set_permissions(fs::Permissions::from_mode(mode))?;
@@ -186,13 +240,18 @@ pub fn indent(line: &str, unit: &str) -> String {
     }
 }
 /// Where the character offset `mark` of `old` belongs once its lines are those of `new`, which
-/// differ at their starts only: with the text it stood at, or still at the start of its line.
-pub fn follow_lines(old: &str, new: &str, mark: usize) -> usize {
+/// differ at their starts, and by `tail` characters more (or fewer) at their ends: with the text
+/// it stood at, or still at the start of its line.
+pub fn follow_lines(old: &str, new: &str, mark: usize, tail: isize) -> usize {
     let (mut before, mut after) = (0, 0);
     for (old, new) in old.split('\n').zip(new.split('\n')) {
         let (was, is) = (old.chars().count(), new.chars().count());
         if mark <= before + was {
             let column = mark - before;
+            // Without what was added or removed behind the text of the line.
+            let tail = if old == new { 0 } else { tail };
+            let was = was.saturating_sub(tail.min(0).unsigned_abs());
+            let is = is.saturating_sub(tail.max(0).unsigned_abs());
             return after
                 + if column == 0 {
                     0
@@ -227,34 +286,9 @@ pub fn difference<'a>(old: &str, new: &'a str) -> (usize, usize, &'a str) {
     let length = old[head..old.len() - tail].chars().count();
     (start, start + length, &new[head..new.len() - tail])
 }
-pub fn toggle_comments(text: &str) -> String {
-    let populated: Vec<_> = text.split('\n').filter(|s| !s.trim().is_empty()).collect();
-    let uncomment =
-        !populated.is_empty() && populated.iter().all(|s| s.trim_start().starts_with('#'));
-    text.split('\n')
-        .map(|line| {
-            let prefix = leading_whitespace(line);
-            let body = &line[prefix.len()..];
-            if body.is_empty() {
-                line.to_string()
-            } else if uncomment {
-                format!(
-                    "{prefix}{}",
-                    body.strip_prefix("# ")
-                        .or_else(|| body.strip_prefix('#'))
-                        .unwrap_or(body)
-                )
-            } else {
-                format!("{prefix}# {body}")
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 #[cfg(test)]
 mod line_tests {
-    use super::{difference, follow_lines, indent, toggle_comments, unindent};
+    use super::{difference, follow_lines, indent, unindent};
     #[test]
     fn difference_is_the_smallest_replaced_part() {
         for (old, new, expected) in [
@@ -283,15 +317,22 @@ mod line_tests {
         let (old, new) = ("one\n\n  tw\u{f6}\n", "    one\n\n      tw\u{f6}\n");
         // Line starts stay line starts; everything else moves with its character.
         for (mark, moved) in [(0, 0), (1, 5), (3, 7), (4, 8), (5, 9), (7, 15), (10, 18)] {
-            assert_eq!(follow_lines(old, new, mark), moved, "{mark}");
+            assert_eq!(follow_lines(old, new, mark, 0), moved, "{mark}");
         }
         for (mark, moved) in [(0, 0), (5, 1), (7, 3), (8, 4), (9, 5), (15, 7), (18, 10)] {
-            assert_eq!(follow_lines(new, old, mark), moved, "{mark}");
+            assert_eq!(follow_lines(new, old, mark, 0), moved, "{mark}");
         }
         // A mark behind the changed lines keeps its distance to them.
-        assert_eq!(follow_lines("a", "  a", 2), 4);
-        let commented = toggle_comments("a\nb");
-        assert_eq!(follow_lines("a\nb", &commented, 3), commented.len());
+        assert_eq!(follow_lines("a", "  a", 2, 0), 4);
+        assert_eq!(follow_lines("a\nb", "# a\n# b", 3, 0), 7);
+        // Text behind the lines: a mark at the end of a line stays in front of it.
+        let (old, new) = ("a\n\nbc", "<!-- a -->\n\n<!-- bc -->");
+        for (mark, moved) in [(0, 0), (1, 6), (2, 11), (3, 12), (4, 18), (5, 19)] {
+            assert_eq!(follow_lines(old, new, mark, 4), moved, "{mark}");
+        }
+        for (mark, moved) in [(0, 0), (6, 1), (10, 1), (11, 2), (12, 3), (18, 4), (23, 5)] {
+            assert_eq!(follow_lines(new, old, mark, -4), moved, "{mark}");
+        }
     }
 }
 
@@ -329,5 +370,29 @@ mod line_ending_tests {
         assert_eq!(doc.ending, "CRLF");
         super::atomic_write(&path, &doc.text, doc.ending).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"first\r\nsecond\r\n");
+    }
+    #[test]
+    fn a_file_is_saved_the_way_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("lines.txt");
+        // Both kinds of line ends, in Windows-1252.
+        std::fs::write(&path, b"caf\xe9\r\ntwo\nthree\r\n").unwrap();
+        let doc = super::read_file(&path).unwrap();
+        assert_eq!(doc.text, "caf\u{e9}\ntwo\nthree\n");
+        assert_eq!(
+            (doc.ending, doc.encoding.label()),
+            ("Mixed", "Windows-1252")
+        );
+        let text = "caf\u{e9}\n2\nthree\nfour\n";
+        let (_, format) = super::save(&path, text, Some(&doc.text), &doc.format()).unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"caf\xe9\r\n2\nthree\r\nfour\r\n"
+        );
+        assert_eq!(format.ending, "Mixed");
+        // Without the only LF line it is a file with CRLF.
+        let next = "caf\u{e9}\nthree\n";
+        let (_, format) = super::save(&path, next, Some(text), &format).unwrap();
+        assert_eq!((format.ending, format.line_ends), ("CRLF", None));
     }
 }

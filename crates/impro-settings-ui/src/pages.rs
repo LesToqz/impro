@@ -820,17 +820,27 @@ impl Inner {
             hint.set_text(if text.is_empty() {
                 ""
             } else if shell_found(text) {
-                "Shell will be checked when a terminal opens."
+                "New terminals use it once you press Enter or leave the field."
             } else {
                 "Shell was not found; check its name or executable path."
             });
         }
-        let (weak, shown) = (Rc::downgrade(self), hint.clone());
-        entry.connect_changed(move |e| {
-            let text = e.text().to_string();
-            show_hint(&shown, &text);
-            upgrade(&weak, |i| i.changed("terminal_shell", Value::from(text)));
+        let shown = hint.clone();
+        entry.connect_changed(move |e| show_hint(&shown, &e.text()));
+        // Half a name is no shell: take it over with Enter, or when the person goes on.
+        let weak = Rc::downgrade(self);
+        let commit = Rc::new(move |e: &gtk::Entry| {
+            let text = Value::from(e.text().trim());
+            upgrade(&weak, |i| i.changed("terminal_shell", text));
         });
+        let apply = commit.clone();
+        entry.connect_activate(move |e| apply(e));
+        let apply = commit.clone();
+        entry.connect_focus_out_event(move |e, _| {
+            apply(e);
+            glib::Propagation::Proceed
+        });
+        entry.connect_unmap(move |e| commit(e));
         let (target, shown) = (entry.clone(), hint.clone());
         let setter: Setter = Rc::new(move |v| {
             let text = v.as_str().unwrap_or_default();

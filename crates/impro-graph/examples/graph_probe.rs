@@ -325,9 +325,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let events = Rc::new(RefCell::new(Vec::<Value>::new()));
     let e = events.clone();
     let r = root.clone();
-    view.connect_open_file(move |p,m|e.borrow_mut().push(json!({"type":"open",
+    view.connect_open_file(move |p, m| {
+        e.borrow_mut().push(json!({"type":"open",
         "id":p.strip_prefix(&r).unwrap_or(p).to_string_lossy(),"mode":match m {
-            OpenMode::Current=>"current",OpenMode::NewTab=>"new-tab",OpenMode::RightPane=>"right-pane"}})));
+            OpenMode::Current=>"current",OpenMode::NewTab=>"new-tab"}}))
+    });
     let e = events.clone();
     view.connect_search_tag(move |tag| {
         e.borrow_mut()

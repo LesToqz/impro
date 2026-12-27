@@ -7,15 +7,15 @@ use gtk::prelude::*;
 use impro_editor::*;
 use std::{cell::RefCell, fs, rc::Rc};
 #[test]
-fn test_reject_binary_and_invalid_utf8() {
+fn test_reject_binary() {
     let d = tempfile::tempdir().unwrap();
     let p = d.path().join("file");
-    for content in [b"a\0b".as_slice(), b"\xff"] {
+    for content in [b"a\0b".as_slice(), b"\xff\xfea"] {
         fs::write(&p, content).unwrap();
         assert!(read_file(&p)
             .unwrap_err()
             .to_string()
-            .contains("binary or non-UTF-8"));
+            .contains("not a text file"));
     }
 }
 #[test]
@@ -52,7 +52,7 @@ fn test_reject_nonregular_without_blocking() {
     assert!(read_file(p)
         .unwrap_err()
         .to_string()
-        .contains("non-regular"));
+        .contains("not a regular file"));
 }
 #[test]
 fn test_no_added_newline() {
@@ -107,7 +107,7 @@ fn test_invalid_missing_directory_binary_size() {
             poll(|| !h.panel.is_busy());
             assert!(h.panel.last_error().is_some());
         }
-        for b in [b"\0".as_slice(), b"\xff"] {
+        for b in [b"\0".as_slice(), b"\xff\xfea"] {
             let p = h.dir.path().join("bad");
             fs::write(&p, b).unwrap();
             h.panel.open_file(p);
@@ -329,6 +329,22 @@ fn test_comment_selection_and_unknown_extension() {
         let txt = h.open("a.txt", "plain");
         key(&h.panel, k::slash, true, false);
         assert_eq!(txt.text(), "plain");
+        // It says why nothing happens.
+        assert_eq!(
+            h.panel.last_error().as_deref(),
+            Some("Plain text has no comments.")
+        );
+        let page = h.open("a.html", "<p>\n  <b>x</b>\n</p>");
+        page.buffer.select_range(
+            &page.buffer.iter_at_offset(7),
+            &page.buffer.iter_at_offset(10),
+        );
+        key(&h.panel, k::slash, true, false);
+        assert_eq!(page.text(), "<p>\n  <!-- <b>x</b> -->\n</p>");
+        assert_eq!(selected(&page), "b>x");
+        key(&h.panel, k::slash, true, false);
+        assert_eq!(page.text(), "<p>\n  <b>x</b>\n</p>");
+        assert_eq!(selected(&page), "b>x");
     });
 }
 #[test]
@@ -505,6 +521,38 @@ fn test_shortcut_status_label_and_zoom() {
     });
 }
 #[test]
+fn test_a_link_to_a_heading_shows_it_at_the_top() {
+    run(|| {
+        let h = Harness::new();
+        let filler = "text\n\n".repeat(300);
+        let path = h.dir.path().join("long.md");
+        fs::write(
+            &path,
+            format!("# Long\n\n{filler}## Second part\n\n{filler}"),
+        )
+        .unwrap();
+        for mode in ["preview", "source"] {
+            h.panel.set_md_live_preview(mode == "preview");
+            h.panel.open_heading(&path, "second-part");
+            poll(|| !h.panel.is_busy());
+            let t = h.panel.tab_for_path(&path).unwrap();
+            assert_eq!(t.markdown_mode(), Some(mode));
+            let at = t.buffer.iter_at_offset(t.cursor());
+            assert_eq!(at.line(), 602);
+            let away = || t.view.iter_location(&at).y() - t.view.visible_rect().y();
+            poll(|| away() == 0);
+            pump(300);
+            assert_eq!(away(), 0, "{mode}");
+            // It lets go once the person moves on.
+            t.buffer.place_cursor(&t.buffer.start_iter());
+            t.source_scroll.vadjustment().set_value(0.0);
+            pump(100);
+            assert_eq!(t.source_scroll.vadjustment().value(), 0.0);
+            assert!(h.close(&t));
+        }
+    });
+}
+#[test]
 fn test_scroll_preserved_in_same_view() {
     run(|| {
         let h = Harness::new();
@@ -567,7 +615,7 @@ fn test_project_note_and_outside_modes() {
         let project = h.open("README.md", "# Project");
         assert_eq!(project.markdown_location(), "project");
         assert_eq!(project.markdown_mode(), Some("preview"));
-        assert!(!project.view.is_editable());
+        assert!(project.view.is_editable());
         project.set_markdown_mode("source");
         assert!(project.view.is_editable());
         let note = h.open(".impro/Notes/Note.md", "# Note");

@@ -6,6 +6,7 @@ mod commands;
 mod docks;
 pub mod launch;
 mod preferences;
+pub mod session;
 mod startup_icons;
 pub mod style;
 pub mod updates;
