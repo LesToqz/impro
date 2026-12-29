@@ -4,39 +4,18 @@
 //! bytes. A match's preview string carries the character offset of its shortened display
 //! line. Everything here runs on worker threads; the panel in `searchpanel.rs` only
 //! renders what this module streams.
-use crate::gitignore::Rules;
 use crate::pool::CancelToken;
-use impro_core::{fsops::absolute, text::casefold};
+pub use impro_core::walk::{is_skip_dir, SKIP_DIRS};
+use impro_core::{fsops::absolute, text::casefold, textfile, walk::Rules};
 use regex::{Regex, RegexBuilder};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Directories that are never searched or listed by the quick switcher.
-pub const SKIP_DIRS: [&str; 12] = [
-    ".git",
-    ".hg",
-    ".svn",
-    "__pycache__",
-    "node_modules",
-    ".venv",
-    "venv",
-    ".mypy_cache",
-    ".pytest_cache",
-    ".tox",
-    ".idea",
-    ".ceo",
-];
-pub const MAX_FILE_SIZE: usize = 1024 * 1024;
+/// Larger files are not searched; the editor does not open them either.
+pub const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
 /// Longest preview line shown for a match, in characters.
 pub const MAX_PREVIEW: usize = 200;
-
-pub fn is_skip_dir(name: &str) -> bool {
-    #[cfg(unix)]
-    return SKIP_DIRS.contains(&name);
-    #[cfg(windows)]
-    return SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(name));
-}
 
 /// [`SKIP_DIRS`] in alphabetical order (the settings page lists them that way).
 pub fn skip_dirs_sorted() -> Vec<&'static str> {
@@ -87,6 +66,8 @@ pub struct SearchResults {
     pub truncated: bool,
     pub total_matches: usize,
     pub total_files: usize,
+    /// Text files that are larger than [`MAX_FILE_SIZE`], whose contents were not searched.
+    pub too_large: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -116,7 +97,8 @@ pub type TextProvider<'a> = &'a dyn Fn(&Path) -> Option<String>;
 /// Live-text lookup for a list of paths: one main-thread round trip per call.
 pub type Overlay<'a> = &'a mut dyn FnMut(&[PathBuf]) -> Vec<Option<String>>;
 
-/// Read a file as search text: regular, at most 1 MiB, no NUL in its first 8 KiB, UTF-8.
+/// Read a file as search text: regular, at most [`MAX_FILE_SIZE`], and in an encoding the editor
+/// opens. A NUL behind the first 8 KiB does not matter.
 pub fn read_text(path: &Path) -> Option<String> {
     use std::io::Read;
     let meta = std::fs::symlink_metadata(path).ok()?;
@@ -127,7 +109,8 @@ pub fn read_text(path: &Path) -> Option<String> {
     // Binary files are rejected after their first block instead of being read whole.
     let mut data = vec![0u8; (meta.len() as usize).min(8192)];
     file.read_exact(&mut data).ok()?;
-    if data.contains(&0) {
+    let wide = data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff");
+    if data.contains(&0) && !wide {
         return None;
     }
     data.reserve((meta.len() as usize).saturating_sub(data.len()) + 1);
@@ -137,7 +120,26 @@ pub fn read_text(path: &Path) -> Option<String> {
     if data.len() > MAX_FILE_SIZE {
         return None;
     }
-    String::from_utf8(data).ok()
+    let text = match String::from_utf8(data) {
+        Ok(text) => text,
+        Err(error) => textfile::decode(error.into_bytes())?.0,
+    };
+    // The editor hides a byte order mark, and results count from the same place.
+    Some(match text.strip_prefix('\u{feff}') {
+        Some(rest) => rest.to_owned(),
+        None => text,
+    })
+}
+
+/// Whether [`read_text`] leaves out this file for its size alone.
+fn is_large_text(path: &Path) -> bool {
+    use std::io::Read;
+    let large = |meta: std::fs::Metadata| meta.is_file() && meta.len() > MAX_FILE_SIZE as u64;
+    let mut start = [0u8; 8192];
+    std::fs::symlink_metadata(path).is_ok_and(large)
+        && std::fs::File::open(path)
+            .and_then(|mut file| file.read(&mut start))
+            .is_ok_and(|read| !start[..read].contains(&0))
 }
 
 type WalkHook = Arc<dyn Fn(&CancelToken) + Send + Sync>;
@@ -187,10 +189,6 @@ pub fn relative_to(path: &Path, root: &Path) -> String {
     }
 }
 
-fn has(listing: &[std::fs::DirEntry], name: &str) -> bool {
-    listing.iter().any(|entry| entry.file_name() == name)
-}
-
 /// Every regular, non-symlink file below `root` that Git does not ignore, outside [`SKIP_DIRS`], by
 /// case-folded relative path. Files are not opened here.
 pub fn project_files(root: &Path, cancel: Option<&CancelToken>) -> Vec<PathBuf> {
@@ -213,11 +211,7 @@ pub fn project_files(root: &Path, cancel: Option<&CancelToken>) -> Vec<PathBuf> 
             continue;
         };
         let listing: Vec<_> = listing.flatten().collect();
-        let rules = rules.enter(
-            &directory,
-            has(&listing, ".git"),
-            has(&listing, ".gitignore"),
-        );
+        let rules = rules.enter_listed(&directory, &listing);
         for entry in listing {
             let Ok(kind) = entry.file_type() else {
                 continue;
@@ -260,7 +254,7 @@ pub fn list_project_files(root: &Path, show_hidden: bool, limit: usize) -> Vec<P
             return;
         };
         let listing: Vec<_> = listing.flatten().collect();
-        let rules = rules.enter(dir, has(&listing, ".git"), has(&listing, ".gitignore"));
+        let rules = rules.enter_listed(dir, &listing);
         let (mut dirs, mut files) = (Vec::new(), Vec::new());
         for entry in listing {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -555,10 +549,7 @@ pub fn search_stream(
         if cancel.is_cancelled() {
             return Ok(result);
         }
-        // Eligibility comes from the disk, as for the quick listing of text files.
-        let Some(disk) = read_text(path) else {
-            continue;
-        };
+        // Every file can be found by its name, a picture as well.
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy())
@@ -566,6 +557,12 @@ pub fn search_stream(
         if fold(&name).contains(&needle) {
             result.file_names.push(path.clone());
         }
+        // Eligibility comes from the disk, as for the quick listing of text files.
+        let Some(disk) = read_text(path) else {
+            result.too_large += usize::from(is_large_text(path));
+            progress(&result);
+            continue;
+        };
         if current.as_deref() != Some(path.as_path()) {
             let text = live.get(index).and_then(|t| t.as_deref()).unwrap_or(&disk);
             scan(&mut result, path, text);

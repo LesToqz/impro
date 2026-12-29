@@ -263,11 +263,21 @@ impl Screen {
         )
     }
     pub fn select_start(&mut self, column: usize, row: usize) {
-        self.term.selection = Some(Selection::new(
-            SelectionType::Simple,
-            self.visible_point(column, row),
-            Side::Left,
-        ));
+        self.select_clicked(column, row, 1);
+    }
+    /// Start a selection by characters, or with two clicks by words and with three by lines.
+    pub fn select_clicked(&mut self, column: usize, row: usize, clicks: u32) {
+        let point = self.visible_point(column, row);
+        let cell = &self.term.grid()[point];
+        let spacer = Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER;
+        let blank = cell.c == ' ' && !cell.flags.intersects(spacer);
+        let kind = match clicks {
+            // From a blank the words on both sides would count as one.
+            2 if !blank => SelectionType::Semantic,
+            3 => SelectionType::Lines,
+            _ => SelectionType::Simple,
+        };
+        self.term.selection = Some(Selection::new(kind, point, Side::Left));
     }
     pub fn select_update(&mut self, column: usize, row: usize) {
         let p = self.visible_point(column, row);

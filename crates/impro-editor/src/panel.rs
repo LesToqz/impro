@@ -1,5 +1,6 @@
 use crate::{
     file::{self, Document},
+    strip::{self, TabStrip},
     tab::{EditorTab, TabHeader},
 };
 use gtk::{prelude::*, subclass::prelude::*};
@@ -32,7 +33,11 @@ pub enum Response {
 pub enum Prompt {
     Close(PathBuf),
     Overwrite(PathBuf),
+    /// The text has a character that the encoding of the file lacks.
+    Encoding(PathBuf, impro_core::textfile::Encoding, char),
     Quit,
+    /// Another folder is about to open.
+    Leave,
 }
 pub type DialogHook = Rc<dyn Fn(&EditorPanel, &Prompt) -> Response>;
 type Done = Box<dyn FnOnce(bool)>;
@@ -101,6 +106,7 @@ impl Default for Config {
 }
 pub(crate) struct Widgets {
     pub notebook: gtk::Notebook,
+    pub strip: TabStrip,
     pub stack: gtk::Stack,
     pub overlay: gtk::Overlay,
     pub search_bar: gtk::SearchBar,
@@ -128,6 +134,7 @@ mod imp {
         pub dialog: RefCell<Option<DialogHook>>,
         pub last_error: RefCell<Option<String>>,
         pub(crate) disk: crate::disk::Disk,
+        pub(crate) find: crate::find::Find,
     }
     #[glib::object_subclass]
     impl ObjectSubclass for EditorPanel {
@@ -204,12 +211,21 @@ impl EditorPanel {
         self.set_orientation(gtk::Orientation::Vertical);
         self.style_context().add_class("impro-editor");
         let stack = gtk::Stack::new();
+        // The start page is wide; it does not keep a narrow window from giving a file less.
+        stack.set_hhomogeneous(false);
         let placeholder = gtk::Label::new(Some("impro  -  open a file from the explorer"));
         placeholder.style_context().add_class("impro-empty");
         stack.add_named(&placeholder, "empty");
         let notebook = gtk::Notebook::new();
         notebook.set_scrollable(true);
-        stack.add_named(&notebook, "editor");
+        // Only the pages; the tabs are in a row of their own (see `strip`).
+        notebook.set_show_tabs(false);
+        notebook.set_show_border(false);
+        let strip = self.build_strip();
+        let pages = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pages.pack_start(strip.widget(), false, false, 0);
+        pages.pack_start(&notebook, true, true, 0);
+        stack.add_named(&pages, "editor");
         let overlay = gtk::Overlay::new();
         overlay.add(&stack);
         self.pack_start(&overlay, true, true, 0);
@@ -218,9 +234,17 @@ impl EditorPanel {
         search_bar.style_context().add_class("impro-find-bar");
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         let search_entry = gtk::SearchEntry::new();
+        // Also while it is hidden, the bar counts for the width that the editor needs.
+        search_entry.set_width_chars(6);
+        search_entry.set_max_width_chars(20);
         row.pack_start(&search_entry, true, true, 0);
-        for (label, back) in [("Previous", true), ("Next", false)] {
+        row.pack_start(&self.build_find_label(), false, false, 4);
+        for (label, tooltip, back) in [
+            ("Previous", "Previous hit (Shift+Enter or Shift+F3)", true),
+            ("Next", "Next hit (Enter or F3)", false),
+        ] {
             let button = gtk::Button::with_label(label);
+            button.set_tooltip_text(Some(tooltip));
             let weak = self.downgrade();
             button.connect_clicked(move |_| {
                 if let Some(p) = weak.upgrade() {
@@ -239,10 +263,12 @@ impl EditorPanel {
                 .and_then(|w| w.downcast::<gtk::Window>().ok())
                 .and_then(|w| GtkWindowExt::focused_widget(&w))
                 .is_some_and(|w| w.is_ancestor(bar));
-            if inside && !bar.is_search_mode() {
-                if let Some(p) = weak.upgrade() {
-                    p.focus_current();
-                }
+            let Some(p) = weak.upgrade().filter(|_| !bar.is_search_mode()) else {
+                return;
+            };
+            p.clear_find();
+            if inside {
+                p.focus_current();
             }
         });
         self.pack_start(&search_bar, false, false, 0);
@@ -274,6 +300,7 @@ impl EditorPanel {
             .widgets
             .set(Widgets {
                 notebook: notebook.clone(),
+                strip,
                 stack: stack.clone(),
                 overlay,
                 search_bar,
@@ -290,9 +317,22 @@ impl EditorPanel {
             None
         });
         let weak = self.downgrade();
-        notebook.connect_page_reordered(move |_, _, _| {
+        notebook.connect_page_reordered(move |_, page, index| {
             if let Some(p) = weak.upgrade() {
+                p.widgets().strip.reorder(page, index);
                 p.update_tabs();
+            }
+        });
+        let weak = self.downgrade();
+        notebook.connect_page_removed(move |_, page, _| {
+            if let Some(p) = weak.upgrade() {
+                p.widgets().strip.remove(page);
+            }
+        });
+        let weak = self.downgrade();
+        search_entry.connect_changed(move |_| {
+            if let Some(p) = weak.upgrade() {
+                p.remember_query();
             }
         });
         let weak = self.downgrade();
@@ -306,6 +346,20 @@ impl EditorPanel {
             if let Some(p) = weak.upgrade() {
                 p.find(false, false);
             }
+        });
+        let weak = self.downgrade();
+        search_entry.connect_key_press_event(move |_, event| {
+            use gdk::keys::constants as k;
+            let shift = event.state().contains(gdk::ModifierType::SHIFT_MASK);
+            let enter = [k::Return, k::KP_Enter, k::ISO_Enter].contains(&event.keyval());
+            let Some(p) = weak
+                .upgrade()
+                .filter(|_| event.keyval() == k::F3 || enter && shift)
+            else {
+                return glib::Propagation::Proceed;
+            };
+            p.find_again(shift);
+            glib::Propagation::Stop
         });
         let weak = self.downgrade();
         self.connect_key_press_event(move |_, e| {
@@ -323,6 +377,12 @@ impl EditorPanel {
     config_get! {root:root->Option<PathBuf>,font_size:font->i32,default_font_size:default_font->i32,line_numbers:line_numbers->bool,highlight_line:highlight_line->bool,indent_tabs:indent_tabs->bool,indent_width:indent_width->i32,auto_pair:auto_pair->bool,md_live_preview:md_live_preview->bool,md_readable_width:md_readable_width->bool,slash_commands:slash_commands->bool,syntax_style:syntax->SyntaxColors,chrome:chrome->UiColors}
     pub fn notebook(&self) -> gtk::Notebook {
         self.widgets().notebook.clone()
+    }
+    /// The scrolled row of tabs and the arrows at its ends (test seam).
+    #[doc(hidden)]
+    pub fn tab_strip(&self) -> (gtk::ScrolledWindow, [gtk::Button; 2]) {
+        let strip = &self.widgets().strip;
+        (strip.scroller(), strip.arrows())
     }
     pub fn stack(&self) -> gtk::Stack {
         self.widgets().stack.clone()
@@ -395,9 +455,29 @@ impl EditorPanel {
             .unwrap_or_default()
     }
     pub fn has_unsaved(&self) -> bool {
-        self.tabs()
+        self.tabs().iter().any(|t| t.edited())
+    }
+    /// The names of the files with changes that are not saved, for a sentence: at most four, and how
+    /// many more there are.
+    fn unsaved_names(&self) -> String {
+        const SHOWN: usize = 4;
+        let names: Vec<String> = self
+            .tabs()
             .iter()
-            .any(|t| t.buffer.is_modified() || t.deleted())
+            .filter(|t| t.edited())
+            .map(|t| {
+                let path = t.path();
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                name.to_string_lossy().into_owned()
+            })
+            .collect();
+        let more = names.len().saturating_sub(SHOWN);
+        let shown = names[..names.len() - more].join(", ");
+        match more {
+            0 => shown,
+            1 => format!("{shown} and 1 more file"),
+            _ => format!("{shown} and {more} more files"),
+        }
     }
     pub fn is_busy(&self) -> bool {
         !self.imp().pending.borrow().is_empty() || !self.imp().jobs.borrow().is_empty()
@@ -438,9 +518,29 @@ impl EditorPanel {
                     ("Cancel", Response::Cancel),
                 ],
             ),
-            Prompt::Quit => (
-                "Quit",
-                "Save changes before quitting?".into(),
+            Prompt::Encoding(p, encoding, c) => (
+                "Save",
+                format!(
+                    "{} is a {} file, which cannot contain \u{201c}{c}\u{201d}.",
+                    p.file_name().unwrap_or_default().to_string_lossy(),
+                    encoding.label()
+                ),
+                vec![
+                    ("Save as UTF-8", Response::Save),
+                    ("Cancel", Response::Cancel),
+                ],
+            ),
+            Prompt::Quit | Prompt::Leave => (
+                if matches!(prompt, Prompt::Quit) {
+                    "Quit"
+                } else {
+                    "Open Folder"
+                },
+                if matches!(prompt, Prompt::Quit) {
+                    "Save changes before quitting?".into()
+                } else {
+                    "Save changes before opening the other folder?".into()
+                },
                 vec![
                     ("Save All", Response::Save),
                     ("Discard", Response::Discard),
@@ -459,15 +559,24 @@ impl EditorPanel {
             &text,
         );
         impro_chrome::frame_dialog(&dialog, title);
-        if matches!(prompt, Prompt::Quit) {
+        if matches!(prompt, Prompt::Quit | Prompt::Leave) {
             dialog.set_message_type(gtk::MessageType::Warning);
-            dialog.set_secondary_text(Some("Unsaved changes will be lost if you discard them."));
+            dialog.set_secondary_text(Some(&format!(
+                "Not saved: {}.\nThese changes will be lost if you discard them.",
+                self.unsaved_names()
+            )));
             dialog.set_default_response(gtk::ResponseType::Other(2));
         }
         if matches!(prompt, Prompt::Overwrite(_)) {
             dialog.set_secondary_text(Some(
                 "Overwrite saves your text over the other version. Reload shows that version \
                  instead; Undo brings your text back.",
+            ));
+        }
+        if matches!(prompt, Prompt::Encoding(..)) {
+            dialog.set_secondary_text(Some(
+                "UTF-8 has every character. Some older programs show accented letters of a \
+                 UTF-8 file wrongly.",
             ));
         }
         for (i, (label, _)) in choices.iter().enumerate() {
@@ -509,6 +618,10 @@ impl EditorPanel {
     /// place. A file that is already open is only brought forward.
     pub fn open_file_preview(&self, path: impl AsRef<Path>) {
         self.open_file_options(path, true, false, |_| {});
+    }
+    /// [`Self::open_file_preview`] with the keyboard focus, for a file the person goes to.
+    pub fn open_file_for_now(&self, path: impl AsRef<Path>) {
+        self.open_file_options(path, true, true, |_| {});
     }
     /// The preview tab, if one is open.
     pub fn preview_tab(&self) -> Option<Rc<EditorTab>> {
@@ -611,7 +724,8 @@ impl EditorPanel {
                         }
                         Err(e) => {
                             let pending = p.imp().pending.borrow_mut().remove(&key);
-                            p.error(e.to_string());
+                            let name = key.file_name().unwrap_or(key.as_os_str());
+                            p.error(format!("Cannot open {}: {e}.", name.to_string_lossy()));
                             if let Some(pending) = pending {
                                 for callback in pending.callbacks {
                                     callback(None);
@@ -707,10 +821,9 @@ impl EditorPanel {
         tab.set_preview(preview);
         let n = self.notebook();
         self.imp().assembling.set(true);
-        match slot {
-            Some(index) => n.insert_page(&tab.page, Some(&tab.header.widget), Some(index)),
-            None => n.append_page(&tab.page, Some(&tab.header.widget)),
-        };
+        let strip = &self.widgets().strip;
+        strip.insert(tab.page.upcast_ref(), &tab.header.widget, slot);
+        n.insert_page(&tab.page, None::<&gtk::Widget>, slot);
         self.imp().assembling.set(false);
         n.set_tab_reorderable(&tab.page, true);
         trace("append");
@@ -757,6 +870,21 @@ impl EditorPanel {
                     glib::ControlFlow::Break
                 });
             }
+        });
+    }
+    /// Open a Markdown file at the heading that a link names; without such a heading, at the top.
+    pub fn open_heading(&self, path: impl AsRef<Path>, heading: &str) {
+        let heading = heading.to_owned();
+        self.open_file_with(path, move |tab| {
+            let Some(t) = tab else {
+                return;
+            };
+            let Some(line) = impro_markdown::mdview::heading_line(&t.text(), &heading) else {
+                return;
+            };
+            t.buffer.place_cursor(&t.buffer.iter_at_line(line as i32));
+            t.view.grab_focus();
+            t.show_at_top(line as i32);
         });
     }
     pub fn focus_current(&self) -> bool {
@@ -814,6 +942,8 @@ impl EditorPanel {
         if self.current_view_key().is_some() {
             self.search_bar().set_search_mode(false);
             self.focus_current();
+        } else if came {
+            self.refresh_find();
         }
     }
     fn announce_current(&self) {
@@ -853,9 +983,10 @@ impl EditorPanel {
                 .iter_at_mark(&t.buffer.get_insert().expect("buffer insert mark"))
         });
         status.set_text(&format!(
-            "Ln {}, Col {}  |  UTF-8  |  {}  |  {}",
+            "Ln {}, Col {}  |  {}  |  {}  |  {}",
             cursor.as_ref().map(|i| i.line() + 1).unwrap_or(1),
             cursor.as_ref().map(|i| i.line_offset() + 1).unwrap_or(1),
+            t.as_ref().map(|t| t.encoding()).unwrap_or_default().label(),
             t.as_ref().map(|t| t.ending()).unwrap_or("LF"),
             t.as_ref()
                 .map(|t| t.language())
@@ -871,6 +1002,11 @@ impl EditorPanel {
         let update = |page: &gtk::Widget, h: &TabHeader| {
             if let Some(index) = n.page_num(page) {
                 h.set_strip_position(index, current, count);
+                // Not shown, but read out for blind people.
+                let title = h.label.text();
+                if n.tab_label_text(page).as_ref() != Some(&title) {
+                    n.set_tab_label_text(page, &title);
+                }
             }
         };
         for t in self.tabs() {
@@ -879,6 +1015,7 @@ impl EditorPanel {
         for t in self.view_tabs() {
             update(&t.page, &t.header);
         }
+        self.widgets().strip.show(n.nth_page(current).as_ref());
     }
     pub fn add_view_tab(
         &self,
@@ -942,7 +1079,9 @@ impl EditorPanel {
             .insert(key.into(), tab.clone());
         let n = self.notebook();
         self.imp().assembling.set(true);
-        n.append_page(&tab.page, Some(&tab.header.widget));
+        let strip = &self.widgets().strip;
+        strip.insert(&tab.page, &tab.header.widget, None);
+        n.append_page(&tab.page, None::<&gtk::Widget>);
         self.imp().assembling.set(false);
         n.set_tab_reorderable(&tab.page, true);
         tab.page.show_all();
@@ -989,11 +1128,12 @@ impl EditorPanel {
     fn remove_page(&self, page: &gtk::Widget) {
         let n = self.notebook();
         let index = n.page_num(page);
+        let strip = &self.widgets().strip;
         let successor = index
             .and_then(|i| n.nth_page(Some(i + 1)))
-            .and_then(|p| n.tab_label(&p));
-        let gap = n
-            .tab_label(page)
+            .and_then(|p| strip.header(&p));
+        let gap = strip
+            .header(page)
             .map(|h| h.allocated_width() + 8)
             .unwrap_or(0);
         if let Some(i) = index {
@@ -1029,6 +1169,89 @@ impl EditorPanel {
         self.switched();
         self.dirty_changed();
     }
+    fn build_strip(&self) -> TabStrip {
+        let (select, menu, move_to) = (self.downgrade(), self.downgrade(), self.downgrade());
+        TabStrip::new(strip::Actions {
+            select: Box::new(move |page| {
+                if let Some(p) = select.upgrade() {
+                    let n = p.notebook();
+                    n.set_current_page(n.page_num(page));
+                    p.focus_current();
+                }
+            }),
+            menu: Box::new(move |page, event| {
+                if let Some(p) = menu.upgrade() {
+                    p.tab_menu(page).popup_at_pointer(Some(event));
+                }
+            }),
+            move_to: Box::new(move |page, index| {
+                if let Some(p) = move_to.upgrade() {
+                    p.notebook().reorder_child(page, Some(index));
+                }
+            }),
+        })
+    }
+    /// The menu of the tab of `page`.
+    #[doc(hidden)]
+    pub fn tab_menu(&self, page: &gtk::Widget) -> gtk::Menu {
+        let pages = self.notebook().children();
+        let at = pages.iter().position(|other| other == page).unwrap_or(0);
+        let others: Vec<_> = pages.iter().filter(|p| *p != page).cloned().collect();
+        let right = pages[(at + 1).min(pages.len())..].to_vec();
+        let menu = impro_ui::widgets::menu();
+        for (label, shortcut, pages) in [
+            ("Close", Some("Ctrl+W"), vec![page.clone()]),
+            ("Close Others", None, others),
+            ("Close Tabs to the Right", None, right),
+            ("Close All", None, pages.clone()),
+        ] {
+            let item = impro_chrome::menu_entry(label, shortcut);
+            item.set_sensitive(!pages.is_empty());
+            let weak = self.downgrade();
+            item.connect_activate(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.close_pages(pages.clone());
+                }
+            });
+            menu.append(&item);
+        }
+        let tab = self.tabs().into_iter().find(|t| t.page == *page);
+        if let Some(path) = tab.map(|t| t.path()) {
+            menu.append(&gtk::SeparatorMenuItem::new());
+            let item = impro_chrome::menu_entry("Copy Path", None);
+            item.connect_activate(move |_| {
+                gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).set_text(&path.to_string_lossy());
+            });
+            menu.append(&item);
+        }
+        menu.show_all();
+        menu.connect_selection_done(|menu| {
+            // SAFETY: the menu is dismissed and nothing else refers to it.
+            unsafe { menu.destroy() }
+        });
+        menu
+    }
+    /// Close these pages one after the other, up to the first one that the person wants to keep.
+    fn close_pages(&self, mut pages: Vec<gtk::Widget>) {
+        if pages.is_empty() {
+            return;
+        }
+        let page = pages.remove(0);
+        let view = self.view_tabs().into_iter().find(|t| t.page == page);
+        if let Some(view) = view {
+            self.close_view_tab(&view.key);
+            self.close_pages(pages);
+        } else if let Some(tab) = self.tabs().into_iter().find(|t| t.page == page) {
+            let weak = self.downgrade();
+            self.close_tab(&tab, move |closed| {
+                if let Some(p) = weak.upgrade().filter(|_| closed) {
+                    p.close_pages(pages);
+                }
+            });
+        } else {
+            self.close_pages(pages);
+        }
+    }
     pub fn close_current(&self, done: impl FnOnce(bool) + 'static) {
         if let Some(key) = self.current_view_key() {
             done(self.close_view_tab(&key));
@@ -1055,7 +1278,7 @@ impl EditorPanel {
             done(true);
             return;
         }
-        if tab.buffer.is_modified() || tab.deleted() {
+        if tab.edited() {
             match self.ask(Prompt::Close(tab.path())) {
                 Response::Cancel | Response::Overwrite | Response::Reload => {
                     done(false);
@@ -1105,8 +1328,11 @@ impl EditorPanel {
             done(true);
         }
     }
+    /// Save every file with changes. A deleted file without any does not come back.
     pub fn save_all(&self, done: impl FnOnce(bool) + 'static) {
-        self.save_sequence(self.tabs(), 0, true, Box::new(done));
+        let mut tabs = self.tabs();
+        tabs.retain(|t| !t.deleted() || t.edited());
+        self.save_sequence(tabs, 0, true, Box::new(done));
     }
     fn save_sequence(&self, tabs: Vec<Rc<EditorTab>>, index: usize, ok: bool, done: Done) {
         let Some(tab) = tabs.get(index).cloned() else {
@@ -1189,6 +1415,16 @@ impl EditorPanel {
                         return;
                     }
                 }
+                let mut format = tab.format.borrow().clone();
+                if let Some(c) = format.encoding.lacks(&tab.text()) {
+                    let question = Prompt::Encoding(path.clone(), format.encoding, c);
+                    if p.ask(question) != Response::Save {
+                        tab.saving.set(false);
+                        done(false);
+                        return;
+                    }
+                    format.encoding = Default::default();
+                }
                 if tab.is_closed() {
                     tab.saving.set(false);
                     done(false);
@@ -1196,14 +1432,14 @@ impl EditorPanel {
                 }
                 let text = tab.text();
                 let copy = text.clone();
-                let ending = tab.ending();
+                let saved = (format.line_ends.as_ref()).map(|_| tab.saved_text.borrow().clone());
                 let revision = tab.revision.get();
                 let target = tab.path();
                 let write_target = target.clone();
                 let weak = p.downgrade();
                 let t = Rc::downgrade(&tab);
                 p.worker(
-                    move || file::atomic_write(write_target, &copy, ending),
+                    move || file::save(&write_target, &copy, saved.as_deref(), &format),
                     move |result| {
                         let (Some(p), Some(tab)) = (weak.upgrade(), t.upgrade()) else {
                             done(false);
@@ -1211,13 +1447,15 @@ impl EditorPanel {
                         };
                         tab.saving.set(false);
                         match result {
-                            Ok(mtime) => {
+                            Ok((mtime, format)) => {
                                 if !tab.is_closed() && tab.path() == target {
                                     tab.mtime.set(mtime);
+                                    tab.format.replace(format);
                                     tab.conflict.set(None);
                                     tab.missing.set(false);
                                     tab.mark_saved(text, revision);
                                     p.dirty_changed();
+                                    p.update_status();
                                     p.update_notice();
                                     p.emit_by_name::<()>("file-saved", &[&signal_path(&target)]);
                                 }
@@ -1269,11 +1507,24 @@ impl EditorPanel {
         self.imp().jobs.borrow_mut().insert(id, (cancel, source));
     }
     pub fn request_quit(&self, done: impl FnOnce(bool) + 'static) {
+        self.request_end(Prompt::Quit, done);
+    }
+    /// [`Self::request_quit`] for going to another folder; [`Self::close_files`] can follow.
+    pub fn request_leave(&self, done: impl FnOnce(bool) + 'static) {
+        self.request_end(Prompt::Leave, done);
+    }
+    /// Close every file without a question.
+    pub fn close_files(&self) {
+        for tab in self.tabs() {
+            self.discard_tab(&tab);
+        }
+    }
+    fn request_end(&self, prompt: Prompt, done: impl FnOnce(bool) + 'static) {
         if !self.has_unsaved() {
             done(true);
             return;
         }
-        match self.ask(Prompt::Quit) {
+        match self.ask(prompt) {
             Response::Discard => done(true),
             Response::Save => {
                 let weak = self.downgrade();
@@ -1557,51 +1808,6 @@ impl EditorPanel {
             self.set_font_family(Some(family));
         }
     }
-    pub fn focus_find(&self) {
-        if self.current_tab().is_some() {
-            self.search_bar().set_search_mode(true);
-            self.search_entry().grab_focus();
-        }
-    }
-    pub fn find(&self, backwards: bool, from_cursor: bool) {
-        let query = self.search_entry().text();
-        let style = self.search_entry().style_context();
-        let Some(t) = self.current_tab() else {
-            style.remove_class("error");
-            return;
-        };
-        if query.is_empty() {
-            style.remove_class("error");
-            return;
-        }
-        let b = &t.buffer;
-        let origin = b
-            .selection_bounds()
-            .map(|(a, z)| if backwards || from_cursor { a } else { z })
-            .unwrap_or_else(|| b.iter_at_mark(&b.get_insert().expect("buffer insert mark")));
-        let flags = gtk::TextSearchFlags::CASE_INSENSITIVE | gtk::TextSearchFlags::TEXT_ONLY;
-        let search = |i: gtk::TextIter| {
-            if backwards {
-                i.backward_search(&query, flags, None)
-            } else {
-                i.forward_search(&query, flags, None)
-            }
-        };
-        let found = search(origin).or_else(|| {
-            search(if backwards {
-                b.end_iter()
-            } else {
-                b.start_iter()
-            })
-        });
-        if let Some((mut a, z)) = found {
-            style.remove_class("error");
-            b.select_range(&a, &z);
-            t.view.scroll_to_iter(&mut a, 0.1, false, 0.0, 0.0);
-        } else {
-            style.add_class("error");
-        }
-    }
     fn tab_shortcut(&self, event: &gdk::EventKey) -> bool {
         use gdk::keys::constants as k;
         if !event.state().contains(gdk::ModifierType::CONTROL_MASK) {
@@ -1648,6 +1854,10 @@ impl EditorPanel {
         let key = event.keyval();
         let ctrl = event.state().contains(gdk::ModifierType::CONTROL_MASK);
         let shift = event.state().contains(gdk::ModifierType::SHIFT_MASK);
+        if key == k::F3 && !ctrl {
+            self.find_again(shift);
+            return true;
+        }
         if ctrl {
             if shift && [k::m, k::M].contains(&key) && t.markdown_mode().is_some() {
                 t.set_markdown_mode(if t.markdown_mode() == Some("source") {
@@ -1762,14 +1972,15 @@ impl EditorPanel {
         if !t.view.is_editable() {
             return;
         }
-        if command == "comment"
-            && !t.path().extension().is_some_and(|e| {
-                ["py", "sh", "toml", "yaml", "yml", "conf"]
-                    .iter()
-                    .any(|s| e.eq_ignore_ascii_case(s))
-            })
-        {
-            return;
+        let mut comment = ("", "");
+        if command == "comment" {
+            match crate::comments::marks(t.language_name.get(), &t.path()) {
+                Some(marks) => comment = marks,
+                None => {
+                    self.error(crate::comments::missing(t.language_name.get(), &t.path()));
+                    return;
+                }
+            }
         }
         let b = &t.buffer;
         let insert = b.get_insert().expect("buffer insert mark");
@@ -1810,8 +2021,11 @@ impl EditorPanel {
                 end.forward_to_line_end();
             }
             let content = b.text(&start, &end, true).unwrap_or_default();
+            let mut tail = 0;
             let replacement = if command == "comment" {
-                file::toggle_comments(&content)
+                let (text, added) = crate::comments::toggle(&content, comment.0, comment.1);
+                tail = added;
+                text
             } else {
                 content
                     .split('\n')
@@ -1830,7 +2044,7 @@ impl EditorPanel {
                 // The selection stays on its text, so the command can be repeated.
                 let marks = [&insert, &bound].map(|mark| {
                     let mark = (b.iter_at_mark(mark).offset() - offset).max(0) as usize;
-                    offset + file::follow_lines(&content, &replacement, mark) as i32
+                    offset + file::follow_lines(&content, &replacement, mark, tail) as i32
                 });
                 b.delete(&mut start, &mut end);
                 b.insert(&mut b.iter_at_offset(offset), &replacement);

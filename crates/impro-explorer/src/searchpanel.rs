@@ -42,6 +42,7 @@ struct Batch {
     truncated: bool,
     total_matches: usize,
     total_files: usize,
+    too_large: usize,
     error: Option<SearchError>,
     done: bool,
 }
@@ -779,6 +780,7 @@ impl SearchPanel {
             results.truncated = batch.truncated;
             results.total_matches = batch.total_matches;
             results.total_files = batch.total_files;
+            results.too_large = batch.too_large;
         }
         imp.searching.set(!batch.done);
         self.schedule_render();
@@ -796,6 +798,7 @@ impl SearchPanel {
             truncated: results.truncated,
             total_matches: results.total_matches,
             total_files: results.total_files,
+            too_large: results.too_large,
             error: None,
             done,
         })
@@ -1073,15 +1076,16 @@ impl SearchPanel {
     }
 
     fn update_summary(&self) {
+        use impro_core::text::count;
         let imp = self.imp();
         let results = imp.results.borrow();
         let summary = if results.truncated {
             format!("Showing the first {} results", results.total_matches)
         } else if results.total_matches > 0 {
             format!(
-                "{} results in {} files{}",
-                results.total_matches,
-                results.total_files,
+                "{} in {}{}",
+                count(results.total_matches, "result"),
+                count(results.total_files, "file"),
                 if imp.searching.get() {
                     ", searching…"
                 } else {
@@ -1089,11 +1093,17 @@ impl SearchPanel {
                 }
             )
         } else if !results.file_names.is_empty() {
-            format!("{} file name results", results.file_names.len())
+            count(results.file_names.len(), "file name result")
         } else if imp.searching.get() {
             "Searching…".to_owned()
         } else {
             "No results".to_owned()
+        };
+        let summary = match results.too_large {
+            0 => summary,
+            _ if imp.searching.get() => summary,
+            1 => format!("{summary}; 1 file over 5 MB not searched"),
+            n => format!("{summary}; {n} files over 5 MB not searched"),
         };
         drop(results);
         self.set_summary(&summary);
@@ -1297,6 +1307,7 @@ fn run_search(
                 truncated: results.truncated,
                 total_matches: results.total_matches,
                 total_files: results.total_files,
+                too_large: results.too_large,
                 error: None,
                 done,
             };
@@ -1366,6 +1377,7 @@ fn run_search(
                 truncated: false,
                 total_matches: 0,
                 total_files: 0,
+                too_large: 0,
                 error: Some(error),
                 done: true,
             }));

@@ -256,7 +256,7 @@ impl MainWindow {
                 panel.set_shell("");
             }
             if autostart {
-                self.terminal_bottom.new_terminal();
+                self.open_startup_panes();
             }
             return;
         }
@@ -267,8 +267,8 @@ impl MainWindow {
         let expected = shell.clone();
         let weak = self.weak();
         self.worker(
-            move || impro_core::platform::is_executable(std::path::Path::new(&shell)),
-            move |valid| {
+            move || impro_core::platform::find_executable(shell.trim()),
+            move |found| {
                 if let Some(this) = weak.upgrade().map(Self) {
                     if this.values()["terminal_shell"].as_str() != Some(&expected) {
                         return;
@@ -277,13 +277,15 @@ impl MainWindow {
                         this.startup_shell_pending.set(false);
                         this.window.queue_draw();
                     }
+                    let program = found.as_ref().and_then(|path| path.to_str());
                     for panel in this.panels() {
-                        panel.set_shell(if valid { &expected } else { "" });
+                        panel.set_shell(program.unwrap_or_default());
                     }
-                    if !valid {
+                    if program.is_none() {
                         this.notify(
                             &format!(
-                                "Shell {expected} is not executable; using the default shell."
+                                "There is no program \u{201c}{expected}\u{201d}; new terminals use \
+                                 the default shell."
                             ),
                             "info",
                         );
@@ -292,7 +294,7 @@ impl MainWindow {
                         && this.feature_enabled("terminal")
                         && this.terminal_bottom.pane_count() == 0
                     {
-                        this.terminal_bottom.new_terminal();
+                        this.open_startup_panes();
                     }
                 }
             },

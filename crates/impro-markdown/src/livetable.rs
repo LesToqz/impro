@@ -68,15 +68,14 @@ pub fn alignment(rule: &str) -> Option<&'static str> {
         None
     }
 }
-/// Character ranges of stripped cell source. Unlike the parser this helper
-/// retains all columns so malformed excess cells can be preserved on editing.
-pub fn cell_spans(line: &str) -> Vec<(usize, usize)> {
+/// Byte ranges of the cells of a line, from pipe to pipe.
+fn cell_bounds(line: &str) -> Vec<(usize, usize)> {
     let first = line.len() - line.trim_start().len();
     let end = line.trim_end().len();
     let mut bounds = Vec::new();
     let mut last = first;
     if first > end {
-        return vec![(line[..first].chars().count(), line[..first].chars().count())];
+        return vec![(first, first)];
     }
     for at in mdview::separators(line).filter(|&i| i >= first && i < end) {
         bounds.push((last, at));
@@ -94,6 +93,11 @@ pub fn cell_spans(line: &str) -> Vec<(usize, usize)> {
         bounds.pop();
     }
     bounds
+}
+/// Character ranges of stripped cell source. Unlike the parser this helper
+/// retains all columns so malformed excess cells can be preserved on editing.
+pub fn cell_spans(line: &str) -> Vec<(usize, usize)> {
+    cell_bounds(line)
         .into_iter()
         .map(|(a, b)| {
             let s = &line[a..b];
@@ -1160,12 +1164,17 @@ impl TableView {
         } else {
             relative.saturating_sub(position)
         };
+        // The spaces after the text of a cell belong to it too.
+        let ends: Vec<_> = cell_bounds(line)
+            .into_iter()
+            .map(|(_, end)| line[..end].chars().count())
+            .collect();
         let (column, (a, b)) = spans
             .iter()
             .take(self.column_count())
             .copied()
             .enumerate()
-            .find(|(c, (_, b))| within <= *b || c + 1 == spans.len().min(self.column_count()))
+            .find(|(c, _)| within <= ends[*c] || c + 1 == spans.len().min(self.column_count()))
             .unwrap_or((0, (0, 0)));
         let source = &line[byte_at(line, a)..byte_at(line, b)];
         Focus {
@@ -1203,8 +1212,17 @@ impl TableView {
             .iter()
             .map(|v| v.chars().count() + 1)
             .sum::<usize>();
-        if let Some(&(a, b)) = cell_spans(lines[index]).get(column) {
-            position += (a + to_source(&value).chars().count()).min(b);
+        let line = lines[index];
+        let bounds = cell_bounds(line).get(column).copied();
+        if let (Some(&(a, b)), Some((from, to))) = (cell_spans(line).get(column), bounds) {
+            // `a` and `b` leave out the spaces around the text, but the caret may be among them.
+            let source = self.cell(row, column).map(|cell| cell.source());
+            let source = source.unwrap_or_default();
+            let spaces = source.chars().take_while(|c| c.is_whitespace()).count();
+            let spaces = if a < b { spaces } else { 0 };
+            let start = a.saturating_sub(spaces).max(line[..from].chars().count());
+            let end = b.max(line[..to].chars().count().saturating_sub(1));
+            position += (start + to_source(&value).chars().count()).min(end);
         }
         let buffer = t.0.host.view().buffer().expect("view buffer");
         let offset = self.0.block.offset(&buffer) + position.min(text.chars().count()) as i32;

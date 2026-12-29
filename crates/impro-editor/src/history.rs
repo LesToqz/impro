@@ -1,9 +1,13 @@
-//! Edit records retain changed ranges rather than whole document snapshots.
+//! Edit records retain changed ranges rather than whole document snapshots. Letters typed or
+//! deleted one after the other are one step, up to the end of a word.
 use gtk::prelude::*;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
+    time::{Duration, Instant},
 };
+/// After such a pause the next letter starts a step of its own.
+const PAUSE: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 struct Edit {
     offset: i32,
@@ -15,6 +19,48 @@ struct Action {
     before: i32,
     after: i32,
     id: u64,
+    /// When its last letter was typed or deleted, if the next one can join it.
+    open: Option<Instant>,
+}
+/// The one letter of an edit that typing (or deleting with a key) makes. A line break is no letter.
+fn letter(edit: &Edit) -> Option<char> {
+    let mut chars = edit.text.chars();
+    let first = chars.next().filter(|c| *c != '\n')?;
+    chars.next().is_none().then_some(first)
+}
+impl Action {
+    /// Take in the edit that follows, if both belong to one run of typing or of deleting.
+    fn join(&mut self, next: &[Edit], after: i32, id: u64) -> bool {
+        let ([edit], Some(at)) = (next, self.open) else {
+            return false;
+        };
+        let (Some(new), Some(last)) = (letter(edit), self.edits.last_mut()) else {
+            return false;
+        };
+        if at.elapsed() > PAUSE || last.inserted != edit.inserted {
+            return false;
+        }
+        let end = last.offset + last.text.chars().count() as i32;
+        if edit.inserted {
+            // The space behind a word belongs to it, the next word does not.
+            let word_ended = last.text.ends_with(char::is_whitespace) && !new.is_whitespace();
+            if edit.offset != end || word_ended {
+                return false;
+            }
+            last.text.push(new);
+        } else if edit.offset == last.offset {
+            last.text.push(new);
+        } else if edit.offset + 1 == last.offset {
+            last.text.insert(0, new);
+            last.offset = edit.offset;
+        } else {
+            return false;
+        }
+        self.after = after;
+        self.id = id;
+        self.open = Some(Instant::now());
+        true
+    }
 }
 #[derive(Default)]
 struct State {
@@ -125,14 +171,34 @@ impl History {
         let index = s.index;
         s.actions.truncate(index);
         s.next += 1;
+        let (edits, id, saved) = (std::mem::take(&mut s.pending), s.next, s.saved);
+        // A step ends at a save, so that undo can go back to exactly that text.
+        let last = s.actions.last_mut().filter(|action| action.id != saved);
+        if last.is_some_and(|action| action.join(&edits, cursor, id)) {
+            return;
+        }
+        // A letter that replaces a selection starts a run as well.
+        let typed = edits.last().filter(|edit| letter(edit).is_some());
+        let at_caret = typed.is_some_and(|edit| cursor == edit.offset + i32::from(edit.inserted));
         let action = Action {
-            edits: std::mem::take(&mut s.pending),
             before: s.before,
             after: cursor,
-            id: s.next,
+            id,
+            open: (at_caret && edits.len() <= 2).then(Instant::now),
+            edits,
         };
         s.actions.push(action);
         s.index += 1;
+    }
+    /// The next letter starts a new step, as after a click elsewhere.
+    pub fn end_step(&self) {
+        let mut s = self.0.state.borrow_mut();
+        // The last one, and the one that typing would go on with after undo.
+        for at in [s.actions.len(), s.index] {
+            if let Some(action) = at.checked_sub(1).and_then(|at| s.actions.get_mut(at)) {
+                action.open = None;
+            }
+        }
     }
     pub fn mark_saved(&self) {
         self.commit();
@@ -155,21 +221,22 @@ impl History {
         };
         s.pending.is_empty() && id == s.saved
     }
-    pub fn undo(&self, redo: bool) {
+    /// Go one step back or forward; false when there is none.
+    pub fn undo(&self, redo: bool) -> bool {
         self.commit();
         let Some(b) = self.0.buffer.upgrade() else {
-            return;
+            return false;
         };
         let (mut edits, cursor) = {
             let mut s = self.0.state.borrow_mut();
             let index = if redo {
                 if s.index >= s.actions.len() {
-                    return;
+                    return false;
                 }
                 s.index
             } else {
                 if s.index == 0 {
-                    return;
+                    return false;
                 }
                 s.index - 1
             };
@@ -181,6 +248,7 @@ impl History {
             s.index = if redo { index + 1 } else { index };
             out
         };
+        self.end_step();
         if !redo {
             edits.reverse();
         }
@@ -198,6 +266,7 @@ impl History {
         b.place_cursor(&b.iter_at_offset(cursor.min(b.char_count())));
         b.end_user_action();
         self.0.restoring.set(false);
+        true
     }
     pub fn set_loading(&self, loading: bool) {
         self.0.restoring.set(loading);

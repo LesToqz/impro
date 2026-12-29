@@ -16,11 +16,59 @@ use impro_ui::widgets::{
 use serde_json::Value;
 use std::rc::Rc;
 
-const LICENSE_NOTE: &str = "impro runs on GTK 3, VTE and WebKitGTK (LGPL-2.1-or-later libraries) \
-through the gtk-rs bindings. A few interface icons are bundled from the Yaru icon theme \
+#[cfg(not(windows))]
+const LIBRARIES_NOTE: &str = "impro runs on GTK 3, VTE and WebKitGTK (LGPL-2.1-or-later \
+libraries) through the gtk-rs bindings.";
+#[cfg(windows)]
+const LIBRARIES_NOTE: &str = "impro runs on GTK 3 (an LGPL-2.1-or-later library) through the \
+gtk-rs bindings, and shows its Git pages with Microsoft Edge WebView2.";
+const LICENSE_NOTE: &str = "A few interface icons are bundled from the Yaru icon theme \
 (CC BY-SA 4.0) and GNOME libpanel (LGPL-3.0-or-later); the notices are in THIRD_PARTY_NOTICES.md. \
 Other icons come from your system icon theme and the interface uses your system fonts; no fonts \
 are bundled.";
+
+const SHELL_NOTE: &str = if cfg!(windows) {
+    "Executable name or path. Leave empty to use PowerShell."
+} else {
+    "Executable name or path. Leave empty to use your login shell."
+};
+
+/// `label` has a path that can be copied from it, so it gets no invisible characters to break at.
+fn show_path_in(label: &gtk::Label) {
+    label.set_selectable(true);
+    label.set_attributes(Some(&path_breaks(&label.text())));
+    label.connect_label_notify(|label| {
+        label.set_attributes(Some(&path_breaks(&label.text())));
+    });
+}
+
+/// A path breaks between two names, not behind the drive (`C:`), and without a hyphen. A name too
+/// long for a line can break anywhere.
+fn path_breaks(text: &str) -> pango::AttrList {
+    const LONG: usize = 40;
+    const SEPARATORS: [char; 2] = ['/', '\\'];
+    let attributes = pango::AttrList::new();
+    attributes.insert(pango::AttrInt::new_insert_hyphens(false));
+    let (mut from, mut start) = (0, 0);
+    for part in text.split_inclusive(SEPARATORS) {
+        let name = part.trim_end_matches(SEPARATORS);
+        if !name.ends_with(':') {
+            let whole = if name.chars().count() <= LONG {
+                name.len()
+            } else {
+                name.chars().next().map_or(0, char::len_utf8)
+            };
+            // Without the separator: GTK makes one range of two that touch.
+            let mut together = pango::AttrInt::new_allow_breaks(false);
+            together.set_start_index(from as u32);
+            together.set_end_index((start + whole) as u32);
+            attributes.insert(together);
+            from = start + part.len();
+        }
+        start += part.len();
+    }
+    attributes
+}
 
 /// Name, description and owning page of the three font-size rows.
 fn font_row(key: &str) -> (&'static str, &'static str) {
@@ -242,6 +290,14 @@ impl Inner {
         )
     }
 
+    /// A list below its button. Otherwise GTK puts the chosen entry over the button, with empty
+    /// space above the list and the entries before it out of sight.
+    fn combo() -> gtk::ComboBoxText {
+        let combo = gtk::ComboBoxText::new();
+        combo.set_wrap_width(1);
+        combo
+    }
+
     fn dropdown(
         self: &Rc<Self>,
         key: &str,
@@ -250,7 +306,7 @@ impl Inner {
         options: &[(&str, &str)],
         aliases: &[&str],
     ) -> SettingRow {
-        let combo = gtk::ComboBoxText::new();
+        let combo = Self::combo();
         for (value, text) in options {
             combo.append(Some(value), text);
         }
@@ -283,7 +339,6 @@ impl Inner {
         description: &str,
         range: (f64, f64),
         aliases: &[&str],
-        reset: bool,
     ) -> (gtk::Scale, SettingRow) {
         let (low, high) = range;
         let adjustment = gtk::Adjustment::new(low, low, high, 1.0, 1.0, 0.0);
@@ -312,7 +367,7 @@ impl Inner {
             scale.upcast_ref(),
             setter,
             aliases,
-            reset,
+            true,
             vec![value.upcast()],
         );
         (scale, row)
@@ -367,14 +422,7 @@ impl Inner {
 
     fn font_size_row(self: &Rc<Self>, key: &str) -> SettingRow {
         let (name, description) = font_row(key);
-        let (scale, row) = self.slider(
-            key,
-            name,
-            description,
-            limits(key),
-            &["font text zoom"],
-            true,
-        );
+        let (scale, row) = self.slider(key, name, description, limits(key), &["font text zoom"]);
         if let Some(accessible) = scale.accessible() {
             accessible.set_name(name);
         }
@@ -490,7 +538,7 @@ impl Inner {
     // Pages --------------------------------------------------------------------
 
     fn build_appearance(self: &Rc<Self>, b: &mut Builder) {
-        let combo = gtk::ComboBoxText::new();
+        let combo = Self::combo();
         for theme in themes::themes() {
             combo.append(Some(&theme.id), &theme.name);
         }
@@ -599,7 +647,6 @@ impl Inner {
             "Number of columns per indentation level.",
             limits("indent_width"),
             &["tab size spaces"],
-            false,
         );
         let weak = Rc::downgrade(self);
         scale.connect_value_changed(move |s| {
@@ -792,7 +839,7 @@ impl Inner {
             },
         );
         if let Some(label) = &row.desc_label {
-            label.set_selectable(true);
+            show_path_in(label);
         }
         self.reg
             .borrow_mut()
@@ -811,7 +858,11 @@ impl Inner {
         );
         let entry = gtk::Entry::new();
         entry.set_width_chars(18);
-        entry.set_placeholder_text(Some("Login shell"));
+        entry.set_placeholder_text(Some(if cfg!(windows) {
+            "PowerShell"
+        } else {
+            "Login shell"
+        }));
         let hint = gtk::Label::new(None);
         hint.set_xalign(0.0);
         hint.set_line_wrap(true);
@@ -820,17 +871,27 @@ impl Inner {
             hint.set_text(if text.is_empty() {
                 ""
             } else if shell_found(text) {
-                "Shell will be checked when a terminal opens."
+                "New terminals use it once you press Enter or leave the field."
             } else {
                 "Shell was not found; check its name or executable path."
             });
         }
-        let (weak, shown) = (Rc::downgrade(self), hint.clone());
-        entry.connect_changed(move |e| {
-            let text = e.text().to_string();
-            show_hint(&shown, &text);
-            upgrade(&weak, |i| i.changed("terminal_shell", Value::from(text)));
+        let shown = hint.clone();
+        entry.connect_changed(move |e| show_hint(&shown, &e.text()));
+        // Half a name is no shell: take it over with Enter, or when the person goes on.
+        let weak = Rc::downgrade(self);
+        let commit = Rc::new(move |e: &gtk::Entry| {
+            let text = Value::from(e.text().trim());
+            upgrade(&weak, |i| i.changed("terminal_shell", text));
         });
+        let apply = commit.clone();
+        entry.connect_activate(move |e| apply(e));
+        let apply = commit.clone();
+        entry.connect_focus_out_event(move |e, _| {
+            apply(e);
+            glib::Propagation::Proceed
+        });
+        entry.connect_unmap(move |e| commit(e));
         let (target, shown) = (entry.clone(), hint.clone());
         let setter: Setter = Rc::new(move |v| {
             let text = v.as_str().unwrap_or_default();
@@ -840,10 +901,10 @@ impl Inner {
         let shell = self.row(
             "terminal_shell",
             "Shell",
-            "Executable name or path. Leave empty to use your login shell.",
+            SHELL_NOTE,
             entry.upcast_ref(),
             setter,
-            &["bash zsh command login executable"],
+            &["bash zsh command login executable powershell cmd"],
             true,
             vec![],
         );
@@ -1124,7 +1185,7 @@ impl Inner {
             },
         );
         if let Some(label) = &file_row.desc_label {
-            label.set_selectable(true);
+            show_path_in(label);
             self.extras.borrow_mut().settings_path_label = Some(label.clone());
         }
         self.extras.borrow_mut().copy_button = Some(copy);
@@ -1153,7 +1214,7 @@ impl Inner {
             file_row,
             SettingRow::new(
                 "Licenses",
-                LICENSE_NOTE,
+                &format!("{LIBRARIES_NOTE} {LICENSE_NOTE}"),
                 None,
                 RowOptions {
                     aliases: &["license licence legal credits"],
@@ -1182,5 +1243,15 @@ mod tests {
             );
         }
         assert!(!super::LICENSE_NOTE.contains("no third-party"));
+    }
+    #[test]
+    fn texts_name_what_this_system_has() {
+        let texts = format!("{} {}", super::LIBRARIES_NOTE, super::SHELL_NOTE);
+        for name in ["VTE", "WebKitGTK", "login shell"] {
+            assert_eq!(texts.contains(name), cfg!(not(windows)), "{name}");
+        }
+        for name in ["WebView2", "PowerShell"] {
+            assert_eq!(texts.contains(name), cfg!(windows), "{name}");
+        }
     }
 }

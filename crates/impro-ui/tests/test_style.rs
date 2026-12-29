@@ -194,8 +194,13 @@ fn test_font_overrides_and_accent() {
         assert!(contrast(&changed.ui["accent_text"], &changed.ui["bg"]) >= 3.0);
     }
     let css = build_overrides(Some("Inter\";{}\\"), Some("Fira Code"));
-    assert!(css.contains("font-family: \"Inter\""));
-    assert!(css.contains("font-family: \"Fira Code\""));
+    // On Windows the fonts for the scripts that these lack follow in the same list.
+    assert!(css.contains("font-family: \"Inter"));
+    assert!(css.contains("font-family: \"Fira Code"));
+    let list = |name: &str| font_family(Some(name));
+    assert_eq!(cfg!(windows), list("Inter").contains("Inter,Nirmala UI,"));
+    assert_eq!(cfg!(unix), list("Inter") == "\"Inter\"");
+    assert_eq!(list(" "), "");
     assert_eq!(with_accent(get_theme(None), None), *get_theme(None));
 }
 #[test]

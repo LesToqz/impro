@@ -415,17 +415,17 @@ impl Inner {
     }
 
     fn context_for(self: &Rc<Self>, i: usize, x: f64, y: f64) {
-        let (kind, id, label) = {
+        let (kind, id, title) = {
             let scene = self.scene.borrow();
             let n = &scene.graph.nodes[i];
-            (n.kind, n.id.clone(), n.label().to_string())
+            (n.kind, n.id.clone(), n.title().to_string())
         };
         match kind {
             NodeKind::Tag => self.activate(&id, false),
             NodeKind::Unresolved => {}
             _ => {
                 self.scene.borrow_mut().set_hover(Some(i));
-                self.show_context_menu(&id, &label, x, y);
+                self.show_context_menu(&id, &title, x, y);
             }
         }
     }

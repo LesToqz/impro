@@ -61,8 +61,8 @@
 //! view.set_active_file(editor.current_path());
 //! view.set_graph_type(GraphType::parse(&settings["graph_default_type"]).unwrap_or_default());
 //!
-//! view.connect_open_file(|path, mode| match mode {       // OpenMode::{Current, NewTab, RightPane}
-//!     OpenMode::Current | OpenMode::NewTab | OpenMode::RightPane => open_in_editor(path),
+//! view.connect_open_file(|path, mode| match mode {       // OpenMode::{Current, NewTab}
+//!     OpenMode::Current | OpenMode::NewTab => open_in_editor(path),
 //! });
 //! view.connect_search_tag(|tag| explorer.focus_search(&tag_query(tag)));   // "tag:#name"
 //! view.connect_create_note(|name| create_note(name));    // name without extension
@@ -103,7 +103,7 @@
 //! * File marker: open in the editor (middle click and Ctrl+click: another
 //!   tab); tag marker: search; missing-target marker: create a note. The
 //!   right-click menu of a file lists exactly "Open file", "Open another tab",
-//!   "Open in right pane", "Locate in project tree", "Copy file location".
+//!   "Locate in project tree", "Copy file location".
 //! * A click may move 6 px; wheel zoom keeps the point under the pointer
 //!   fixed; dragging the background pans with 86 %-per-frame inertia; dragging a
 //!   marker pins it while the layout stays warm; hovering dims everything not

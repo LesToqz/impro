@@ -71,18 +71,50 @@ fn test_skips_directories_and_sorts_relative_paths() {
 }
 
 #[test]
-#[cfg(unix)]
-fn test_skips_large_binary_invalid_utf8_and_symlinks() {
+fn test_skips_large_binary_and_symlinks() {
     let f = Files::new();
     let good = f.write("good", "yes");
     f.write("large", vec![b'x'; MAX_FILE_SIZE + 1]);
     f.write("binary", b"text\0more");
-    let mut invalid = vec![b'x'; 9000];
-    invalid.push(0xff);
-    f.write("invalid", invalid);
-    std::os::unix::fs::symlink(&good, f.root().join("link")).unwrap();
-    std::os::unix::fs::symlink(f.root(), f.root().join("cycle")).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&good, f.root().join("link")).unwrap();
+        std::os::unix::fs::symlink(f.root(), f.root().join("cycle")).unwrap();
+    }
     assert_eq!(iter_project_files(f.root()).collect::<Vec<_>>(), [good]);
+}
+
+#[test]
+fn test_files_in_other_encodings_are_searched() {
+    let f = Files::new();
+    let wide = "\u{feff}caf\u{e9}\r\na needle".encode_utf16();
+    let wide: Vec<u8> = wide.flat_map(u16::to_le_bytes).collect();
+    let mut old = vec![b'x'; 9000];
+    old.extend(b"\ncaf\xe9 needle");
+    f.write("marked.txt", "\u{feff}needle");
+    f.write("old.txt", old);
+    f.write("wide.txt", wide);
+    let places: Vec<_> = f
+        .needle()
+        .groups
+        .iter()
+        .map(|g| {
+            (
+                g.relative_path.clone(),
+                g.matches[0].line,
+                g.matches[0].column,
+            )
+        })
+        .collect();
+    let place = |name: &str, line, column| (name.to_owned(), line, column);
+    assert_eq!(
+        places,
+        [
+            place("marked.txt", 0, 0),
+            place("old.txt", 1, 5),
+            place("wide.txt", 1, 2)
+        ]
+    );
 }
 
 #[test]
@@ -229,13 +261,22 @@ fn test_order_and_basename_literal_matches() {
 }
 
 #[test]
-fn test_binary_files_are_not_name_matches() {
+fn test_every_file_is_found_by_name_and_large_text_is_counted() {
     let f = Files::new();
-    f.write("needle.bin", b"\0\0\0");
+    f.write("needle.png", b"\0\0needle");
     f.write("needle.txt", "plain");
+    let mut log = vec![b'x'; MAX_FILE_SIZE];
+    log.extend(b"needle");
+    f.write("needle.log", log);
+    f.write("film.mp4", vec![0; MAX_FILE_SIZE + 1]);
     let result = f.needle();
-    assert_eq!(result.file_names.len(), 1);
-    assert!(result.file_names[0].ends_with("needle.txt"));
+    let names: Vec<_> = result
+        .file_names
+        .iter()
+        .map(|path| path.file_name().unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(names, ["needle.log", "needle.png", "needle.txt"]);
+    assert_eq!((result.total_matches, result.too_large), (0, 1));
 }
 
 #[test]

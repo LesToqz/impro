@@ -101,6 +101,9 @@ impl Fix {
             let colour: gdk::RGBA = cell.property("foreground-rgba");
             assert_eq!(colour, expected, "{} {kind:?} in {theme}", path.display());
         }
+        // GTK does not use the foreground above for the selected row.
+        let attributes: Option<pango::AttrList> = cell.property("attributes");
+        assert_eq!(attributes.is_some(), kind.is_some(), "{}", path.display());
     }
 }
 

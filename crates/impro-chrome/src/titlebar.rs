@@ -283,6 +283,39 @@ pub fn bar_menu(menu_bar: &gtk::MenuBar, label: &str) -> gtk::Menu {
     });
     menu
 }
+/// A menu entry with its shortcut on the right, written like everywhere else in impro. GTK's own
+/// label would put the modifiers in another order (`Shift+Ctrl+P`).
+pub fn menu_entry(label: &str, shortcut: Option<&str>) -> gtk::MenuItem {
+    let Some(shortcut) = shortcut else {
+        return gtk::MenuItem::with_label(label);
+    };
+    let item = gtk::MenuItem::new();
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    let name = gtk::Label::new(Some(label));
+    name.set_xalign(0.0);
+    let keys = gtk::Label::new(Some(shortcut));
+    keys.style_context().add_class("impro-shortcut");
+    row.pack_start(&name, true, true, 0);
+    row.pack_end(&keys, false, false, 0);
+    item.add(&row);
+    if let Some(a) = item.accessible() {
+        a.set_name(label);
+    }
+    item
+}
+/// The name and the shortcut that a menu entry shows.
+pub fn menu_entry_texts(item: &gtk::MenuItem) -> (String, Option<String>) {
+    let row = item.child().and_then(|w| w.downcast::<gtk::Box>().ok());
+    let Some(row) = row else {
+        return (item.label().unwrap_or_default().into(), None);
+    };
+    let mut texts = row
+        .children()
+        .into_iter()
+        .filter_map(|w| w.downcast::<gtk::Label>().ok())
+        .map(|label| label.text().to_string());
+    (texts.next().unwrap_or_default(), texts.next())
+}
 /// Paint the popup's background over its top border where it meets the open item.
 fn join_to_item(menu: &gtk::Menu, item: &gtk::MenuItem, cr: &cairo::Context) {
     let (Some((menu_x, menu_y)), Some((item_x, item_y))) = (on_screen(menu), on_screen(item))
@@ -472,12 +505,16 @@ impl TitleBar {
             set_glyph(button, "refresh");
             name_button(button, "Check for updates", "Check for updates");
         }
+        button.set_has_tooltip(!self.imp().update_open.get());
         button.show();
     }
     /// While its popup is open the update icon and the popup are one box, like an open menu and its
     /// item: the bar's rule is left out between them.
     pub fn set_update_open(&self, open: bool) {
-        let context = self.controls().update.style_context();
+        let button = &self.controls().update;
+        let context = button.style_context();
+        // The popup says what the icon does, and the tip would lie over its close button.
+        button.set_has_tooltip(!open);
         if open {
             context.add_class("impro-open");
         } else {

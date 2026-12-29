@@ -36,7 +36,7 @@ const CONTROLS: [(&str, &str, &str, &str); 7] = [
         "S",
     ),
     ("inline_code", "Inline code (`)", "", "‹›"),
-    ("link", "Link ([text](url))", "insert-link-symbolic", "↗"),
+    ("link", "Link ([text](url))", "", ""),
     (
         "turn",
         "Turn into (Text, H1, H2, H3, lists, quote)",
@@ -113,6 +113,8 @@ fn gate(view: &gtk::TextView) -> bool {
     true
 }
 
+/// A selection, and the left edge and the width of what the toolbar points at.
+type Held = ((i32, i32), i32, i32);
 struct Inner {
     live: Weak<livemd::LiveInner>,
     view: gtk::TextView,
@@ -129,6 +131,8 @@ struct Inner {
     editing: Cell<bool>,
     destroyed: Cell<bool>,
     dismissed: RefCell<Option<(i32, i32)>>,
+    /// The selection a command of the toolbar left, and the place of the toolbar before it.
+    held: Cell<Option<Held>>,
     weak: Weak<Inner>,
 }
 
@@ -159,14 +163,15 @@ impl SelectionToolbar {
             button.set_can_focus(false);
             button.set_relief(gtk::ReliefStyle::None);
             button.set_size_request(28, 28);
-            let child: gtk::Widget =
-                if !icon.is_empty() && theme.as_ref().is_some_and(|t| t.has_icon(icon)) {
-                    let image = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Menu);
-                    image.set_pixel_size(16);
-                    image.upcast()
-                } else {
-                    gtk::Label::new(Some(glyph)).upcast()
-                };
+            let child: gtk::Widget = if let Some(picture) = impro_ui::notes::picture(command) {
+                picture.upcast()
+            } else if !icon.is_empty() && theme.as_ref().is_some_and(|t| t.has_icon(icon)) {
+                let image = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Menu);
+                image.set_pixel_size(16);
+                image.upcast()
+            } else {
+                gtk::Label::new(Some(glyph)).upcast()
+            };
             button.add(&child);
             button.set_tooltip_text(Some(tooltip));
             if let Some(accessible) = button.accessible() {
@@ -225,6 +230,7 @@ impl SelectionToolbar {
             editing: Cell::new(false),
             destroyed: Cell::new(false),
             dismissed: RefCell::new(None),
+            held: Cell::new(None),
             weak: weak.clone(),
         });
         for (command, button) in &inner.buttons {
@@ -624,6 +630,17 @@ impl Inner {
                 );
             }
         }
+        // A command moves the text (it shows the `**` around bold words). The buttons stay below
+        // the pointer, for the next click.
+        let rect = match self.held.get() {
+            Some((held, x, width)) if held == selection => {
+                gdk::Rectangle::new(x, rect.y(), width, rect.height())
+            }
+            _ => {
+                self.held.set(None);
+                rect
+            }
+        };
         let height = self.popover.preferred_height().1;
         self.popover.set_position(if rect.y() >= 48.max(height) {
             gtk::PositionType::Top
@@ -674,9 +691,16 @@ impl Inner {
         ) else {
             return;
         };
+        let place = self
+            .popover
+            .is_visible()
+            .then(|| self.popover.pointing_to());
         self.editing.set(true);
         impro_ui::notes::apply_edit(&self.buffer, &edit);
         self.editing.set(false);
+        let place = place.flatten().map(|at| (at.x(), at.width()));
+        let held = place.zip(self.selection());
+        self.held.set(held.map(|((x, width), at)| (at, x, width)));
         self.dismissed.replace(None);
         self.queue();
     }
@@ -711,6 +735,7 @@ impl Inner {
         if let Some(id) = self.timeout.borrow_mut().take() {
             id.remove();
         }
+        self.held.set(None);
         self.menu.hide();
         self.popover.hide();
     }

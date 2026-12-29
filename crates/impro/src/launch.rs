@@ -10,6 +10,7 @@
 //! in unit tests on any host. The small persisted state (`state.json` next to
 //! `settings.json`) lives here too, with what the updater remembers; it never touches the
 //! settings schema.
+use crate::session::{Frame, Session};
 use impro_core::{identity, platform};
 use impro_update::Remembered;
 use serde_json::{json, Value};
@@ -272,12 +273,16 @@ pub fn folder_name(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
-/// Persisted state: the last used folder, a short most-recent-first list, and the updater's memory.
+/// Persisted state: the last used folder, a short most-recent-first list, the updater's memory, and
+/// the workplace (see [`crate::session`]).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct State {
     pub last_folder: Option<PathBuf>,
     pub recent: Vec<PathBuf>,
     pub updates: Remembered,
+    pub frame: Option<Frame>,
+    /// Most recent first.
+    pub sessions: Vec<Session>,
 }
 
 impl State {
@@ -322,6 +327,15 @@ impl State {
                     .unwrap_or_default()
                     .to_owned(),
             },
+            frame: map.get("window").and_then(Frame::parse),
+            sessions: map
+                .get("sessions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Session::parse)
+                .take(MAX_RECENT)
+                .collect(),
         };
         for entry in map
             .get("recent")
@@ -362,6 +376,24 @@ impl State {
             .collect()
     }
 
+    /// What was open in `folder`.
+    pub fn session(&self, folder: &Path) -> Option<Session> {
+        self.sessions
+            .iter()
+            .find(|s| same_path(&s.folder, folder, cfg!(windows)))
+            .cloned()
+    }
+
+    fn keep(&mut self, frame: Option<Frame>, session: Option<Session>) {
+        self.frame = frame.or(self.frame);
+        if let Some(session) = session {
+            self.sessions
+                .retain(|s| !same_path(&s.folder, &session.folder, cfg!(windows)));
+            self.sessions.insert(0, session);
+            self.sessions.truncate(MAX_RECENT);
+        }
+    }
+
     fn to_json(&self) -> Value {
         // Paths that are not valid Unicode cannot be written to JSON; they are skipped.
         let text = |p: &PathBuf| p.to_str().map(str::to_owned);
@@ -370,6 +402,8 @@ impl State {
             "last_folder": self.last_folder.as_ref().and_then(text),
             "recent": self.recent.iter().filter_map(text).collect::<Vec<_>>(),
             "updates": {"checked": self.updates.checked, "found": self.updates.found},
+            "window": self.frame.map(Frame::to_json),
+            "sessions": self.sessions.iter().filter_map(Session::to_json).collect::<Vec<_>>(),
         })
     }
 
@@ -568,15 +602,41 @@ pub fn save_updates(updates: &Remembered) {
     });
 }
 
-fn spawn_persist(folder: Option<PathBuf>, check_missing: bool) {
-    let path = State::path();
-    let (done, wait) = mpsc::channel();
-    {
-        let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
-        // Forget writes that already finished.
-        pending.retain(|w| matches!(w.try_recv(), Err(mpsc::TryRecvError::Empty)));
-        pending.push(wait);
+/// What was open in `folder` when it was last left.
+pub fn session_for(folder: &Path) -> Option<Session> {
+    SHARED.with(|s| s.borrow().state.session(folder))
+}
+
+/// Keep the workplace: in memory at once, on the disk from a thread.
+pub fn save_workplace(frame: Option<Frame>, session: Option<Session>) {
+    if frame.is_none() && session.is_none() {
+        return;
     }
+    SHARED.with(|s| s.borrow_mut().state.keep(frame, session.clone()));
+    let (path, done) = (State::path(), begin_write());
+    let _ = std::thread::Builder::new()
+        .name("impro-state".into())
+        .spawn(move || {
+            rewrite(&path, |state| {
+                state.keep(frame, session);
+                true
+            });
+            let _ = done.send(());
+        });
+}
+
+/// A write that [`flush`] waits for; it ends with the message.
+fn begin_write() -> mpsc::Sender<()> {
+    let (done, wait) = mpsc::channel();
+    let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
+    // Forget writes that already finished.
+    pending.retain(|w| matches!(w.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    pending.push(wait);
+    done
+}
+
+fn spawn_persist(folder: Option<PathBuf>, check_missing: bool) {
+    let (path, done) = (State::path(), begin_write());
     let _ = std::thread::Builder::new()
         .name("impro-state".into())
         .spawn(move || {

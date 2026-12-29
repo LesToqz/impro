@@ -344,13 +344,55 @@ pub const NOTE_COMMANDS: [NoteCommand; 10] = [
         glyph: "―",
     },
 ];
+/// Where the table around a character offset ends, if there is one.
+fn table_end(d: &str, at: usize) -> Option<usize> {
+    static RULE: OnceLock<Regex> = OnceLock::new();
+    let rule = RULE.get_or_init(|| {
+        Regex::new(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$").expect("static regex")
+    });
+    let lines: Vec<&str> = d.split('\n').collect();
+    let mut starts = Vec::with_capacity(lines.len());
+    let mut offset = 0;
+    for line in &lines {
+        starts.push(offset);
+        offset += len(line) + 1;
+    }
+    let here = starts.partition_point(|start| *start <= at) - 1;
+    let row = |line: usize| lines.get(line).is_some_and(|text| text.contains('|'));
+    let mut first = here;
+    while row(first) && first > 0 && row(first - 1) {
+        first -= 1;
+    }
+    let mut last = here;
+    while row(last + 1) {
+        last += 1;
+    }
+    // The row of dashes is the second one.
+    let ruled = (first + 1..=last).find(|line| rule.is_match(lines[*line]))?;
+    (row(here) && here + 1 >= ruled).then(|| starts[last] + len(lines[last]))
+}
 pub fn apply_command(
     id: &str,
     d: &str,
     start: isize,
     end: Option<isize>,
 ) -> Result<Edit, NoteNameError> {
-    let (s, e) = bounds(d, start, end);
+    let (mut s, mut e) = bounds(d, start, end);
+    if let Some(end) = table_end(d, s) {
+        // A row of a table is one line, and what makes a new line would tear it apart.
+        match id {
+            "code" if !slice(d, s, e).contains(['|', '\n']) => {
+                return Ok(wrap(d, s, e, "`", "`", "code"));
+            }
+            "code" | "table" | "rule" => (s, e) = (end, end),
+            "heading" | "bullet" | "numbered" | "checklist" => {
+                return Err(FsOpError::Invalid(
+                    "A table cannot contain headings or lists.".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
     Ok(match id {
         "heading" => prefix_lines(d, s, e, |_, l| heading(l)),
         "bold" => wrap(d, s, e, "**", "**", "bold text"),

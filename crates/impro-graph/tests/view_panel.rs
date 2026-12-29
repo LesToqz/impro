@@ -215,25 +215,18 @@ fn search_filters_with_the_query_language() {
                 && !ids.contains(&"c.md".to_string()))));
         entry.set_text("\"lonely\" OR -a");
         assert!(f.wait_ids(5_000, |ids| ids.iter().any(|i| i == "orphan.md")));
-        // missing targets stay until their references are gone ("strict" filtering)
+        // missing targets are searched by their name, like files
+        entry.set_text("missing");
+        assert!(
+            f.wait_ids(5_000, |ids| ids.iter().any(|i| i.starts_with('?'))
+                && !ids.iter().any(|i| i == "a.md"))
+        );
         entry.set_text("zzzz-nothing");
-        assert!(f.wait_ids(5_000, |ids| !ids.is_empty()
-            && ids.iter().all(|i| i.starts_with('?'))));
-        f.view
-            .panel()
-            .switch("hideUnresolved")
-            .expect("switch")
-            .toggle();
         assert!(f.wait_ids(5_000, |ids| ids.is_empty()));
         assert_eq!(
             f.view.status_text(),
             ("No files match this view".to_string(), true)
         );
-        f.view
-            .panel()
-            .switch("hideUnresolved")
-            .expect("switch")
-            .toggle();
         entry.set_text("");
         assert!(f.wait_ids(5_000, |ids| ids.len() > 5));
         assert!(!f.view.status_text().1);

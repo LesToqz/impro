@@ -203,6 +203,29 @@ fn selection_joins_soft_wraps_preserves_hard_lines_and_wide_text() {
     assert_eq!(s.selection(), None);
 }
 #[test]
+fn two_clicks_select_a_word_and_three_a_line() {
+    let mut s = Screen::new(40, 4, 100);
+    s.feed(b"first line\r\nopen src/main-2.rs (now)\r\n");
+    s.select_clicked(8, 1, 2);
+    assert_eq!(s.selection().as_deref(), Some("src/main-2.rs"));
+    // Dragging on goes from word to word.
+    s.select_update(21, 1);
+    assert_eq!(s.selection().as_deref(), Some("src/main-2.rs (now"));
+    s.select_clicked(8, 1, 3);
+    let line = s.selection().unwrap();
+    assert_eq!(line.trim_end(), "open src/main-2.rs (now)");
+    s.select_clicked(5, 1, 1);
+    s.select_update(7, 1);
+    assert_eq!(s.selection().as_deref(), Some("src"));
+    // Between two words there is no word.
+    s.select_clicked(18, 1, 2);
+    assert_eq!(s.selection().unwrap_or_default(), "");
+    // Both halves of a wide character belong to its word.
+    s.feed("\x1b[2J\x1b[H\u{65e5}\u{672c} x".as_bytes());
+    s.select_clicked(1, 0, 2);
+    assert_eq!(s.selection().as_deref(), Some("\u{65e5}\u{672c}"));
+}
+#[test]
 fn scrollback_resize_and_reset() {
     let mut s = Screen::new(8, 3, 20);
     for n in 0..40 {

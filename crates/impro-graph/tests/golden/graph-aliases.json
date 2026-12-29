@@ -8479,7 +8479,7 @@
     },
     {
      "depth": 2,
-     "digest": "4974b54db4109eeb",
+     "digest": "b7c0c752d853ca96",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-both.md:2:11",
@@ -8547,7 +8547,7 @@
     },
     {
      "depth": 6,
-     "digest": "4c95fde407d460a7",
+     "digest": "07e2f0a18ae4cb06",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-both.md:6:11",
@@ -8683,7 +8683,7 @@
     },
     {
      "depth": 2,
-     "digest": "ada50e489149d6dc",
+     "digest": "63f8674fdc50d2c5",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-case.md:2:11",
@@ -8751,7 +8751,7 @@
     },
     {
      "depth": 6,
-     "digest": "ada50e489149d6dc",
+     "digest": "63f8674fdc50d2c5",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-case.md:6:11",
@@ -9091,7 +9091,7 @@
     },
     {
      "depth": 2,
-     "digest": "d44c2b1a35d8754f",
+     "digest": "42346b0256dc33da",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-dup.md:2:11",
@@ -9159,7 +9159,7 @@
     },
     {
      "depth": 6,
-     "digest": "ad6e21d53309d8d3",
+     "digest": "47dde29e507d4392",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:alias-dup.md:6:11",
@@ -9295,7 +9295,7 @@
     },
     {
      "depth": 2,
-     "digest": "4974b54db4109eeb",
+     "digest": "b7c0c752d853ca96",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:ALIAS-BOTH.MD:2:11",
@@ -9363,7 +9363,7 @@
     },
     {
      "depth": 6,
-     "digest": "4c95fde407d460a7",
+     "digest": "07e2f0a18ae4cb06",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:ALIAS-BOTH.MD:6:11",

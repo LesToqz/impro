@@ -34,6 +34,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 body.paused .btn.spin svg { animation-play-state: paused; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .chip { padding: 0 10px; font: 12px var(--ui-font); }
+.bar.narrow { left: 0; justify-content: flex-start; border-width: 0 0 1px; }
 .bar.narrow .chip { padding: 0 6px; }
 body.reduce *, body.reduce *::before, body.reduce *::after { transition: none !important; }
 

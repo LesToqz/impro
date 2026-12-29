@@ -250,9 +250,7 @@ pub fn build_with_focus(index: &ProjectIndex, opts: &GraphOptions, keep: Option<
     if !query.is_blank() {
         if opts.strict_filters {
             for (i, d) in drafts.iter().enumerate() {
-                alive[i] = Some(i as u32) == keep_node
-                    || d.kind == NodeKind::Unresolved
-                    || query.matches(&doc_of(index, d));
+                alive[i] = Some(i as u32) == keep_node || query.matches(&doc_of(index, d));
             }
         } else {
             let selected: Vec<bool> = drafts

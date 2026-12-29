@@ -147,7 +147,8 @@ impl MainWindow {
                 |w| {
                     w.open_graph();
                 },
-                &["<Control><Alt>g"],
+                // Other programs take Ctrl+Alt+G for all of Windows (Google Drive does).
+                &["<Control><Shift>g", "<Control><Alt>g"],
                 false,
             ),
             (
@@ -196,19 +197,14 @@ impl MainWindow {
             ),
         ];
         for (menu, label, command, action, keys, hint) in entries {
-            let item = gtk::MenuItem::with_label(label);
+            let shortcut = keys.first().map(|key| accel_text(key));
+            let item = impro_chrome::menu_entry(label, shortcut.as_deref());
             let callback = self.callback(*action);
             item.connect_activate(move |_| callback());
             if let Some(key) = keys.first() {
                 let (key, modifiers) = gtk::accelerator_parse(key);
-                if *hint {
-                    if let Some(label) = item
-                        .child()
-                        .and_then(|w| w.downcast::<gtk::AccelLabel>().ok())
-                    {
-                        label.set_accel(key, modifiers);
-                    }
-                } else {
+                // The others are only shown: `handle_key` or the group below takes them.
+                if !*hint {
                     item.add_accelerator(
                         "activate",
                         &accelerators,
@@ -332,7 +328,7 @@ impl MainWindow {
                 let path = path.clone();
                 entry.connect_activate(move |_| {
                     if let Some(this) = weak.upgrade().map(Self) {
-                        this.set_root(&path);
+                        this.switch_folder(&path);
                     }
                 });
                 submenu.append(&entry);
@@ -385,7 +381,7 @@ impl MainWindow {
         let weak = self.weak();
         prompt.connect_chosen(move |item, _| {
             if let (Some(this), Some(path)) = (weak.upgrade().map(Self), item.data::<PathBuf>()) {
-                this.set_root(path);
+                this.switch_folder(path);
             }
         });
         self.restore_terminal_fullscreen();
@@ -599,8 +595,8 @@ impl MainWindow {
             self.open_gitgraph();
             return true;
         }
-        if (state == alt || state == alt | M::SHIFT_MASK) && lower == k::g {
-            if state.contains(M::SHIFT_MASK) {
+        if (state == shift || state == alt || state == alt | M::SHIFT_MASK) && lower == k::g {
+            if state == alt | M::SHIFT_MASK {
                 self.open_local_graph();
             } else {
                 self.open_graph();

@@ -566,6 +566,15 @@ impl ExplorerPanel {
                 panel.on_button(tree, event)
             })
         });
+        // The room below the last row belongs to the list as well.
+        let weak = self.downgrade();
+        w.clip.connect_button_press_event(move |_, event| {
+            let Some(panel) = weak.upgrade().filter(|_| event.button() == 3) else {
+                return glib::Propagation::Proceed;
+            };
+            panel.on_empty_button(event);
+            glib::Propagation::Stop
+        });
         self.connect_navigation();
         self.connect_sticky();
         let weak = self.downgrade();
@@ -818,6 +827,7 @@ impl ExplorerPanel {
         }
         w.notes.cell.set_fixed_size(-1, 32.max(whole + 8));
         w.search.set_font_size(size);
+        self.fit_note_times();
         // The root row is one row tall; the header names the folder in the tree's size.
         w.clip.set_hidden(row);
         let attributes = pango::AttrList::new();

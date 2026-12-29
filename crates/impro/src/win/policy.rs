@@ -164,6 +164,33 @@ pub const NATIVE_FRAME_ALLOWANCE: (i32, i32) = (24, 56);
 /// A fitted default never shrinks below this client size.
 pub const MIN_DEFAULT_SIZE: (i32, i32) = (640, 420);
 
+/// The smallest client size of a window whose layout is fine at `wanted`: that, or on a screen
+/// without room for it, as much as fits.
+pub fn smallest_size(wanted: (i32, i32), work_area: Option<(i32, i32)>) -> (i32, i32) {
+    let Some((work_width, work_height)) = work_area else {
+        return wanted;
+    };
+    let fit = |want: i32, available: i32, allowance: i32| {
+        if available <= allowance {
+            want
+        } else {
+            want.min(available - allowance)
+        }
+    };
+    (
+        fit(wanted.0, work_width, NATIVE_FRAME_ALLOWANCE.0),
+        fit(wanted.1, work_height, NATIVE_FRAME_ALLOWANCE.1),
+    )
+}
+
+/// The smallest width of a window whose open parts need `needed`. It stays at half the screen, which
+/// is what the window gets at a side of it, and at the width it has `now`: a window that is already
+/// smaller does not grow by itself. `least` is the width of `smallest_size`.
+pub fn smallest_width(least: i32, needed: i32, now: i32, work_width: Option<i32>) -> i32 {
+    let half = work_width.map_or(i32::MAX, |width| width / 2 - NATIVE_FRAME_ALLOWANCE.0);
+    needed.min(now).min(half).max(least)
+}
+
 /// Client size to ask for at start. `preferred` is kept unless the primary monitor's usable area
 /// (taskbar excluded) cannot hold it together with the native frame, then it shrinks to fit, but
 /// never below `MIN_DEFAULT_SIZE` and never above `preferred`. Windows does not shrink an
@@ -487,6 +514,25 @@ mod tests {
         assert_eq!(parse_build_number(""), None);
         assert_eq!(parse_build_number("22631.1"), None);
         assert_eq!(parse_build_number("abc"), None);
+    }
+
+    #[test]
+    fn the_smallest_size_fits_the_screen() {
+        assert_eq!(smallest_size((640, 420), None), (640, 420));
+        assert_eq!(smallest_size((640, 420), Some((1920, 1040))), (640, 420));
+        assert_eq!(smallest_size((640, 420), Some((0, 0))), (640, 420));
+        // 1280 x 720 at 200 percent.
+        assert_eq!(smallest_size((640, 420), Some((640, 330))), (616, 274));
+    }
+
+    #[test]
+    fn the_smallest_width_follows_the_open_parts() {
+        assert_eq!(smallest_width(640, 500, 1200, None), 640);
+        assert_eq!(smallest_width(640, 800, 1200, Some(1920)), 800);
+        assert_eq!(smallest_width(640, 1100, 1200, Some(1920)), 936);
+        // Smaller already.
+        assert_eq!(smallest_width(640, 800, 700, Some(1920)), 700);
+        assert_eq!(smallest_width(640, 800, 1200, Some(0)), 640);
     }
 
     #[test]

@@ -196,3 +196,40 @@ fn test_name_sort_uses_full_unicode_casefold() {
     let paths = list_notes(root.path(), "name").unwrap();
     assert_eq!(paths[0].file_stem().unwrap(), "ﬃ");
 }
+#[test]
+fn test_commands_leave_tables_whole() {
+    let document = "above\n\n| a | b |\n| - | - |\n| one | two |\n\nbelow | x\n";
+    let at = |text: &str| document[..document.find(text).unwrap()].chars().count() as isize;
+    let apply = |id: &str, start: isize, end: isize| {
+        apply_command(id, document, start, Some(end)).map(|e| e.apply(document))
+    };
+    // Code in a cell is inline code.
+    let (one, two) = (at("one"), at("two"));
+    assert_eq!(
+        apply("code", one, one + 3).unwrap(),
+        document.replace("one", "`one`")
+    );
+    assert_eq!(
+        apply("code", one, one).unwrap(),
+        document.replace("one", "`code`one")
+    );
+    // Over several cells, and for what needs lines of its own: behind the table.
+    let row = "| one | two |";
+    for (id, start, end, added) in [
+        ("code", one, two, "```\n\n```\n"),
+        ("rule", one, one, "---\n"),
+        ("table", at("a |"), at("a |"), TABLE),
+    ] {
+        let expected = document.replace(row, &format!("{row}\n\n{added}"));
+        assert_eq!(apply(id, start, end).unwrap(), expected, "{id}");
+    }
+    for id in ["heading", "bullet", "numbered", "checklist"] {
+        assert!(apply(id, two, two).is_err(), "{id}");
+        // A line with a bar is no table.
+        assert!(apply(id, at("below"), at("below")).is_ok(), "{id}");
+    }
+    assert_eq!(
+        apply("bold", two, two + 3).unwrap(),
+        document.replace("two", "**two**")
+    );
+}

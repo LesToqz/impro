@@ -4812,7 +4812,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:0:alpha",
      "options": {
@@ -4825,7 +4825,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:1:ALPHA",
      "options": {
@@ -4851,7 +4851,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:3:alpha OR beta",
      "options": {
@@ -4864,7 +4864,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:4:alpha OR",
      "options": {
@@ -4877,7 +4877,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:5:OR alpha",
      "options": {
@@ -4903,7 +4903,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "7f5ce79181a2d46a",
      "mode": "build",
      "name": "q:strict:7:alpha  OR  beta gamma OR delta",
      "options": {
@@ -4968,7 +4968,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:12:alpha -beta",
      "options": {
@@ -5020,7 +5020,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "15fd6228b6ac29d2",
      "mode": "build",
      "name": "q:strict:21:/al.ha/",
      "options": {
@@ -5046,7 +5046,7 @@
      }
     },
     {
-     "digest": "bb731511e18f169a",
+     "digest": "916bee7c83e57ac8",
      "mode": "build",
      "name": "q:strict:27:/a/b/",
      "options": {
@@ -5059,7 +5059,7 @@
      }
     },
     {
-     "digest": "58735a5aeea1ecdf",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:30:PATH:Sub",
      "options": {
@@ -5189,7 +5189,7 @@
      }
     },
     {
-     "digest": "58735a5aeea1ecdf",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:60:path:sub OR file:alpha",
      "options": {
@@ -5202,7 +5202,7 @@
      }
     },
     {
-     "digest": "bb731511e18f169a",
+     "digest": "ec62d78ea2ee3a88",
      "mode": "build",
      "name": "q:strict:63:sub/",
      "options": {
@@ -5254,7 +5254,7 @@
      }
     },
     {
-     "digest": "ecfc4e65c34a981c",
+     "digest": "ef973c0f7cdfd3ee",
      "mode": "build",
      "name": "q:strict:75:-path:sub -file:alpha",
      "options": {
@@ -7041,7 +7041,7 @@
     },
     {
      "depth": 6,
-     "digest": "027c96e7ebe4d85b",
+     "digest": "5a14fbfd092feb23",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:strasse.markdown:6:11",
@@ -7313,7 +7313,7 @@
     },
     {
      "depth": 1,
-     "digest": "164391866c073a4b",
+     "digest": "b85718e0f03a517b",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:1:11",
@@ -7347,7 +7347,7 @@
     },
     {
      "depth": 1,
-     "digest": "164391866c073a4b",
+     "digest": "b85718e0f03a517b",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:1:01",
@@ -7381,7 +7381,7 @@
     },
     {
      "depth": 2,
-     "digest": "f39502a39700f62b",
+     "digest": "f93db5e70fbca2b3",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:2:11",
@@ -7415,7 +7415,7 @@
     },
     {
      "depth": 2,
-     "digest": "164391866c073a4b",
+     "digest": "b85718e0f03a517b",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:2:01",
@@ -7449,7 +7449,7 @@
     },
     {
      "depth": 6,
-     "digest": "f39502a39700f62b",
+     "digest": "f93db5e70fbca2b3",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:6:11",
@@ -7483,7 +7483,7 @@
     },
     {
      "depth": 6,
-     "digest": "164391866c073a4b",
+     "digest": "b85718e0f03a517b",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:a/strasse.md:6:01",

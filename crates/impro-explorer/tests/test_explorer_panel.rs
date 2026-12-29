@@ -307,6 +307,38 @@ fn test_name_dialog_keeps_errors_open_and_selects_stem() {
     });
 }
 
+#[test]
+fn test_a_new_file_opens_and_its_dialog_names_the_folder() {
+    run(|| {
+        let f = setup();
+        let opened = Rc::new(RefCell::new(Vec::new()));
+        let log = opened.clone();
+        f.panel
+            .connect_file_activated(move |_, path| log.borrow_mut().push(path.to_path_buf()));
+        let place = Path::new(&root_name(&f)).join("Zdir");
+        for (name, folder) in [("more", true), ("new.py", false)] {
+            f.panel.select(&f.p("Zdir"));
+            f.panel.new_dialog(folder);
+            let dialog = f.panel.open_dialog().expect("dialog is open");
+            let content = dialog.content_area().children();
+            assert!(content
+                .iter()
+                .filter_map(|w| w.downcast_ref::<gtk::Label>())
+                .any(|label| label.text() == format!("In {}", place.display())));
+            let entry = content
+                .iter()
+                .find_map(|w| w.clone().downcast::<gtk::Entry>().ok())
+                .unwrap();
+            entry.set_text(name);
+            dialog.response(gtk::ResponseType::Ok);
+            let panel = f.panel.clone();
+            pump_until("dialog closed", move || panel.open_dialog().is_none());
+            assert!(f.p("Zdir").join(name).exists());
+        }
+        assert_eq!(*opened.borrow(), [f.p("Zdir").join("new.py")]);
+    });
+}
+
 /// Press `keyval` on the explorer and report the actions the hooks saw.
 fn press_on(panel: &ExplorerPanel, keyval: gdk::keys::Key, state: gdk::ModifierType) -> bool {
     panel.on_key(

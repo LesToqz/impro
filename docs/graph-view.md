@@ -43,8 +43,8 @@ numbers and wrong types use defaults, finite numbers clamp to bounds. Only hop
 counts are rounded to integers; other persisted numbers remain continuous.
 Slider steps affect interaction, not saved-value quantization. Up to twelve
 ordered colour rules are accepted. New rules use hex colours, stepping around
-the hue wheel by 137.5 degrees from a blue starting hue (210 degrees), with
-65% saturation and 64% dark / 42% light luminance. Existing packed RGBA colours
+the hue wheel by 137.5 degrees from a rose starting hue (340 degrees), which no
+kind of node has in the themes, with 65% saturation and 64% dark / 42% light luminance. Existing packed RGBA colours
 remain accepted for saved preferences.
 
 ## Controls and accessibility
@@ -63,9 +63,8 @@ defaults, plus traversal defaults in local mode, while retaining search text,
 zoom and section visibility. “Replay project history” is the timeline button's
 accessible label.
 
-A file's menu offers “Open file”, “Open another tab”, “Open in right pane”,
-“Locate in project tree”, and “Copy file location”, in that order. These labels
-express project actions; host action identifiers remain stable.
+A file's menu offers “Open file”, “Open another tab”, “Locate in project tree”, and
+“Copy file location”, in that order.
 
 ## Project data and filters
 
@@ -86,8 +85,7 @@ Notes use Markdown references and tags; source files contribute imports. Assets
 appear only when referenced and enabled. A missing reference is a synthetic
 node, and can be hidden. Search supports AND terms, OR clauses, negation,
 quoted text, regular expressions and path/file/tag/content fields. Strict UI
-filtering tests each file or tag; missing targets remain until their references
-are removed. A local focus always survives search. Disabling unlinked files
+filtering tests each file, tag and missing target. A local focus always survives search. Disabling unlinked files
 removes nodes with no surviving edges. The first nonempty matching colour rule
 colours a file; tags and missing targets retain their kind colours.
 
@@ -176,17 +174,17 @@ results, not promises for every project or viewport. See
 ## Window integration and persistence
 
 Either dock's + chooser can host a graph alongside terminal and Git panes, sharing
-the per-dock capacity. View → Graph view, Ctrl+Alt+G and the palette reuse the right
+the per-dock capacity. View → Graph view, Ctrl+Shift+G (or Ctrl+Alt+G) and the palette reuse the right
 graph. View → Local graph or Ctrl+Shift+Alt+G opens the active file at one hop;
 the engine preference defaults to two hops and the panel supports one through six.
 Local traversal follows editor tab changes. The type menu also offers Note graph,
 restricted to `.impro/Notes`. Rebuild graph rescans; Reset camera recentres at zoom
 1 and restarts the layout. Fit frames the existing layout.
 
-Click a file to open it; Ctrl+click or middle click requests another tab. Context
-menu open modes currently converge on the normal tabbed editor, including the
-right-pane request. Tags focus explorer search; unresolved targets with safe,
-simple names create a note in the project root. Drag a marker to pin it during
+Click a file to open it in the preview tab, which the next one takes over, as in the
+explorer; Ctrl+click or middle click opens it in a tab of its own. Tags focus explorer
+search; for an unresolved target with a safe, simple name impro asks whether to create
+a note in the project root. Drag a marker to pin it during
 interaction, drag empty space to pan, and scroll to zoom using the centre/pointer
 anchor rule described under Drawing and motion.
 Arrow keys pan, Shift speeds movement, plus/minus zoom, Enter opens the hovered

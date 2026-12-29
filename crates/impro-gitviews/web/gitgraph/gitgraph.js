@@ -712,6 +712,15 @@
   function drawChip(lb, p) {
     const x = p.x, y = p.y, w = lb.w, h = lb.h, k = h / 17;
     const isRef = lb.kind === 'ref', c = laneCol(lb.lane);
+    if (lb.lead) {
+      // from the commit to the near end of the label
+      const dx = D.x[lb.node], dy = D.y[lb.node], cy = y + h / 2, ex = x > dx ? x : x + w, r = C.dotR + 1.5;
+      ctx.strokeStyle = c.soft; ctx.lineWidth = 1.2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (lb.vertical) { ctx.moveTo(dx + (ex > dx ? r : -r), dy); ctx.quadraticCurveTo((dx + ex) / 2, dy, ex, cy); }
+      else { ctx.moveTo(dx, dy + (cy < dy ? -r : r)); ctx.quadraticCurveTo(dx, cy, ex, cy); }
+      ctx.stroke();
+    }
     ctx.fillStyle = pal.tagBg; ctx.strokeStyle = isRef && !lb.dashed ? c.soft : pal.tagBorder; ctx.lineWidth = 1;
     if (lb.dashed) ctx.setLineDash([3, 2]);
     ctx.beginPath(); ctx.rect(x + 0.5, y + 0.5, w - 1, h - 1); ctx.fill(); ctx.stroke();
@@ -791,7 +800,7 @@
     if (y < m) y = a.y1 + 8;                                   // flip below
     if (y + h > H - m) y = Math.max(m, H - m - h);
     x = G.clamp(x, m, Math.max(m, W - m - w));
-    tipEl.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y) + 'px)';
+    tipEl.style.transform = 'translate(' + Math.round(x) + 'px,' + Math.round(y + canvas.offsetTop) + 'px)';
   }
   function tipHtml(t) {
     if (t.kind === 'node') {
@@ -1213,7 +1222,16 @@
   }
 
   // ------------------------------------------------------------ resize / visibility
+  /* Beside a narrow graph there is no room for the buttons: they get a strip above it. */
+  function placeBar() {
+    const narrow = barEl.parentElement.clientWidth < 520;
+    barEl.classList.toggle('narrow', narrow);
+    const top = narrow ? barEl.offsetHeight : 0;
+    canvas.style.top = top + 'px';
+    canvas.style.height = 'calc(100% - ' + top + 'px)';
+  }
   function resize() {
+    placeBar();
     const r = canvas.getBoundingClientRect();
     const nw = Math.max(1, Math.round(r.width)), nh = Math.max(1, Math.round(r.height));
     const nd = Math.min(2, window.devicePixelRatio || 1);
@@ -1221,7 +1239,6 @@
     const cx = cam.x, cy = cam.y;
     W = nw; H = nh; dpr = nd;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
-    barEl.classList.toggle('narrow', W < 520);
     if (L && L.nodes.length) {
       const ng = computeGap();
       if (ng !== gap) { const k = ng / gap; gap = ng; relabel(); if (vertical()) cam.x = cx * k; else cam.y = cy * k; }

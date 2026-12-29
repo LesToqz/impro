@@ -308,3 +308,57 @@ fn test_second_name_of_an_open_file_brings_its_tab_forward() {
         assert_eq!(h.panel.tabs().len(), 3);
     });
 }
+#[test]
+fn test_files_are_saved_in_the_encoding_they_came_in() {
+    run(|| {
+        let h = Harness::new();
+        let path = h.dir.path().join("out.txt");
+        let open = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+            h.panel.open_file(&path);
+            poll(|| !h.panel.is_busy());
+            h.panel.tab_for_path(&path)
+        };
+        // What `>` writes in Windows PowerShell.
+        let wide = |text: &str| -> Vec<u8> {
+            let units = std::iter::once(0xfeff).chain(text.encode_utf16());
+            units.flat_map(u16::to_le_bytes).collect()
+        };
+        let t = open(&wide("caf\u{e9}\r\n")).unwrap();
+        assert_eq!(t.text(), "caf\u{e9}\n");
+        assert!(h.panel.status().text().contains("UTF-16 LE  |  CRLF"));
+        t.buffer.insert(&mut t.buffer.end_iter(), "\u{2192}\n");
+        assert!(h.save());
+        assert_eq!(fs::read(&path).unwrap(), wide("caf\u{e9}\r\n\u{2192}\r\n"));
+        assert!(h.close(&t));
+
+        let t = open(b"caf\xe9\r\nplain\n").unwrap();
+        assert_eq!(t.text(), "caf\u{e9}\nplain\n");
+        assert!(h.panel.status().text().contains("Windows-1252  |  Mixed"));
+        t.buffer.insert(&mut t.buffer.start_iter(), "un ");
+        assert!(h.save());
+        assert_eq!(fs::read(&path).unwrap(), b"un caf\xe9\r\nplain\n");
+        // A character the encoding lacks: nothing is written without an answer.
+        t.buffer.insert(&mut t.buffer.end_iter(), "\u{2192}");
+        assert!(!h.save());
+        assert_eq!(fs::read(&path).unwrap(), b"un caf\xe9\r\nplain\n");
+        let asked = Rc::new(RefCell::new(None));
+        let log = asked.clone();
+        h.panel.set_dialog_hook(Some(Rc::new(move |_, prompt| {
+            if let Prompt::Encoding(_, _, c) = prompt {
+                log.replace(Some(*c));
+            }
+            Response::Save
+        })));
+        assert!(h.save());
+        assert_eq!(asked.take(), Some('\u{2192}'));
+        assert_eq!(on_disk(&t), "un caf\u{e9}\r\nplain\n\u{2192}");
+        assert!(h.close(&t));
+
+        assert!(open(b"\0\x01\x02").is_none());
+        assert_eq!(
+            h.panel.last_error().as_deref(),
+            Some("Cannot open out.txt: it is not a text file.")
+        );
+    });
+}

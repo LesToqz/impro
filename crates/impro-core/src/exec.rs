@@ -26,17 +26,18 @@ pub fn is_executable(path: &Path) -> bool {
 }
 
 /// Resolve a user-selected path or a bare command on PATH. Only Windows expands
-/// PATHEXT; explicitly selected files need no extension there.
+/// PATHEXT; explicitly selected files need no extension there. A bare name never means a file in
+/// the current directory, which can be a project from anywhere.
 pub fn find_executable(text: &str) -> Option<PathBuf> {
     let direct = Path::new(text);
-    if is_executable(direct) {
-        return Some(direct.to_path_buf());
-    }
     if direct.components().count() > 1 {
+        return is_executable(direct).then(|| direct.to_path_buf());
+    }
+    if text.is_empty() {
         return None;
     }
     let paths = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&paths) {
+    for dir in std::env::split_paths(&paths).filter(|dir| dir.is_absolute()) {
         let candidate = dir.join(text);
         #[cfg(unix)]
         if is_executable(&candidate) {
@@ -124,6 +125,21 @@ mod tests {
         assert!(!is_executable(&path));
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert!(is_executable(&path));
+    }
+    #[test]
+    fn bare_names_are_looked_up_on_the_path() {
+        let (name, missing) = if cfg!(windows) {
+            ("cmd", "no-such-program.exe")
+        } else {
+            ("sh", "no-such-program")
+        };
+        let found = find_executable(name).unwrap();
+        assert!(found.is_absolute() && is_executable(&found));
+        assert_eq!(find_executable(found.to_str().unwrap()), Some(found));
+        assert_eq!(find_executable(missing), None);
+        assert_eq!(find_executable(""), None);
+        #[cfg(windows)]
+        assert!(find_executable("cmd.exe").unwrap().is_absolute());
     }
     #[cfg(windows)]
     #[test]

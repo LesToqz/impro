@@ -47,6 +47,21 @@ fn test_toolbar_has_a_button_per_command_and_emits_its_id() {
     });
 }
 #[test]
+fn test_table_and_link_have_their_own_pictures() {
+    run(|| {
+        let toolbar = NoteToolbar::new();
+        for (id, button) in toolbar.buttons() {
+            let own = ["table", "link"].contains(&id.as_str());
+            assert_eq!(picture(&id).is_some(), own, "{id}");
+            let child = button.child().unwrap();
+            assert_eq!(child.is::<gtk::DrawingArea>(), own, "{id}");
+        }
+        unsafe {
+            toolbar.destroy();
+        }
+    });
+}
+#[test]
 fn test_toolbar_controls_are_compact_and_groups_have_dividers() {
     run(|| {
         impro_ui::init();

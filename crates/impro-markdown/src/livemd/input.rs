@@ -1,11 +1,12 @@
 //! Pointer, clipboard and key handling.
-use super::{widgets::Tools, Inner, Kind, Role};
+use super::{widgets::Tools, Inner, Kind, LinkHost, Role};
 use crate::{
     blockedit::{self, Edit},
+    livetable::TableView,
     mdview::{self, LinkTarget},
 };
 use gtk::prelude::*;
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 impl Inner {
     fn tools_of(widget: &gtk::Widget) -> Option<Rc<Tools>> {
@@ -50,11 +51,38 @@ impl Inner {
             return false;
         }
         let (x, y) = event.position();
+        if let Some(table) = self.table_above(y).filter(|_| self.view.is_editable()) {
+            table.leave(true);
+            return true;
+        }
         let link = self.link_at(x, y);
+        if link.is_some() {
+            let (bx, by) =
+                self.view
+                    .window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+            if let Some(at) = self.view.iter_at_location(bx, by) {
+                self.pressed.set(at.offset());
+            }
+        }
         self.press_with(
             link,
             event.state().contains(gdk::ModifierType::CONTROL_MASK),
         )
+    }
+
+    /// The table at the end of the note, if window coordinate `y` is below it. No line is there
+    /// yet: the caret would go into the last cell.
+    fn table_above(&self, y: f64) -> Option<TableView> {
+        let (id, widget) = {
+            let blocks = self.blocks.borrow();
+            let last = blocks.items.last().filter(|b| b.kind == Kind::Table)?;
+            let slot = last.widgets.iter().find(|s| s.role == Role::Table)?;
+            (last.id, slot.widget.clone())
+        };
+        let bottom = widget.translate_coordinates(&self.view, 0, widget.allocated_height())?;
+        let tables = self.tables.borrow().clone()?;
+        let mut views = tables.views().into_iter();
+        views.find(|view| y >= f64::from(bottom.1) && view.block().id == id)
     }
 
     pub(super) fn press_with(&self, link: Option<(String, bool)>, ctrl: bool) -> bool {
@@ -115,10 +143,19 @@ impl Inner {
     /// Open a link target: local files through the host, web links externally.
     pub(super) fn activate_link(&self, target: &str) -> bool {
         let source = (self.source_path)().unwrap_or_default();
+        let host = self.link_host.borrow().clone();
+        let heading = mdview::link_heading(target);
+        if let (Some(host), Some(heading), true) = (&host, &heading, target.starts_with('#')) {
+            (host.open_heading)(&source, heading);
+            return true;
+        }
         match mdview::link_target(target, &source) {
-            None => false,
+            None => host.is_some_and(|host| self.search_link(target, source, host)),
             Some(LinkTarget::File(path)) => {
-                (self.open_file)(&path);
+                match (host, heading) {
+                    (Some(host), Some(heading)) => (host.open_heading)(&path, &heading),
+                    _ => (self.open_file)(&path),
+                }
                 true
             }
             Some(LinkTarget::Uri(uri)) => {
@@ -134,6 +171,43 @@ impl Inner {
                 gtk::show_uri_on_window(top.as_ref(), &uri, 0).is_ok()
             }
         }
+    }
+
+    /// A `[[name]]` that is in none of the usual folders can be anywhere in the project. Looking
+    /// takes a moment in a large one, so a worker does it.
+    #[allow(deprecated)]
+    fn search_link(&self, target: &str, source: PathBuf, host: Rc<LinkHost>) -> bool {
+        let Some(name) = mdview::wiki_name(target) else {
+            return false;
+        };
+        let heading = mdview::link_heading(target);
+        let project = (host.project)();
+        let (sender, receiver) = glib::MainContext::channel(glib::Priority::DEFAULT);
+        let wanted = name.clone();
+        std::thread::spawn(move || {
+            let _ = sender.send(mdview::find_wiki(&wanted, &source, project.as_deref()));
+        });
+        let weak = self.weak.clone();
+        let pressed = self.pressed.get();
+        receiver.attach(None, move |found: Option<PathBuf>| {
+            let Some(inner) = weak.upgrade().filter(|inner| !inner.destroyed.get()) else {
+                return glib::ControlFlow::Break;
+            };
+            match (found, &heading) {
+                (Some(path), Some(heading)) => (host.open_heading)(&path, heading),
+                (Some(path), None) => (inner.open_file)(&path),
+                (None, _) => {
+                    // What a click on text does; the name can be corrected then.
+                    if inner.view.is_editable() {
+                        let at = pressed.min(inner.buffer.char_count());
+                        inner.buffer.place_cursor(&inner.buffer.iter_at_offset(at));
+                    }
+                    (host.missing)(&name);
+                }
+            }
+            glib::ControlFlow::Break
+        });
+        true
     }
 
     pub(super) fn control_key(&self, event: &gdk::EventKey) -> bool {

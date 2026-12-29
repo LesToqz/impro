@@ -83,7 +83,10 @@ impl Harness {
     }
     pub fn with(mut values: settings::Values) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        std::env::set_var("XDG_CONFIG_HOME", dir.path().join("config"));
+        // Settings and state of the tests, not those of the person who runs them.
+        for place in ["XDG_CONFIG_HOME", "APPDATA"] {
+            std::env::set_var(place, dir.path().join("config"));
+        }
         values.insert("reduce_motion".into(), true.into());
         thread_local! { static APP: std::cell::OnceCell<gtk::Application> = const { std::cell::OnceCell::new() }; }
         let app = APP.with(|slot| {

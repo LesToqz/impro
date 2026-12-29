@@ -224,6 +224,7 @@ pub fn tests() {
             "Binary file not shown",
             "Large diff not shown",
             "mode 100644 → 100755",
+            "new file",
             "old.py → renamed.py",
             "No newline at end of file",
         ] {
@@ -232,6 +233,7 @@ pub fn tests() {
                 json!(phrase)
             ));
         }
+        p.check("!document.body.textContent.includes('000000')");
         assert_eq!(
             p.js("document.querySelector('.file[data-status=deleted] .marker').textContent"),
             "-"

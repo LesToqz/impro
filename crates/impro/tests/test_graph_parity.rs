@@ -64,8 +64,8 @@ fn graph_actions_route_to_editor_tabs_and_keep_both_docks() {
             .children()
             .into_iter()
             .filter_map(|w| w.downcast::<gtk::MenuItem>().ok())
-            .find(|item| item.label().as_deref() == Some("Open in right pane"))
-            .expect("right action");
+            .find(|item| item.label().as_deref() == Some("Open another tab"))
+            .expect("tab action");
         item.activate();
         wait_path(&h.w, &b);
         frame(&h.w.window);

@@ -28,10 +28,12 @@ pub fn init() {
         // by apply_theme and retain precedence over these Windows defaults.
         #[cfg(windows)]
         impro_ui::register_css("zz.windows-fonts", |_| {
-            "* { font-family: \"Segoe UI\"; }\n\
-             .impro-editor textview, .impro-editor textview text { \
-             font-family: \"Cascadia Mono\", \"Consolas\", \"Courier New\", monospace; }\n"
-                .into()
+            format!(
+                "* {{ font-family: \"{}\"; }}\n\
+                 .impro-editor textview, .impro-editor textview text {{ font-family: \"{}\"; }}\n",
+                impro_core::platform::SANS_FAMILY,
+                impro_core::platform::MONOSPACE_FAMILY
+            )
         });
     });
 }

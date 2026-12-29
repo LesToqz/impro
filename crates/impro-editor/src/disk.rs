@@ -134,7 +134,8 @@ impl EditorPanel {
                 tab.conflict.set(Some(time));
             }
             Found::Changed(doc) => {
-                let touched = doc.text == *tab.saved_text.borrow() && doc.ending == tab.ending();
+                let touched =
+                    doc.text == *tab.saved_text.borrow() && doc.format() == *tab.format.borrow();
                 if touched && !tab.deleted.get() {
                     // Written again with the same text, or put back the way it was.
                     tab.missing.set(false);

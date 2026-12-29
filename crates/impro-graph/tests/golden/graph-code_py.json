@@ -14820,7 +14820,7 @@
      }
     },
     {
-     "digest": "9c6d0f10248646b7",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:33:file:note",
      "options": {
@@ -14833,7 +14833,7 @@
      }
     },
     {
-     "digest": "9c6d0f10248646b7",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:36:file:/^n/",
      "options": {
@@ -15015,7 +15015,7 @@
      }
     },
     {
-     "digest": "9c6d0f10248646b7",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:78:File:note",
      "options": {
@@ -16109,7 +16109,7 @@
     },
     {
      "depth": 2,
-     "digest": "45a702d40e8faf0e",
+     "digest": "cab5ae020ad43844",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:main.py:2:11",
@@ -16177,7 +16177,7 @@
     },
     {
      "depth": 6,
-     "digest": "45a702d40e8faf0e",
+     "digest": "cab5ae020ad43844",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:main.py:6:11",
@@ -16245,7 +16245,7 @@
     },
     {
      "depth": 1,
-     "digest": "ab7509cda38f46f2",
+     "digest": "2ed57dd96eafe598",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:note.md:1:11",
@@ -16279,7 +16279,7 @@
     },
     {
      "depth": 1,
-     "digest": "ab7509cda38f46f2",
+     "digest": "2ed57dd96eafe598",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:note.md:1:01",
@@ -16313,7 +16313,7 @@
     },
     {
      "depth": 2,
-     "digest": "9371154c59fffc06",
+     "digest": "3c5f66365d0887b6",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:note.md:2:11",
@@ -16347,7 +16347,7 @@
     },
     {
      "depth": 2,
-     "digest": "9371154c59fffc06",
+     "digest": "3c5f66365d0887b6",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:note.md:2:01",
@@ -16381,7 +16381,7 @@
     },
     {
      "depth": 6,
-     "digest": "d2e4af5c7f77eb13",
+     "digest": "c0978e9f00065319",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:note.md:6:11",
@@ -16415,7 +16415,7 @@
     },
     {
      "depth": 6,
-     "digest": "9371154c59fffc06",
+     "digest": "3c5f66365d0887b6",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:note.md:6:01",
@@ -16585,7 +16585,7 @@
     },
     {
      "depth": 6,
-     "digest": "3e7d0e8cec72adff",
+     "digest": "02dd6e1f6f0106f5",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:sibling.py:6:11",
@@ -16789,7 +16789,7 @@
     },
     {
      "depth": 6,
-     "digest": "9335b3c94e9a06df",
+     "digest": "1cc2b5ab72215995",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:tricky.py:6:11",
@@ -16925,7 +16925,7 @@
     },
     {
      "depth": 2,
-     "digest": "45a702d40e8faf0e",
+     "digest": "cab5ae020ad43844",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:MAIN.PY:2:11",
@@ -16993,7 +16993,7 @@
     },
     {
      "depth": 6,
-     "digest": "45a702d40e8faf0e",
+     "digest": "cab5ae020ad43844",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:MAIN.PY:6:11",
@@ -17197,7 +17197,7 @@
     },
     {
      "depth": 6,
-     "digest": "129479a5f59b2345",
+     "digest": "22c0c1d609e6746b",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:a/b/c.py:6:11",

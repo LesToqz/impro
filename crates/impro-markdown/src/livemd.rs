@@ -299,6 +299,15 @@ pub struct StyleState {
 }
 /// How web links open.
 pub type UriOpener = Rc<dyn Fn(&str)>;
+/// What the application does for links beyond opening a file that is next to the document.
+pub struct LinkHost {
+    /// The open folder.
+    pub project: Box<dyn Fn() -> Option<PathBuf>>,
+    /// Open a file at a heading.
+    pub open_heading: Box<dyn Fn(&Path, &str)>,
+    /// No file of the project has this name.
+    pub missing: Box<dyn Fn(&str)>,
+}
 type Idle = Option<(glib::SourceId, i32)>;
 
 pub(crate) type LiveInner = Inner;
@@ -356,6 +365,9 @@ pub(crate) struct Inner {
     pub hint: Cell<Option<i32>>,
     pub margin: Cell<i32>,
     pub uri_opener: RefCell<Option<UriOpener>>,
+    pub link_host: RefCell<Option<Rc<LinkHost>>>,
+    /// Offset of the last press on a link.
+    pub pressed: Cell<i32>,
     pub last_scan: Cell<usize>,
     pub epoch: Cell<u64>,
     pub jobs: images::Jobs,
@@ -523,6 +535,8 @@ impl LiveMarkdown {
             hint: Cell::new(None),
             margin: Cell::new(0),
             uri_opener: RefCell::new(None),
+            link_host: RefCell::new(None),
+            pressed: Cell::new(0),
             last_scan: Cell::new(0),
             epoch: Cell::new(0),
             jobs: images::Jobs::default(),
@@ -564,6 +578,10 @@ impl LiveMarkdown {
     /// Replace how web links open (default: the desktop's URI handler).
     pub fn set_uri_opener(&self, opener: Option<UriOpener>) {
         self.0.uri_opener.replace(opener);
+    }
+    /// Links to headings and to files anywhere in the project.
+    pub fn set_link_host(&self, host: Option<Rc<LinkHost>>) {
+        self.0.link_host.replace(host);
     }
     /// Plain text unless a highlighter is installed.
     pub fn set_code_highlighter(&self, highlighter: Option<CodeHighlighter>) {

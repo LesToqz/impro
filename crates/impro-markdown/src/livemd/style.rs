@@ -120,12 +120,12 @@ impl Inner {
         let surface = pick("sidebar_bg", chrome_get("current_line_bg"));
         let families = font_families(&self.view);
         let body_font = if families.iter().any(|f| f == "Inter") {
-            "Inter".to_owned()
+            impro_core::platform::with_fallbacks("Inter")
         } else {
             impro_core::platform::SANS_FAMILY.to_owned()
         };
         let code_font = if families.iter().any(|f| f == "IBM Plex Mono") {
-            "IBM Plex Mono".to_owned()
+            impro_core::platform::with_fallbacks("IBM Plex Mono")
         } else {
             impro_core::platform::MONOSPACE_FAMILY.to_lowercase()
         };

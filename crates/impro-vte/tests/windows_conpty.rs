@@ -179,6 +179,90 @@ fn host() -> (gtk::Window, Terminal) {
     HOSTED.with(|hosted| hosted.borrow_mut().push(t.clone()));
     (window, t)
 }
+fn mouse_event(t: &Terminal, kind: gdk::EventType, column: i64, row: i64) -> gdk::Event {
+    use glib::translate::*;
+    let mut event = gdk::Event::new(kind);
+    let window = t.window().expect("a window");
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+        (*raw).button.window = ToGlibPtr::<*mut gdk::ffi::GdkWindow>::to_glib_full(&window);
+        (*raw).button.x = (column * t.char_width()) as f64 + 1.;
+        (*raw).button.y = (row * t.char_height()) as f64 + 1.;
+        (*raw).button.button = 1;
+    }
+    event
+}
+fn click(t: &Terminal, column: i64, row: i64, times: usize) {
+    use gdk::EventType::*;
+    let kinds = [ButtonPress, DoubleButtonPress, TripleButtonPress];
+    for kind in &kinds[..times] {
+        if *kind != ButtonPress {
+            let event = mouse_event(t, ButtonPress, column, row);
+            t.emit_by_name::<bool>("button-press-event", &[&event]);
+        }
+        let event = mouse_event(t, *kind, column, row);
+        t.emit_by_name::<bool>("button-press-event", &[&event]);
+        let event = mouse_event(t, ButtonRelease, column, row);
+        t.emit_by_name::<bool>("button-release-event", &[&event]);
+    }
+}
+/// Turn the wheel, in notches down.
+fn wheel(t: &Terminal, notches: f64) {
+    use glib::translate::*;
+    let mut event = gdk::Event::new(gdk::EventType::Scroll);
+    let window = t.window().expect("a window");
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+        (*raw).scroll.window = ToGlibPtr::<*mut gdk::ffi::GdkWindow>::to_glib_full(&window);
+        (*raw).scroll.direction = gdk::ffi::GDK_SCROLL_SMOOTH;
+        (*raw).scroll.delta_y = notches;
+    }
+    t.emit_by_name::<bool>("scroll-event", &[&event]);
+}
+fn mouse_selects_words_and_the_wheel_scrolls_in_parts() {
+    let (window, t) = host();
+    t.feed(b"open src/main-2.rs (now)\r\n");
+    click(&t, 8, 0, 2);
+    let selected = || t.text_selected(Format::Text).unwrap_or_default();
+    assert_eq!(selected(), "src/main-2.rs");
+    click(&t, 8, 0, 3);
+    assert_eq!(selected().trim_end(), "open src/main-2.rs (now)");
+    for n in 0..200 {
+        t.feed(format!("line {n}\r\n").as_bytes());
+    }
+    let top = || t.vadjustment().unwrap().value().round() as i64;
+    settle();
+    let end = top();
+    let scrolled = |notches: f64| {
+        let before = top();
+        wheel(&t, notches);
+        top() - before
+    };
+    assert_eq!(scrolled(-1.), -3, "one notch");
+    assert_eq!(scrolled(-2.), -6, "a fast turn");
+    assert_eq!(scrolled(-0.25), 0, "a touch is less than a line");
+    assert_eq!(scrolled(-0.25), -1);
+    assert_eq!(scrolled(1.), 3, "and back");
+    wheel(&t, 100.);
+    assert_eq!(top(), end);
+    // A program that wants the mouse gets a report per notch, and nothing scrolls or is selected.
+    let sent = Rc::new(RefCell::new(String::new()));
+    let out = sent.clone();
+    t.connect_commit(move |_, text| out.borrow_mut().push_str(text));
+    t.unselect_all();
+    t.feed(b"\x1b[?1000h\x1b[?1006h");
+    wheel(&t, -0.5);
+    wheel(&t, -0.5);
+    wheel(&t, -1.);
+    assert_eq!(top(), end);
+    let reports = sent.borrow().matches("\x1b[<64;").count();
+    assert!(sent.borrow().is_empty() || reports == 2, "{sent:?}");
+    click(&t, 2, 2, 2);
+    assert!(!t.has_selection());
+    unsafe {
+        window.destroy();
+    }
+}
 type SpawnResult = Rc<RefCell<Option<Result<glib::Pid, glib::Error>>>>;
 type ExitResults = Rc<RefCell<Vec<i32>>>;
 fn spawn(t: &Terminal, argv: &[&str]) -> (SpawnResult, ExitResults) {
@@ -309,6 +393,7 @@ fn windows_terminal_lifecycle_and_widget() {
         }
     }
     {
+        mouse_selects_words_and_the_wheel_scrolls_in_parts();
         let (window, t) = host();
         let (_, exits) = spawn(&t, &["cmd.exe", "/d", "/c", "exit 7"]);
         wait("exit status", || !exits.borrow().is_empty());

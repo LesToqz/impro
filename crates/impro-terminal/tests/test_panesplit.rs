@@ -38,25 +38,28 @@ fn test_move_only_pair_and_clamp() {
     assert_eq!(s, [25, 25]);
 }
 #[test]
-fn test_add_resets_and_remove_redistributes_to_neighbours() {
+fn test_add_resets_and_remove_keeps_the_other_sizes_in_proportion() {
     let mut l = SplitLayout::default();
     for i in 0..3 {
-        l.insert(i);
+        l.insert(i, false);
     }
     assert_eq!(l.ratios, [1.; 3]);
     l.ratios = vec![200., 300., 400.];
     l.remove(1);
-    assert_eq!(l.ratios, [300., 600.]);
+    assert_eq!(l.ratios, [200., 400.]);
     l.remove(0);
-    assert_eq!(l.ratios, [900.]);
-    l.insert(0);
+    assert_eq!(l.ratios, [400.]);
+    l.insert(0, false);
     assert_eq!(l.ratios, [1., 1.]);
     l.remove(1);
     l.remove(0);
     assert!(l.ratios.is_empty());
     l.ratios = vec![1., 2., 3., 4.];
     l.remove(1);
-    assert_eq!(l.ratios, [1.5, 4.5, 4.]);
+    assert_eq!(l.ratios, [1., 3., 4.]);
+    l.equalize();
+    l.remove(0);
+    assert_eq!(sizes_from_ratios(&l.ratios, 900, 160), [450, 450]);
 }
 #[test]
 fn test_pointer_keyboard_reset_both_axes_two_and_three_panes() {

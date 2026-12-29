@@ -23,12 +23,10 @@ use crate::prefs::{self, GraphPrefs};
 /// How a file should be opened by the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenMode {
-    /// In the current editor tab (or focus the existing tab).
+    /// In the tab that the next such file takes over (or focus the existing tab).
     Current,
-    /// In another tab.
+    /// In a tab of its own.
     NewTab,
-    /// In the right pane.
-    RightPane,
 }
 
 /// Construction options.

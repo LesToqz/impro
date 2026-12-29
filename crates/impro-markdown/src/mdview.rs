@@ -605,40 +605,114 @@ fn unquote(text: &str) -> String {
     }
     String::from_utf8_lossy(&out).into_owned()
 }
+/// The inside of `[[name#heading|shown]]` without the part that is shown.
+fn wiki_inside(target: &str) -> Option<String> {
+    let inside = target.strip_prefix("[[")?.strip_suffix("]]")?;
+    Some(unquote(inside.split('|').next().unwrap_or_default()))
+}
+/// The name in a `[[name]]` link, if it can be one of a file in the project.
+pub fn wiki_name(target: &str) -> Option<String> {
+    let inside = wiki_inside(target)?;
+    let name = inside.split('#').next().unwrap_or_default().trim();
+    let odd =
+        name.is_empty() || Path::new(name).is_absolute() || name.chars().any(|c| (c as u32) < 32);
+    (!odd).then(|| name.to_owned())
+}
+/// The file names that `[[name]]` can mean, the likeliest first.
+fn wiki_files(name: &str) -> Vec<String> {
+    if Path::new(name).extension().is_some_and(|e| !e.is_empty()) {
+        vec![name.to_string()]
+    } else {
+        vec![
+            format!("{name}.md"),
+            format!("{name}.markdown"),
+            name.to_string(),
+        ]
+    }
+}
+/// The heading that a link names behind its `#`.
+pub fn link_heading(target: &str) -> Option<String> {
+    let all = wiki_inside(target).unwrap_or_else(|| unquote(target));
+    let (_, heading) = all.split_once('#')?;
+    // `[[note#part#section]]` names the way down to the section.
+    let heading = heading.rsplit('#').next().unwrap_or_default().trim();
+    (!heading.is_empty()).then(|| heading.to_owned())
+}
+/// How GitHub writes a heading in a link; applied to both sides, so that the plain text of the
+/// heading works as well.
+fn slug(text: &str) -> String {
+    text.trim()
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+/// The line of `text` with this heading.
+pub fn heading_line(text: &str, heading: &str) -> Option<usize> {
+    let wanted = slug(heading);
+    let mut fence: Option<&str> = None;
+    for (index, line) in text.split('\n').enumerate() {
+        let start = line.trim_start();
+        if let Some(open) = fence {
+            if start.starts_with(open) {
+                fence = None;
+            }
+            continue;
+        }
+        fence = ["```", "~~~"].into_iter().find(|f| start.starts_with(f));
+        let level = start.bytes().take_while(|b| *b == b'#').count();
+        let title = &start[level..];
+        if (1..=6).contains(&level)
+            && title.starts_with([' ', '\t'])
+            && slug(title.trim().trim_end_matches('#')) == wanted
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+/// Look through the whole project for the file of a `[[name]]` link that [`link_target`] did not
+/// find. `project` is the open folder; without one, or for a file outside of it, the folder with the
+/// notes or the repository counts. As in the graph, the shortest path wins. For workers only.
+pub fn find_wiki(name: &str, source: &Path, project: Option<&Path>) -> Option<PathBuf> {
+    if name.contains(['/', '\\']) {
+        return None;
+    }
+    let parent = source.parent()?;
+    let root = project
+        .filter(|project| source.starts_with(project))
+        .or_else(|| project_of(parent))
+        .unwrap_or(parent);
+    let files = wiki_files(name);
+    let found = impro_core::walk::find_named(root, &files);
+    let is = |path: &&PathBuf, name: &String| {
+        path.file_name()
+            .is_some_and(|f| f.to_string_lossy().to_lowercase() == name.to_lowercase())
+    };
+    let path = files
+        .iter()
+        .find_map(|name| found.iter().find(|path| is(path, name)))?;
+    Some(impro_core::platform::canonicalize(path).unwrap_or_else(|_| path.clone()))
+}
+fn project_of(folder: &Path) -> Option<&Path> {
+    folder
+        .ancestors()
+        .find(|p| p.join(".impro").is_dir() || p.join(".git").exists())
+}
 /// Resolve web/mail links and relative files, including workspace wiki notes.
 /// Performs filesystem reads: invoke on a worker after startup.
 pub fn link_target(target: &str, source_path: &Path) -> Option<LinkTarget> {
     if target.starts_with("[[") && target.ends_with("]]") {
-        let name = unquote(
-            target[2..target.len() - 2]
-                .split('|')
-                .next()
-                .unwrap_or_default(),
-        );
-        let name = name.split('#').next().unwrap_or_default();
-        if name.is_empty() || Path::new(name).is_absolute() || name.chars().any(|c| (c as u32) < 32)
-        {
-            return None;
-        }
+        let name = wiki_name(target)?;
         let source = if source_path.is_absolute() {
             source_path.to_path_buf()
         } else {
             std::env::current_dir().ok()?.join(source_path)
         };
         let parent = source.parent()?;
-        let root = parent
-            .ancestors()
-            .find(|p| p.join(".impro").is_dir() || p.join(".git").exists())
-            .unwrap_or(parent);
-        let variants = if Path::new(name).extension().is_some_and(|e| !e.is_empty()) {
-            vec![name.to_string()]
-        } else {
-            vec![
-                format!("{name}.md"),
-                format!("{name}.markdown"),
-                name.to_string(),
-            ]
-        };
+        let root = project_of(parent).unwrap_or(parent);
+        let variants = wiki_files(&name);
         for folder in [
             root.to_path_buf(),
             parent.to_path_buf(),

@@ -1,3 +1,4 @@
+use crate::session::{Frame, Session};
 use gtk::prelude::*;
 use impro_chrome::{Command, CommandPalette, OverlayHost, QuickSwitcher, TitleBar};
 use impro_core::{notes, settings, themes};
@@ -14,6 +15,7 @@ use std::{
     ops::Deref,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 /// Cloneable application-window owner; callbacks hold weak references to it.
@@ -34,7 +36,7 @@ pub struct WindowWidgets {
     pub menu_bar: gtk::MenuBar,
     pub overlay: OverlayHost,
     pub(crate) root: RefCell<PathBuf>,
-    root_revision: Cell<u64>,
+    pub(crate) root_revision: Cell<u64>,
     pub(crate) values: RefCell<settings::Values>,
     pub(crate) commands: RefCell<Vec<Command>>,
     pub(crate) settings_dialog: RefCell<Option<SettingsDialog>>,
@@ -64,6 +66,22 @@ pub struct WindowWidgets {
     pub(crate) quitting: Cell<bool>,
     pub(crate) allocation_us: Cell<u128>,
     pub(crate) startup_shell_pending: Cell<bool>,
+    /// Panes to open in the bottom and the right dock once the shell is known.
+    pub(crate) startup_panes: RefCell<[Vec<String>; 2]>,
+    /// Sizes the docks had last time, until they have them again; 0 for the usual one.
+    pub(crate) dock_sizes: [Cell<i32>; 2],
+    pub(crate) split: Cell<crate::docks::Split>,
+    /// The smallest size without docks, once the window is on a screen, and whether the smallest
+    /// width is about to be looked at again (see `keep_usable_size`).
+    pub(crate) least_size: Cell<Option<(i32, i32)>>,
+    pub(crate) least_width_pending: Cell<bool>,
+    /// Whether to keep the workplace, and with its files (see `crate::session`). None in tests and
+    /// tools.
+    pub(crate) workplace: Cell<Option<bool>>,
+    pub(crate) workplace_timer: RefCell<Option<glib::SourceId>>,
+    /// Files of the last session are being opened.
+    pub(crate) restoring: Cell<bool>,
+    pub(crate) normal_size: Cell<(i32, i32)>,
     /// None in tests and tools, which do not look for updates (see `crate::updates`).
     pub(crate) updates: RefCell<Option<Rc<crate::updates::Updates>>>,
 }
@@ -85,7 +103,19 @@ impl MainWindow {
     pub fn with_values(
         app: &gtk::Application,
         root: impl AsRef<Path>,
+        values: settings::Values,
+    ) -> Self {
+        Self::with_workplace(app, root, values, None, None)
+    }
+
+    /// [`Self::with_values`] with the size and the docks of the last time. The files follow with
+    /// [`Self::restore_files`].
+    pub fn with_workplace(
+        app: &gtk::Application,
+        root: impl AsRef<Path>,
         mut values: settings::Values,
+        frame: Option<Frame>,
+        session: Option<&Session>,
     ) -> Self {
         let started = std::time::Instant::now();
         let trace = |phase: &str| {
@@ -128,9 +158,23 @@ impl MainWindow {
         let terminal_bottom = TerminalPanel::new(&root, false, false, size);
         let terminal_right = TerminalPanel::new(&root, false, true, size);
         trace("docks");
-        terminal_right.set_no_show_all(true);
         let autostart = values["terminal_autostart"] == true && values["feature_terminal"] == true;
-        terminal_bottom.set_no_show_all(!autostart);
+        let startup_panes = match session {
+            Some(session) => [&session.bottom, &session.right].map(|dock| {
+                let wanted = |kind: &&String| match kind.as_str() {
+                    "terminal" => autostart,
+                    kind => values[&format!("feature_{kind}")] == true,
+                };
+                let panes = dock.panes.iter().filter(|_| dock.visible);
+                panes.filter(wanted).cloned().collect()
+            }),
+            None if autostart => [vec!["terminal".to_owned()], Vec::new()],
+            None => Default::default(),
+        };
+        terminal_bottom.set_no_show_all(startup_panes[0].is_empty());
+        terminal_right.set_no_show_all(startup_panes[1].is_empty());
+        let start_panes = startup_panes.iter().any(|panes| !panes.is_empty());
+        let dock_sizes = session.map_or([0, 0], |s| [s.bottom.size, s.right.size]);
         let dock_bottom = gtk::Paned::new(gtk::Orientation::Vertical);
         dock_bottom.pack1(&editor, true, true);
         dock_bottom.pack2(&terminal_bottom, false, true);
@@ -140,7 +184,12 @@ impl MainWindow {
         let sidebar = gtk::Paned::new(gtk::Orientation::Horizontal);
         sidebar.pack1(&explorer, false, false);
         sidebar.pack2(&dock, true, false);
-        sidebar.set_position(px(300));
+        let explorer_width = session.map_or(0, |s| s.explorer_width);
+        sidebar.set_position(if explorer_width > 0 {
+            explorer_width
+        } else {
+            px(300)
+        });
         let menu_bar = gtk::MenuBar::new();
         // Docked (Windows): the bar sits above the overlay host, so overlays keep the geometry
         // they have under the client-side header bar, and it replaces the native caption.
@@ -163,6 +212,12 @@ impl MainWindow {
         } else {
             TitleBar::new(&menu_bar)
         };
+        if let Some(frame) = frame {
+            window.set_default_size(frame.width, frame.height);
+            if frame.maximized {
+                window.maximize();
+            }
+        }
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 0);
         layout.pack_start(&sidebar, true, true, 0);
         let overlay = OverlayHost::new(Some(layout.upcast_ref()));
@@ -205,7 +260,7 @@ impl MainWindow {
             errors: RefCell::new(HashSet::new()),
             full_notice: Cell::new(false),
             disabled: RefCell::new(HashMap::new()),
-            explorer_was_visible: Cell::new(true),
+            explorer_was_visible: Cell::new(session.is_none_or(|s| s.explorer)),
             fullscreen: RefCell::new(None),
             size_pending: [Cell::new(true), Cell::new(true)],
             painted_once: Cell::new(false),
@@ -217,6 +272,15 @@ impl MainWindow {
             quitting: Cell::new(false),
             allocation_us: Cell::new(0),
             startup_shell_pending: Cell::new(false),
+            startup_panes: RefCell::new(startup_panes),
+            dock_sizes: dock_sizes.map(Cell::new),
+            split: Cell::default(),
+            least_size: Cell::default(),
+            least_width_pending: Cell::default(),
+            workplace: Cell::new(None),
+            workplace_timer: RefCell::new(None),
+            restoring: Cell::new(false),
+            normal_size: Cell::new(frame.map_or((0, 0), |f| (f.width, f.height))),
             updates: RefCell::new(None),
         }));
         trace("skeleton");
@@ -261,7 +325,7 @@ impl MainWindow {
             }
         });
         // Default shell chrome is immediate; custom shells are checked on a worker first.
-        this.configure_shell(autostart);
+        this.configure_shell(start_panes);
         trace("terminal-pane");
         impro_ui::icons::prepare_widget(&this.explorer);
         crate::startup_icons::prepare(&this);
@@ -280,7 +344,32 @@ impl MainWindow {
         });
         this.window
             .set_title(&crate::win::policy::window_title(&this.root()));
+        this.keep_usable_size();
         this
+    }
+    /// Below this size the editor is cut off and buttons lie over each other. The screen is known
+    /// once the window is on it.
+    fn keep_usable_size(&self) {
+        let weak = self.weak();
+        self.window.connect_map(move |window| {
+            let Some(this) = weak.upgrade().map(Self) else {
+                return;
+            };
+            if this.least_size.get().is_some() {
+                return;
+            }
+            let wanted = crate::win::policy::MIN_DEFAULT_SIZE;
+            let wanted = (impro_ui::scale::px(wanted.0), impro_ui::scale::px(wanted.1));
+            let least = crate::win::policy::smallest_size(wanted, this.work_area());
+            this.least_size.set(Some(least));
+            window.set_size_request(least.0, least.1);
+        });
+    }
+    /// The size of the screen that the window is on, without the taskbar.
+    pub(crate) fn work_area(&self) -> Option<(i32, i32)> {
+        let native = self.window.window()?;
+        let area = self.window.display().monitor_at_window(&native)?.workarea();
+        Some((area.width(), area.height()))
     }
 
     pub(crate) fn weak(&self) -> Weak<WindowWidgets> {
@@ -512,6 +601,7 @@ impl MainWindow {
         }
         self.sync_note_toolbars();
         self.sync_git_selection();
+        self.remember_workplace_soon();
     }
 
     pub fn show_notes(&self) {
@@ -547,14 +637,8 @@ impl MainWindow {
         if !tab.view.is_editable() {
             return;
         }
-        match impro_ui::notes::apply_to_buffer(id, &tab.buffer) {
-            Ok(edit) if id == "table" && tab.markdown_mode() == Some("preview") => {
-                let offset = edit.start + edit.text.chars().count();
-                tab.buffer
-                    .place_cursor(&tab.buffer.iter_at_offset(offset as i32));
-            }
-            Err(error) => self.notify(&error.to_string(), "error"),
-            _ => {}
+        if let Err(error) = impro_ui::notes::apply_to_buffer(id, &tab.buffer) {
+            self.notify(&error.to_string(), "error");
         }
         if let Some(mark) = tab.buffer.get_insert() {
             tab.view.scroll_mark_onscreen(&mark);
@@ -690,9 +774,15 @@ impl MainWindow {
         });
     }
     pub fn set_root(&self, path: impl AsRef<Path>) {
+        self.with_folder(path.as_ref(), |this, root| this.apply_root(root));
+    }
+    /// Check a folder on a worker, then go on with its real path, unless another one was asked for
+    /// in the meantime.
+    pub(crate) fn with_folder(&self, path: &Path, then: impl FnOnce(&Self, PathBuf) + 'static) {
         let revision = self.root_revision.get() + 1;
         self.root_revision.set(revision);
-        let path = path.as_ref().to_path_buf();
+        let path = path.to_path_buf();
+        let shown = crate::launch::display_path(&path, None, cfg!(windows));
         let weak = self.weak();
         self.worker(
             move || {
@@ -700,7 +790,7 @@ impl MainWindow {
                     if p.is_dir() {
                         Ok(p)
                     } else {
-                        Err(std::io::Error::other("not a directory"))
+                        Err(std::io::Error::other("It is not a folder."))
                     }
                 })
             },
@@ -710,14 +800,16 @@ impl MainWindow {
                         return;
                     }
                     match result {
-                        Ok(root) => this.apply_root(root),
-                        Err(error) => this.notify(&error.to_string(), "error"),
+                        Ok(root) => then(&this, root),
+                        Err(error) => {
+                            this.notify(&format!("Cannot open {shown}: {error}"), "error");
+                        }
                     }
                 }
             },
         );
     }
-    fn apply_root(&self, root: PathBuf) {
+    pub(crate) fn apply_root(&self, root: PathBuf) {
         self.restore_terminal_fullscreen();
         self.close_commit_tabs();
         self.switcher_epoch.set(self.switcher_epoch.get() + 1);
@@ -765,12 +857,59 @@ impl MainWindow {
         dialog.connect_response(move |dialog, response| {
             if response == gtk::ResponseType::Accept {
                 if let (Some(this), Some(path)) = (weak.upgrade().map(Self), dialog.filename()) {
-                    this.set_root(path);
+                    this.switch_folder(path);
                 }
             }
             alive.borrow_mut().take();
         });
         dialog.show();
+        self.announce_picker(&dialog);
+    }
+    /// The first folder picker of the system takes seconds to appear. Say so, until it is there: then
+    /// it has the keyboard instead of this window.
+    fn announce_picker(&self, dialog: &gtk::FileChooserNative) {
+        const PATIENCE: Duration = Duration::from_millis(200);
+        let notice = Rc::new(RefCell::new(None::<impro_chrome::Notice>));
+        let arrived = Rc::new(Cell::new(false));
+        let gone = {
+            let (weak, notice, arrived) = (self.weak(), notice.clone(), arrived.clone());
+            move || {
+                arrived.set(true);
+                if let (Some(this), Some(notice)) =
+                    (weak.upgrade().map(Self), notice.borrow_mut().take())
+                {
+                    this.overlay.dismiss(&notice);
+                }
+            }
+        };
+        let handler = Rc::new(RefCell::new(None));
+        let (once, left) = (handler.clone(), gone.clone());
+        let id = self.window.connect_focus_out_event(move |window, _| {
+            left();
+            if let Some(id) = once.borrow_mut().take() {
+                window.disconnect(id);
+            }
+            glib::Propagation::Proceed
+        });
+        *handler.borrow_mut() = Some(id);
+        let weak = self.window.downgrade();
+        dialog.connect_response(move |_, _| {
+            gone();
+            if let (Some(window), Some(id)) = (weak.upgrade(), handler.borrow_mut().take()) {
+                window.disconnect(id);
+            }
+        });
+        let weak = self.weak();
+        glib::timeout_add_local_once(PATIENCE, move || {
+            if let Some(this) = weak.upgrade().map(Self) {
+                if !arrived.get() && !this.closed.get() {
+                    let shown = this
+                        .overlay
+                        .notify("Opening the folder picker\u{2026}", 0, "info");
+                    *notice.borrow_mut() = shown.ok();
+                }
+            }
+        });
     }
     pub fn request_quit(&self) {
         if self.quitting.replace(true) {
@@ -778,24 +917,81 @@ impl MainWindow {
         }
         let weak = self.weak();
         self.editor.request_quit(move |ok| {
-            if let Some(this) = weak.upgrade().map(Self) {
-                this.quitting.set(false);
-                if ok {
-                    impro_settings_ui::flush();
-                    unsafe {
-                        this.window.destroy();
-                    }
-                }
+            let Some(this) = weak.upgrade().map(Self) else {
+                return;
+            };
+            let running = if ok {
+                this.running_programs()
+            } else {
+                Vec::new()
+            };
+            if running.is_empty() {
+                this.finish_quit(ok);
+            } else {
+                this.ask_about_programs(&running);
             }
         });
+    }
+    fn finish_quit(&self, ok: bool) {
+        self.quitting.set(false);
+        if ok {
+            self.remember_workplace();
+            impro_settings_ui::flush();
+            unsafe {
+                self.window.destroy();
+            }
+        }
+    }
+    /// The names of the programs that run in the terminals' shells, each once.
+    pub fn running_programs(&self) -> Vec<String> {
+        let panes = self.panels().into_iter().flat_map(|panel| panel.panes());
+        let mut names: Vec<String> = panes
+            .filter_map(|pane| pane.pid())
+            .flat_map(|pid| impro_core::process::child_programs(pid as u32))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+    /// Closing the window ends what runs in its terminals, a server or a build for example.
+    fn ask_about_programs(&self, running: &[String]) {
+        let (verb, end) = if running.len() == 1 {
+            ("is", "It ends")
+        } else {
+            ("are", "They end")
+        };
+        let dialog = gtk::MessageDialog::new(
+            Some(&self.window),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Warning,
+            gtk::ButtonsType::None,
+            &format!("{} {verb} still running in a terminal.", running.join(", ")),
+        );
+        impro_chrome::frame_dialog(&dialog, "Quit");
+        dialog.set_secondary_text(Some(&format!("{end} when impro closes.")));
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Quit", gtk::ResponseType::Ok);
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        let weak = self.weak();
+        dialog.connect_response(move |dialog, response| {
+            unsafe {
+                dialog.destroy();
+            }
+            if let Some(this) = weak.upgrade().map(Self) {
+                this.finish_quit(response == gtk::ResponseType::Ok);
+            }
+        });
+        dialog.show();
     }
     pub fn shutdown(&self) {
         if self.closed.replace(true) {
             return;
         }
         self.stop_updates();
-        if let Some(source) = self.palette_cache_idle.borrow_mut().take() {
-            source.remove();
+        for timer in [&self.palette_cache_idle, &self.workplace_timer] {
+            if let Some(source) = timer.borrow_mut().take() {
+                source.remove();
+            }
         }
         for source in &self.dock_size_idle {
             if let Some(source) = source.borrow_mut().take() {

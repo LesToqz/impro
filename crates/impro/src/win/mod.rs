@@ -40,6 +40,38 @@ pub fn install_caption(window: &gtk::Window, bar: &gtk::Widget, controls: Vec<gt
     let _ = (window, bar, controls);
 }
 
+/// Let later starts of impro give their files to `window` (see [`hand_over`]). `handler` says
+/// whether it takes them. No-op off Windows, where the application id does this.
+pub fn accept_files(
+    window: &gtk::Window,
+    handler: impl Fn(Vec<std::path::PathBuf>) -> bool + 'static,
+) {
+    #[cfg(windows)]
+    {
+        use gtk::prelude::*;
+        let handler: sys::FilesHandler = std::rc::Rc::new(handler);
+        window.connect_realize(move |window| {
+            if let Some(hwnd) = sys::hwnd(window) {
+                sys::accept_files(hwnd, handler.clone());
+            }
+        });
+    }
+    #[cfg(not(windows))]
+    let _ = (window, handler);
+}
+
+/// Give `files` to the impro window that was used last. `false` when no window takes them, and
+/// always off Windows.
+pub fn hand_over(files: &[std::path::PathBuf]) -> bool {
+    #[cfg(windows)]
+    return sys::hand_over(files);
+    #[cfg(not(windows))]
+    {
+        let _ = files;
+        false
+    }
+}
+
 /// Re-apply the caption colours after a theme or accent change. No-op off Windows.
 pub fn refresh_frame(window: &gtk::Window) {
     #[cfg(windows)]

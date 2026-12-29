@@ -17,7 +17,7 @@ pub struct EditorTab {
     panel: glib::WeakRef<EditorPanel>,
     path: RefCell<PathBuf>,
     resolved_path: RefCell<PathBuf>,
-    language_name: Cell<&'static str>,
+    pub(crate) language_name: Cell<&'static str>,
     pub buffer: gtk::TextBuffer,
     pub view: gtk::TextView,
     pub page: gtk::Overlay,
@@ -29,7 +29,7 @@ pub struct EditorTab {
     pub(crate) saved_text: RefCell<String>,
     pub(crate) saved_chars: Cell<i32>,
     pub(crate) mtime: Cell<SystemTime>,
-    ending: Cell<&'static str>,
+    pub(crate) format: RefCell<crate::file::Format>,
     pub(crate) deleted: Cell<bool>,
     /// Another program removed the file (`deleted` is for the explorer's own command).
     pub(crate) missing: Cell<bool>,
@@ -56,6 +56,8 @@ pub struct EditorTab {
     following: Cell<bool>,
     /// Changes nothing, but GTK lays out again the lines that get it.
     nudge: gtk::TextTag,
+    /// The line that `show_at_top` keeps at the top of the view.
+    aim: RefCell<Option<gtk::TextMark>>,
     max_load_slice: Cell<std::time::Duration>,
     paint_source: Rc<RefCell<Option<glib::SourceId>>>,
     preview: Cell<bool>,
@@ -77,6 +79,7 @@ impl EditorTab {
                 eprintln!("tab {label}: {:?}", trace_start.elapsed());
             }
         };
+        let format = doc.format();
         let buffer = gtk::TextBuffer::new(None::<&gtk::TextTagTable>);
         // Publish the first screen before applying the remaining document in idle slices.
         let mut first_end = doc.text.len().min(4096);
@@ -153,7 +156,7 @@ impl EditorTab {
             history,
             saved_text: RefCell::new(doc.text),
             mtime: Cell::new(doc.mtime),
-            ending: Cell::new(doc.ending),
+            format: RefCell::new(format),
             deleted: Cell::new(false),
             missing: Cell::new(false),
             conflict: Cell::new(None),
@@ -173,6 +176,7 @@ impl EditorTab {
             follow: Cell::new(false),
             following: Cell::new(false),
             nudge: gtk::TextTag::builder().scale(1.0).build(),
+            aim: RefCell::new(None),
             max_load_slice: Cell::new(initial_apply),
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
@@ -239,6 +243,7 @@ impl EditorTab {
                 }
                 if let Some(p) = t.panel.upgrade() {
                     p.update_status();
+                    p.refresh_find_soon();
                 }
             }
         });
@@ -317,6 +322,7 @@ impl EditorTab {
                 bar.connect_change_value(move |_, _, _| {
                     if let Some(t) = weak.upgrade() {
                         t.follow.set(false);
+                        t.drop_aim();
                     }
                     glib::Propagation::Proceed
                 });
@@ -326,6 +332,7 @@ impl EditorTab {
         view.connect_scroll_event(move |_, _| {
             if let Some(t) = weak.upgrade() {
                 t.follow.set(false);
+                t.drop_aim();
             }
             glib::Propagation::Proceed
         });
@@ -425,14 +432,82 @@ impl EditorTab {
                 .is_some_and(|tab| Rc::ptr_eq(&tab, self)),
         );
         self.update_title();
+        // A new note has a title and nothing else yet: write below it, not in front of it.
+        let only_title = |text: &str| {
+            let title = text.strip_prefix("# ").and_then(|t| t.split_once('\n'));
+            title.is_some_and(|(_, below)| below == "\n")
+        };
+        if is_markdown(&self.path()) && only_title(&self.saved_text.borrow()) {
+            self.buffer.place_cursor(&self.buffer.end_iter());
+        }
     }
     /// The caret was moved or used in this tab.
     fn follow_caret(&self) {
+        self.drop_aim();
         let (start, end) = self.buffer.bounds();
         // Selecting everything moves the caret, but not the view.
         let all = self.buffer.selection_bounds() == Some((start, end));
         self.follow
             .set(self.view.is_focus() && !self.reloading.get() && !all);
+    }
+    /// Show a line at the top of the view.
+    pub(crate) fn show_at_top(self: &Rc<Self>, line: i32) {
+        self.hold(self.buffer.iter_at_line(line).offset(), 0);
+    }
+    /// A place in the text and how far below the top of the view it is: the caret if it is in view,
+    /// else the first line.
+    fn place(&self) -> (i32, i32) {
+        let seen = self.view.visible_rect();
+        let caret = self.buffer.iter_at_offset(self.cursor());
+        let line = self.view.iter_location(&caret);
+        let in_view = line.y() >= seen.y() && line.y() + line.height() <= seen.y() + seen.height();
+        let at = if in_view {
+            caret
+        } else {
+            self.view.line_at_y(seen.y()).0
+        };
+        (at.offset(), self.view.iter_location(&at).y() - seen.y())
+    }
+    /// Show the text at `offset` this far below the top of the view. GTK measures the lines above it
+    /// little by little, which pushes it away, so put it back until nothing moves any more or the
+    /// person does something.
+    fn hold(self: &Rc<Self>, offset: i32, below: i32) {
+        self.drop_aim();
+        let at = self.buffer.iter_at_offset(offset);
+        let mark = self
+            .buffer
+            .create_mark(None, &at, true)
+            .expect("buffer mark");
+        self.aim.replace(Some(mark.clone()));
+        let weak = Rc::downgrade(self);
+        let (seen, still) = (Cell::new((f64::NAN, f64::NAN)), Cell::new(0));
+        self.view.add_tick_callback(move |view, _| {
+            let Some(t) = weak
+                .upgrade()
+                .filter(|t| t.aim.borrow().as_ref() == Some(&mark))
+            else {
+                return glib::ControlFlow::Break;
+            };
+            let line = view.iter_location(&t.buffer.iter_at_mark(&mark));
+            let bar = t.source_scroll.vadjustment();
+            bar.set_value(bar.value() + f64::from(line.y() - view.visible_rect().y() - below));
+            let now = (bar.value(), bar.upper());
+            still.set(if seen.replace(now) == now {
+                still.get() + 1
+            } else {
+                0
+            });
+            if still.get() < 60 {
+                return glib::ControlFlow::Continue;
+            }
+            t.drop_aim();
+            glib::ControlFlow::Break
+        });
+    }
+    fn drop_aim(&self) {
+        if let Some(mark) = self.aim.take() {
+            self.buffer.delete_mark(&mark);
+        }
     }
     fn keep_caret_in_view(&self, last: bool) {
         if !self.follow.get() || self.closed.get() || self.markdown_mode() == Some("preview") {
@@ -474,7 +549,10 @@ impl EditorTab {
         self.path.borrow().clone()
     }
     pub fn ending(&self) -> &'static str {
-        self.ending.get()
+        self.format.borrow().ending
+    }
+    pub fn encoding(&self) -> impro_core::textfile::Encoding {
+        self.format.borrow().encoding
     }
     pub fn deleted(&self) -> bool {
         self.deleted.get()
@@ -520,15 +598,10 @@ impl EditorTab {
     }
     pub fn language(&self) -> String {
         if is_markdown(&self.path()) {
-            let location = self.markdown_location();
-            let mode = match (
-                matches!(location, "note" | "standalone"),
-                self.md_mode.get() == "preview",
-            ) {
-                (true, true) => "Live",
-                (true, false) => "Source",
-                (false, true) => "Preview",
-                (false, false) => "Code",
+            let mode = if self.md_mode.get() == "preview" {
+                "Live"
+            } else {
+                "Source"
             };
             format!(
                 "Markdown ({mode}){}",
@@ -596,7 +669,7 @@ impl EditorTab {
         );
         self.header
             .widget
-            .set_tooltip_text(Some(&path.to_string_lossy()));
+            .set_tooltip_text(Some(&impro_core::text::wrappable(&path.to_string_lossy())));
     }
     /// Opened by a single click in the explorer: the next such open replaces this tab, until
     /// it is edited, its tab is double-clicked or the file is opened for editing.
@@ -660,7 +733,8 @@ impl EditorTab {
     pub(crate) fn disk_time(&self) -> SystemTime {
         self.conflict.get().unwrap_or(self.mtime.get())
     }
-    /// Whether the text has changes that are not on disk. (A deleted file counts as modified.)
+    /// Whether the text has changes that are lost with the tab. A deleted file counts as modified,
+    /// but the person removed the text they saved.
     pub(crate) fn edited(&self) -> bool {
         self.buffer.is_modified()
             && !(self.deleted.get() && self.text() == *self.saved_text.borrow())
@@ -700,7 +774,7 @@ impl EditorTab {
                 self.restore_scroll(scroll);
             }
         }
-        self.ending.set(doc.ending);
+        self.format.replace(doc.format());
         self.mtime.set(doc.mtime);
         self.conflict.set(None);
         self.missing.set(false);
@@ -768,7 +842,12 @@ impl EditorTab {
         if !self.view.is_editable() {
             return;
         }
-        self.history.undo(redo);
+        if self.history.undo(redo) {
+            // Show what was undone, wherever the person was reading.
+            if let Some(caret) = self.buffer.get_insert() {
+                self.view.scroll_mark_onscreen(&caret);
+            }
+        }
         self.sync_dirty();
         if let Some(p) = self.panel.upgrade() {
             p.update_status();
@@ -803,8 +882,6 @@ impl EditorTab {
                 r.destroy();
             }
             self.md_mode.set("source");
-            self.view.set_editable(true);
-            self.view.set_cursor_visible(true);
             if let Some(p) = self.panel.upgrade() {
                 self.chrome.set_line_numbers(p.line_numbers());
                 self.chrome.set_highlight_line(p.highlight_line());
@@ -830,6 +907,23 @@ impl EditorTab {
                 },
                 move || tab.upgrade().map(|t| t.path()),
             );
+            let (project, heading, missing) =
+                (panel.downgrade(), panel.downgrade(), panel.downgrade());
+            renderer.set_link_host(Some(Rc::new(impro_markdown::livemd::LinkHost {
+                project: Box::new(move || project.upgrade().and_then(|p| p.root())),
+                open_heading: Box::new(move |path, name| {
+                    if let Some(p) = heading.upgrade() {
+                        p.open_heading(path, name);
+                    }
+                }),
+                missing: Box::new(move |name| {
+                    if let Some(p) = missing.upgrade() {
+                        p.error(format!(
+                            "No file in this project is called \u{201c}{name}\u{201d}."
+                        ));
+                    }
+                }),
+            })));
             renderer.set_code_highlighter(Some(std::sync::Arc::new(|language, text| {
                 let as_file = format!("code.{language}");
                 let target = if highlight::language_name(&as_file, "") == "Plain Text" {
@@ -921,7 +1015,7 @@ impl EditorTab {
     pub fn markdown_button(&self) -> Option<gtk::Button> {
         self.md_button.borrow().clone()
     }
-    pub fn set_markdown_mode(&self, mode: &str) {
+    pub fn set_markdown_mode(self: &Rc<Self>, mode: &str) {
         let renderer = self.md_renderer.borrow().clone();
         let Some(renderer) = renderer else {
             return;
@@ -942,14 +1036,12 @@ impl EditorTab {
         } else {
             mode
         };
-        let adj = self.source_scroll.vadjustment();
-        let scroll = adj.value();
+        let scroll = self.source_scroll.vadjustment().value();
+        // The lines get other heights: the same text stays in view, not the same distance.
+        let place = (scroll > 0.0 && self.md_mode.get() != mode).then(|| self.place());
         let cursor = self.cursor();
         self.md_mode.set(mode);
         let live = mode == "preview";
-        let editable = !(live && location == "project");
-        self.view.set_editable(editable);
-        self.view.set_cursor_visible(editable);
         let button = self.md_button.borrow().clone();
         if let Some(button) = button {
             show_mode(&button, mode);
@@ -960,9 +1052,15 @@ impl EditorTab {
             .set_highlight_line(panel.highlight_line() && !live);
         renderer.set_enabled(live);
         self.sync_slash_menu();
+        // The caret goes back to its place. Nobody moved it, so the view does not go there either.
+        let follow = self.follow.get();
         self.buffer
             .place_cursor(&self.buffer.iter_at_offset(cursor));
-        self.restore_scroll(scroll);
+        self.follow.set(follow);
+        match place {
+            Some((offset, below)) => self.hold(offset, below),
+            None => self.restore_scroll(scroll),
+        }
         self.view.grab_focus();
         panel.update_status();
     }
@@ -1027,6 +1125,7 @@ impl EditorTab {
         if self.closed.replace(true) {
             return;
         }
+        self.drop_aim();
         if let Some(id) = self.restore.take() {
             id.remove();
         }

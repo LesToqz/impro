@@ -16,7 +16,8 @@
 //!   `set_update_open` joins it to its popup.
 //! - [`titled_bar`] is the same bar for another window, with its name in place of
 //!   the menus. [`frame_dialog`] gives a GTK dialog that bar, with Close alone, and
-//!   the flat look. [`bar_menu`] prepares the menu of a menu bar item.
+//!   the flat look. [`bar_menu`] prepares the menu of a menu bar item, [`menu_entry`] makes a row
+//!   with its shortcut and [`menu_entry_texts`] reads both back.
 //! - [`OverlayHost::new`] takes an optional main child. `show_prompt(&Prompt)`,
 //!   `hide_prompt()` and `prompt()` manage one prompt, outside-click closing and
 //!   focus restoration. `cache_prompt(&Prompt)` pre-realises one hidden prompt
@@ -83,8 +84,8 @@ pub use fuzzy::{
     MAX_RESULTS,
 };
 pub use titlebar::{
-    bar_menu, frame_dialog, titled_bar, TitleBar, GLYPH_OPACITY, HEADER_HEIGHT,
-    WINDOW_BUTTON_WIDTH, WINDOW_ICON_SIZE,
+    bar_menu, frame_dialog, menu_entry, menu_entry_texts, titled_bar, TitleBar, GLYPH_OPACITY,
+    HEADER_HEIGHT, WINDOW_BUTTON_WIDTH, WINDOW_ICON_SIZE,
 };
 pub fn init() {
     impro_ui::register_css("chrome", css);

@@ -384,6 +384,60 @@ fn test_crlf_no_newline_multi_hunks_and_sections() {
         .all(|l| l["o"].is_null() && l["n"].is_null() && l["k"] == json!([])));
 }
 #[test]
+fn test_files_say_how_long_they_are() {
+    let t = Temp::new();
+    let mut r = GitRepo::new(&t.0);
+    let text = |changed: usize, count: usize| {
+        (1..=count)
+            .map(|n| {
+                if n == changed {
+                    "changed\n".into()
+                } else {
+                    format!("line {n}\n")
+                }
+            })
+            .collect::<String>()
+    };
+    let long = "a rather long folder name to fill the command line/".repeat(3);
+    let many: Vec<_> = (0..150).map(|n| format!("{long}{n}.txt")).collect();
+    let content = |changed: usize| {
+        let mut files = vec![
+            ("last [1].txt".to_owned(), text(changed, 10)),
+            ("next.txt".into(), text(changed, 11)),
+            ("open.txt".into(), text(changed, 30).trim_end().to_owned()),
+            ("inside.txt".into(), text(changed - 2, 10)),
+        ];
+        files.extend(many.iter().map(|name| (name.clone(), text(changed, 40))));
+        files
+    };
+    for changed in [100, 7] {
+        let files = content(changed);
+        let files: Vec<_> = files
+            .iter()
+            .map(|(name, text)| (name.as_str(), Some(text.as_bytes())))
+            .collect();
+        r.commit(&files, "Commit");
+        let d = head(&r);
+        assert_eq!(d["files"].as_array().unwrap().len(), 154);
+        assert_eq!(file(&d, "last [1].txt")["lines"], 10);
+        assert_eq!(file(&d, "next.txt")["lines"], 11);
+        assert_eq!(file(&d, "open.txt")["lines"], 30);
+        assert_eq!(file(&d, "inside.txt")["lines"], 10);
+        for name in &many {
+            assert_eq!(file(&d, name)["lines"], 40, "{name}");
+        }
+        // Also for a project in a folder of the repository.
+        let folder =
+            t.0.join("a rather long folder name to fill the command line");
+        let d = diff::commit_detail(&folder, "HEAD", Default::default(), None);
+        assert_eq!(file(&d, "next.txt")["lines"], 11);
+    }
+    r.commit(&[("next.txt", Some(b"")), ("open.txt", None)], "Commit");
+    let d = head(&r);
+    assert_eq!(file(&d, "next.txt")["lines"], 0);
+    assert!(file(&d, "open.txt")["lines"].is_null(), "deleted");
+}
+#[test]
 fn test_caps_keep_true_counts() {
     let t = Temp::new();
     let mut r = GitRepo::new(&t.0);

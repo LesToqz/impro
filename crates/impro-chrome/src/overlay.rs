@@ -16,6 +16,7 @@ struct NoticeInner {
     widget: gtk::EventBox,
     box_: gtk::Box,
     label: gtk::Label,
+    text: String,
     level: String,
     offset: Cell<f64>,
     collapse: Cell<f64>,
@@ -39,7 +40,7 @@ impl Notice {
         bx.style_context().add_class("impro-notice");
         bx.style_context()
             .add_class(&format!("impro-notice-{level}"));
-        let label = gtk::Label::new(Some(text));
+        let label = gtk::Label::new(Some(&impro_core::text::wrappable(text)));
         label.set_xalign(0.);
         label.set_line_wrap(true);
         label.set_line_wrap_mode(pango::WrapMode::WordChar);
@@ -50,6 +51,7 @@ impl Notice {
             widget,
             box_: bx,
             label,
+            text: text.into(),
             level: level.into(),
             offset: Cell::new(0.),
             collapse: Cell::new(0.),
@@ -68,7 +70,7 @@ impl Notice {
         self.0.label.clone()
     }
     pub fn text(&self) -> String {
-        self.0.label.text().into()
+        self.0.text.clone()
     }
     pub fn level(&self) -> &str {
         &self.0.level

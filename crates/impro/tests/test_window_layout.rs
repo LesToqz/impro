@@ -380,6 +380,69 @@ fn test_right_divider_collapses_left_part_and_restores() {
     });
 }
 #[test]
+fn test_right_dock_gives_way_in_a_narrow_window_and_comes_back() {
+    run(|| {
+        let h = Harness::new();
+        impro::welcome::install(&h.w);
+        let resize = |width: i32| {
+            h.w.window.resize(width, 760);
+            poll(|| h.w.window.size().0 == width);
+            frame(&h.w.window);
+        };
+        resize(1500);
+        h.w.toggle_terminal_right();
+        poll(|| h.w.layout_ready());
+        frame(&h.w.window);
+        let width = h.w.terminal_right.allocated_width();
+        let least = h.w.dock_bottom.preferred_width().0.max(300);
+        let left = || h.w.dock_bottom.allocated_width();
+        resize(h.w.sidebar.position() + least + width / 2);
+        poll(|| h.w.dock.position() == least && left() == least);
+        // A file needs less room than the start page.
+        h.open("a.txt", "text\n");
+        poll(|| left() < least);
+        resize(1500);
+        poll(|| h.w.terminal_right.allocated_width() == width);
+        // Dragged over the left part, the divider stays there.
+        h.w.dock.set_position(least / 2);
+        frame(&h.w.window);
+        resize(1480);
+        assert!(h.w.dock.position() < least);
+    });
+}
+#[test]
+fn test_the_smallest_width_follows_what_is_open() {
+    run(|| {
+        let h = Harness::new();
+        h.open("a.txt", "text\n");
+        let native = h.w.window.window().unwrap();
+        let monitor = h.w.window.display().monitor_at_window(&native).unwrap();
+        // The window can always have half the screen.
+        let most = (monitor.workarea().width() / 2 - 24).max(640);
+        let least = || h.w.window.size_request().0;
+        let editor = || h.w.dock_bottom.preferred_width().0;
+        let check = |needed: i32| {
+            poll(|| least() >= needed.min(most) && least() <= most);
+            h.w.window.resize(100, 100);
+            poll(|| h.w.window.allocated_width() == least());
+            frame(&h.w.window);
+            if needed <= most {
+                assert!(h.w.dock_bottom.allocated_width() >= editor());
+            }
+        };
+        let alone = h.w.sidebar.position() + editor();
+        check(alone.max(640));
+        let before = least();
+        h.w.window.resize(1500, 760);
+        poll(|| h.w.window.size().0 == 1500);
+        h.w.toggle_terminal_right();
+        poll(|| h.w.layout_ready());
+        check(alone + 200);
+        h.w.toggle_terminal_right();
+        poll(|| least() == before);
+    });
+}
+#[test]
 fn test_both_collapsed_then_restored() {
     run(|| {
         let h = Harness::new();

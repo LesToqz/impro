@@ -46,3 +46,33 @@ test('context requests use 20-line steps and fill gaps of at most 40', () => {
   assert.deepEqual(C.requestRange({start: 1, end: 41}, 'down'), [1, 20]);
   assert.deepEqual(C.requestRange({start: 108, end: null}, 'down'), [108, 127]);
 });
+
+test('the lines after the last hunk end with the file', () => {
+  const hunks = [{old_start: 100, old_lines: 6, new_start: 102, new_lines: 6}];
+  assert.equal(C.gaps(hunks, 107).length, 1);
+  const tail = C.gaps(hunks, 130)[1];
+  assert.deepEqual(tail, {before: 1, start: 108, end: null, offset: -2, last: 130});
+  assert.equal(C.gapLabel(tail), 'Show next 20 lines');
+  assert.deepEqual(C.requestRange(tail, 'down'), [108, 127]);
+  tail.start = 128;
+  assert.equal(C.gapLabel(tail), 'Show last 3 lines');
+  assert.deepEqual(C.requestRange(tail, 'down'), [128, 130]);
+  tail.start = 130;
+  assert.equal(C.gapLabel(tail), 'Show last line');
+  assert.equal(C.finished(tail), false);
+  tail.start = 131;
+  assert.equal(C.finished(tail), true);
+  assert.equal(C.gapLabel({start: 5, end: null}), 'Show next 20 lines');
+  assert.equal(C.gapLabel({start: 1, end: 1200}), '1,200 hidden lines');
+  assert.equal(C.finished({start: 41, end: 40}), true);
+  assert.equal(C.finished({start: 41, end: null}), false);
+});
+
+test('file modes are told in words', () => {
+  assert.equal(C.modeLabel(null), '');
+  assert.equal(C.modeLabel(['000000', '100644']), 'new file');
+  assert.equal(C.modeLabel(['000000', '100755']), 'new executable file');
+  assert.equal(C.modeLabel(['000000', '160000']), 'new submodule');
+  assert.equal(C.modeLabel(['120000', '000000']), 'deleted symbolic link');
+  assert.equal(C.modeLabel(['100644', '100755']), 'mode 100644 → 100755');
+});

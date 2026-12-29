@@ -64,8 +64,9 @@ pub fn layout_for(view: &gtk::TextView, text: &str) -> pango::Layout {
 /// The font a gutter label resolves to: a throwaway label with the same
 /// low-priority fallback rule (the view's family, 12px) beneath the screen's
 /// rules, so an explicit interface family (`* {font-family}`) wins exactly as
-/// it does for the labels of the reference gutter.
-fn label_font(view: &gtk::TextView) -> pango::FontDescription {
+/// it does for the labels of the reference gutter. The 12 pixels go with text of
+/// the usual size; `size` is the one of the text in points.
+fn label_font(view: &gtk::TextView, size: i32) -> pango::FontDescription {
     let family = view
         .style_context()
         .font(gtk::StateFlags::NORMAL)
@@ -83,7 +84,8 @@ fn label_font(view: &gtk::TextView) -> pango::FontDescription {
     context.add_class("impro-gutter-num");
     context.add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION - 1);
     let mut font = context.font(gtk::StateFlags::NORMAL);
-    font.set_absolute_size(12.0 * impro_ui::scale::factor() * pango::SCALE as f64);
+    let zoom = f64::from(size) / f64::from(crate::DEFAULT_FONT_SIZE);
+    font.set_absolute_size(12.0 * zoom * impro_ui::scale::factor() * pango::SCALE as f64);
     font
 }
 /// A drawn row in viewport coordinates, exposed for geometry/accessibility adapters.
@@ -285,6 +287,11 @@ impl ViewChrome {
     pub fn width(&self) -> i32 {
         self.0.width.get()
     }
+    /// Width and height of a digit of the line numbers.
+    pub fn digit_size(&self) -> (i32, i32) {
+        let layouts = self.0.layouts.borrow();
+        layouts.first().map_or((0, 0), |digit| digit.pixel_size())
+    }
     pub fn painted_lines(&self) -> usize {
         self.0.painted_lines.get()
     }
@@ -338,9 +345,10 @@ impl ViewChrome {
         let family = self.0.font_family.borrow().clone();
         let family = family
             .map(|s| {
+                let families = impro_core::platform::with_fallbacks(&s);
                 format!(
                     "font-family: \"{}\";",
-                    s.replace('\\', "\\\\").replace('"', "\\\"")
+                    families.replace('\\', "\\\\").replace('"', "\\\"")
                 )
             })
             .unwrap_or_default();
@@ -387,7 +395,7 @@ impl ViewChrome {
         let Some(view) = self.0.view.upgrade() else {
             return;
         };
-        let font = label_font(&view);
+        let font = label_font(&view, self.0.font_size.get());
         let tabular = pango::AttrList::new();
         tabular.insert(pango::AttrFontFeatures::new("tnum"));
         let layouts: Vec<_> = (0..10)
