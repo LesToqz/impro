@@ -43,7 +43,7 @@ SYSTEM_DLLS = frozenset(
         "ole32.dll oleaut32.dll comdlg32.dll comctl32.dll shlwapi.dll ws2_32.dll wsock32.dll "
         "winmm.dll imm32.dll msvcrt.dll ucrtbase.dll bcrypt.dll crypt32.dll dnsapi.dll "
         "iphlpapi.dll mpr.dll netapi32.dll userenv.dll version.dll winspool.drv setupapi.dll "
-        "dwmapi.dll uxtheme.dll usp10.dll opengl32.dll glu32.dll d3d11.dll dxgi.dll d2d1.dll "
+        "dwmapi.dll uxtheme.dll usp10.dll opengl32.dll glu32.dll d3d11.dll dxgi.dll d2d1.dll dcomp.dll "
         "dwrite.dll secur32.dll rpcrt4.dll psapi.dll shcore.dll normaliz.dll wldap32.dll "
         "dbghelp.dll msimg32.dll hid.dll dinput8.dll cfgmgr32.dll powrprof.dll "
         "gdiplus.dll msvcp_win.dll bcryptprimitives.dll wintrust.dll ncrypt.dll vcruntime140.dll "
