@@ -184,7 +184,7 @@ fn test_toolbar_table_focuses_first_header_cell() {
 }
 
 #[test]
-fn test_note_command_table_enters_the_new_grid_from_below() {
+fn test_note_command_table_starts_in_the_first_cell() {
     run(|| {
         let fx = Fx::open("para");
         fx.tab.view.grab_focus();
@@ -193,9 +193,13 @@ fn test_note_command_table_enters_the_new_grid_from_below() {
         fx.ready(true);
         let view = fx.view();
         poll(|| view.focused());
-        // The window places the caret after the inserted table, so the grid is
-        // entered from below, at its last row.
-        assert_eq!(fx.at(&view).0, view.row_count() - 1);
+        assert_eq!(fx.at(&view), (0, 0));
+        // Typing replaces the first title.
+        let selected = fx.cell_buffer().selection_bounds();
+        assert_eq!(
+            selected.map(|(a, z)| (a.offset(), z.offset())),
+            Some((0, 8))
+        );
         assert!(fx
             .text()
             .starts_with("para\n\n| Column 1 | Column 2 | Column 3 |\n"));

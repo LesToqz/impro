@@ -3,6 +3,7 @@ use common::*;
 use gtk::{atk::prelude::AtkObjectExt, prelude::*};
 use impro::launch::{self, State};
 use impro::welcome::{self, Welcome};
+use impro_core::text::wrappable;
 use std::path::{Path, PathBuf};
 
 fn setup(recent: &[&Path]) -> (Harness, Welcome) {
@@ -201,10 +202,9 @@ fn test_recent_folders_list_excludes_the_current_folder() {
         assert!(page.recent_section().is_visible());
         // Row detail is the folder's path; the tooltip carries the full text.
         let first = &page.recent_buttons()[0];
-        assert_eq!(
-            labels(first, "impro-welcome-path"),
-            [first.tooltip_text().unwrap().to_string()]
-        );
+        let paths = labels(first, "impro-welcome-path");
+        let full: Vec<String> = paths.iter().map(|p| wrappable(p)).collect();
+        assert_eq!(full, [first.tooltip_text().unwrap().to_string()]);
     });
 }
 
@@ -327,8 +327,7 @@ fn test_file_menu_lists_recent_folders_after_open_folder() {
         let label = |widget: &gtk::Widget| {
             widget
                 .downcast_ref::<gtk::MenuItem>()
-                .and_then(|item| item.label())
-                .map(|text| text.to_string())
+                .map(|item| impro_chrome::menu_entry_texts(item).0)
                 .unwrap_or_default()
         };
         let items = file.children();

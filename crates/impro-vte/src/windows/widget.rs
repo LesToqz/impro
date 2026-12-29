@@ -34,6 +34,8 @@ mod imp {
         pub cell_height: Cell<i64>,
         pub colors: RefCell<Colors>,
         pub dragging: Cell<bool>,
+        /// The part of a line that the wheel has turned and not scrolled yet.
+        pub wheel: Cell<f64>,
         pub hover: RefCell<Option<String>>,
         pub hover_points: RefCell<Vec<emu::index::Point>>,
         pub resize_source: RefCell<Option<glib::SourceId>>,
@@ -84,6 +86,7 @@ mod imp {
                 cell_height: Cell::new(16),
                 colors: RefCell::new(Colors::default()),
                 dragging: Cell::new(false),
+                wheel: Cell::new(0.0),
                 hover: RefCell::new(None),
                 hover_points: RefCell::new(Vec::new()),
                 resize_source: RefCell::new(None),
@@ -1154,6 +1157,8 @@ impl Colors {
         }
     }
 }
+/// Lines that one notch of the wheel scrolls.
+const WHEEL_LINES: f64 = 3.;
 /// Output parsed in one go before the bookkeeping, and the time one parsing slice may take.
 const OUTPUT_CHUNK: usize = 4096;
 const OUTPUT_SLICE: Duration = Duration::from_millis(4);
@@ -1292,6 +1297,15 @@ impl Terminal {
             let (x, y) = e.position();
             let (col, row) = t.point(x, y);
             t.grab_focus();
+            // The second and third press of a multiple click come twice: as a press and as this.
+            let clicks = match e.event_type() {
+                gdk::EventType::DoubleButtonPress => 2,
+                gdk::EventType::TripleButtonPress => 3,
+                _ => 1,
+            };
+            if clicks > 1 && t.reports_mouse(e.state()) {
+                return glib::Propagation::Stop;
+            }
             if t.report_mouse(
                 e.button().saturating_sub(1) as u8,
                 col,
@@ -1304,7 +1318,7 @@ impl Terminal {
             }
             if e.button() == 1 {
                 t.imp().dragging.set(true);
-                t.imp().screen.borrow_mut().select_start(col, row);
+                t.imp().screen.borrow_mut().select_clicked(col, row, clicks);
                 t.selection_changed();
                 glib::Propagation::Stop
             } else {
@@ -1372,28 +1386,27 @@ impl Terminal {
             glib::Propagation::Proceed
         });
         self.connect_scroll_event(|t, e| {
-            let delta = match e.direction() {
-                gdk::ScrollDirection::Up => 3,
-                gdk::ScrollDirection::Down => -3,
-                _ => {
-                    if e.delta().1 > 0. {
-                        -3
-                    } else {
-                        3
-                    }
-                }
+            // In notches of a wheel: more than one when it turns fast, a part of one from a
+            // touchpad.
+            let notches = match e.direction() {
+                gdk::ScrollDirection::Up => -1.,
+                gdk::ScrollDirection::Down => 1.,
+                gdk::ScrollDirection::Smooth => e.delta().1,
+                _ => 0.,
             };
-            let (x, y) = e.position();
-            let (col, row) = t.point(x, y);
-            if !t.report_mouse(
-                if delta > 0 { 64 } else { 65 },
-                col,
-                row,
-                e.state(),
-                false,
-                false,
-            ) {
-                t.imp().screen.borrow_mut().scroll(delta);
+            if t.reports_mouse(e.state()) {
+                let (x, y) = e.position();
+                let (col, row) = t.point(x, y);
+                let turned = t.turned(notches);
+                let button = if turned < 0 { 64 } else { 65 };
+                for _ in 0..turned.abs() {
+                    t.report_mouse(button, col, row, e.state(), false, false);
+                }
+                return glib::Propagation::Stop;
+            }
+            let lines = t.turned(notches * WHEEL_LINES);
+            if lines != 0 {
+                t.imp().screen.borrow_mut().scroll(-lines);
                 t.update_adjustment();
                 t.queue_draw();
             }
@@ -1419,11 +1432,31 @@ impl Terminal {
         });
         self.font_changed();
     }
+    /// The whole steps in a turn of the wheel; what is left counts for the next one.
+    fn turned(&self, steps: f64) -> i32 {
+        let rest = self.imp().wheel.get();
+        // Turning back starts anew.
+        let sum = steps + if rest * steps < 0. { 0. } else { rest };
+        self.imp().wheel.set(sum.fract());
+        sum.trunc() as i32
+    }
+    /// The program in the terminal shows its own screen, as editors do.
+    pub fn is_full_screen(&self) -> bool {
+        let screen = self.imp().screen.borrow();
+        screen.mode().contains(TermMode::ALT_SCREEN)
+    }
     fn point(&self, x: f64, y: f64) -> (usize, usize) {
         (
             (x / self.char_width() as f64).max(0.) as usize,
             (y / self.char_height() as f64).max(0.) as usize,
         )
+    }
+    /// The program in the terminal wants to know about the mouse; Shift keeps it for Impro.
+    fn reports_mouse(&self, state: gdk::ModifierType) -> bool {
+        let screen = self.imp().screen.borrow();
+        !state.contains(gdk::ModifierType::SHIFT_MASK)
+            && self.input_enabled()
+            && (screen.x10_mouse() || screen.mode().intersects(TermMode::MOUSE_MODE))
     }
     fn report_mouse(
         &self,
@@ -1434,7 +1467,7 @@ impl Terminal {
         release: bool,
         motion: bool,
     ) -> bool {
-        if state.contains(gdk::ModifierType::SHIFT_MASK) || !self.input_enabled() {
+        if !self.reports_mouse(state) {
             return false;
         }
         let (mode, x10) = {
@@ -1443,9 +1476,6 @@ impl Terminal {
         };
         if x10 && (release || motion || button >= 64) {
             return true;
-        }
-        if !mode.intersects(TermMode::MOUSE_MODE) {
-            return false;
         }
         if motion
             && !mode.contains(TermMode::MOUSE_MOTION)

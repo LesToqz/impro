@@ -3,10 +3,18 @@
 use super::policy::{self, CaptionLayout, Hit};
 use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ffi::OsString,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::PathBuf,
+    rc::Rc,
+};
 use windows_sys::Win32::{
     Foundation::{ERROR_SUCCESS, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
     Graphics::{Dwm::DwmSetWindowAttribute, Gdi::ScreenToClient},
+    System::DataExchange::COPYDATASTRUCT,
     System::Registry::{
         RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
     },
@@ -16,11 +24,16 @@ use windows_sys::Win32::{
             SetWindowSubclass,
         },
         WindowsAndMessaging::{
-            GetClientRect, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, IsZoomed,
-            SetWindowPos, SystemParametersInfoW, GWL_STYLE, HTCAPTION, HTCLIENT, HTLEFT, HTRIGHT,
-            HTTOP, HTTOPLEFT, HTTOPRIGHT, NCCALCSIZE_PARAMS, SM_CXPADDEDBORDER, SM_CYSIZEFRAME,
-            SPI_GETCLIENTAREAANIMATION, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-            SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST,
+            EnableMenuItem, EnumWindows, GetClientRect, GetPropW, GetSystemMenu, GetSystemMetrics,
+            GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed, PostMessageW,
+            RemovePropW, SendMessageTimeoutW, SetForegroundWindow, SetPropW, SetWindowPos,
+            ShowWindowAsync, SystemParametersInfoW, TrackPopupMenu, GWL_STYLE, HTCAPTION, HTCLIENT,
+            HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, MF_BYCOMMAND, MF_ENABLED, MF_GRAYED,
+            NCCALCSIZE_PARAMS, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_MOVE, SC_RESTORE, SC_SIZE,
+            SMTO_ABORTIFHUNG, SM_CXPADDEDBORDER, SM_CYSIZEFRAME, SPI_GETCLIENTAREAANIMATION,
+            SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
+            SWP_NOZORDER, SW_RESTORE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_COPYDATA, WM_NCCALCSIZE,
+            WM_NCDESTROY, WM_NCHITTEST, WM_NCRBUTTONDOWN, WM_NCRBUTTONUP, WM_SYSCOMMAND,
             WS_THICKFRAME,
         },
     },
@@ -191,6 +204,155 @@ pub fn set_caption_layout(hwnd: HWND, layout: CaptionLayout) {
     });
 }
 
+/// Takes files that another start of impro was given; `false` leaves them to that one.
+pub type FilesHandler = Rc<dyn Fn(Vec<PathBuf>) -> bool>;
+
+thread_local! {
+    static FILES: RefCell<HashMap<isize, FilesHandler>> = RefCell::new(HashMap::new());
+}
+
+/// Marks a main window that takes files (a window property), and the message that brings them.
+const FILES_PROPERTY: &str = "dev.impro.impro.files";
+const FILES_MESSAGE: usize = 0x696d_7066;
+/// How long another window may take to answer before impro opens one of its own.
+const ANSWER_MS: u32 = 3000;
+
+/// Let other starts of impro find the window `hwnd` and give it their files. The window needs the
+/// procedure that `remove_caption` installs.
+pub fn accept_files(hwnd: HWND, handler: FilesHandler) {
+    FILES.with(|f| f.borrow_mut().insert(hwnd as isize, handler));
+    let name = wide(FILES_PROPERTY);
+    // SAFETY: `name` is NUL-terminated and outlives the call; the value is a number, not a pointer
+    // that anybody follows. The property is removed when the window goes (WM_NCDESTROY).
+    unsafe {
+        SetPropW(hwnd, name.as_ptr(), std::ptr::without_provenance_mut(1));
+    }
+}
+
+/// Give `files` to the impro window that was used last. `false` when there is none that takes them.
+pub fn hand_over(files: &[PathBuf]) -> bool {
+    unsafe extern "system" fn look(hwnd: HWND, found: LPARAM) -> i32 {
+        let name = wide(FILES_PROPERTY);
+        // SAFETY: EnumWindows passes live windows, and `found` as `hand_over` gave it.
+        unsafe {
+            if IsWindowVisible(hwnd) != 0 && !GetPropW(hwnd, name.as_ptr()).is_null() {
+                *(found as *mut HWND) = hwnd;
+                return 0;
+            }
+        }
+        1
+    }
+    let mut target: HWND = std::ptr::null_mut();
+    // The windows come from front to back, so the first one is the one used last.
+    // SAFETY: `look` only runs during this call, while `target` lives.
+    unsafe {
+        EnumWindows(Some(look), std::ptr::from_mut(&mut target) as LPARAM);
+    }
+    if target.is_null() {
+        return false;
+    }
+    let text = encode_files(files);
+    let data = COPYDATASTRUCT {
+        dwData: FILES_MESSAGE,
+        cbData: std::mem::size_of_val(text.as_slice()) as u32,
+        lpData: text.as_ptr().cast_mut().cast(),
+    };
+    let mut answer = 0usize;
+    // SAFETY: the system copies `data` and `text`, which live until the call returns.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            target,
+            WM_COPYDATA,
+            0,
+            std::ptr::from_ref(&data) as LPARAM,
+            SMTO_ABORTIFHUNG,
+            ANSWER_MS,
+            &mut answer,
+        )
+    };
+    if sent == 0 || answer != 1 {
+        return false;
+    }
+    // This process was just started by the person, so Windows lets it choose the front window.
+    // SAFETY: plain calls; a window that has gone in the meantime makes them fail.
+    unsafe {
+        if IsIconic(target) != 0 {
+            ShowWindowAsync(target, SW_RESTORE);
+        }
+        SetForegroundWindow(target);
+    }
+    true
+}
+
+/// Paths as UTF-16, each with a NUL behind it. Names that are not valid Unicode survive.
+fn encode_files(files: &[PathBuf]) -> Vec<u16> {
+    let units = |path: &PathBuf| {
+        let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+        units.into_iter().chain(std::iter::once(0))
+    };
+    files.iter().flat_map(units).collect()
+}
+
+fn decode_files(text: &[u16]) -> Vec<PathBuf> {
+    text.split(|unit| *unit == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(OsString::from_wide(path)))
+        .filter(|path| path.is_absolute())
+        .collect()
+}
+
+/// The files in a `WM_COPYDATA` message; `None` for a message of another program.
+///
+/// # Safety
+/// `lparam` must be that of a `WM_COPYDATA` message that is being handled.
+unsafe fn files_of(lparam: LPARAM) -> Option<Vec<PathBuf>> {
+    // SAFETY: lParam points to a COPYDATASTRUCT for the time of the message (Win32 contract).
+    let data = unsafe { &*(lparam as *const COPYDATASTRUCT) };
+    if data.dwData != FILES_MESSAGE || data.lpData.is_null() {
+        return None;
+    }
+    let mut text = vec![0u16; data.cbData as usize / 2];
+    // SAFETY: the sender's buffer has `cbData` bytes, and `text` has room for as many. Copying
+    // bytes asks nothing of its alignment.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            data.lpData.cast::<u8>(),
+            text.as_mut_ptr().cast::<u8>(),
+            text.len() * 2,
+        );
+    }
+    Some(decode_files(&text))
+}
+
+/// The system menu (Restore, Move, Size, ...) at a point of the screen, as a right click on a native
+/// caption shows it.
+fn show_system_menu(hwnd: HWND, x: i32, y: i32) {
+    // SAFETY: plain calls on a live window of this thread; the menu belongs to the window.
+    unsafe {
+        let menu = GetSystemMenu(hwnd, 0);
+        if menu.is_null() {
+            return;
+        }
+        let maximized = IsZoomed(hwnd) != 0;
+        for (item, enabled) in [
+            (SC_RESTORE, maximized),
+            (SC_MOVE, !maximized),
+            (SC_SIZE, !maximized),
+            (SC_MINIMIZE, true),
+            (SC_MAXIMIZE, !maximized),
+            (SC_CLOSE, true),
+        ] {
+            let state = if enabled { MF_ENABLED } else { MF_GRAYED };
+            EnableMenuItem(menu, item, MF_BYCOMMAND | state);
+        }
+        let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON;
+        let chosen = TrackPopupMenu(menu, flags, x, y, 0, hwnd, std::ptr::null());
+        if chosen != 0 {
+            PostMessageW(hwnd, WM_SYSCOMMAND, chosen as WPARAM, 0);
+        }
+    }
+}
+
 /// Height of the native top border (resize edge) at the system DPI, which is also how far a
 /// maximised window reaches above the monitor.
 fn top_border() -> i32 {
@@ -271,10 +433,35 @@ unsafe extern "system" fn caption_proc(
                 Hit::TopRight => HTTOPRIGHT,
             }) as LRESULT
         }
+        // impro's bar is a caption that the system does not draw, so its menu is left to impro.
+        WM_NCRBUTTONDOWN if wparam == HTCAPTION as WPARAM => 0,
+        WM_NCRBUTTONUP if wparam == HTCAPTION as WPARAM => {
+            let x = (lparam & 0xffff) as u16 as i16 as i32;
+            let y = ((lparam >> 16) & 0xffff) as u16 as i16 as i32;
+            show_system_menu(hwnd, x, y);
+            0
+        }
+        WM_COPYDATA => {
+            let handler = FILES.with(|f| f.borrow().get(&(hwnd as isize)).cloned());
+            // SAFETY: this is a WM_COPYDATA message.
+            let files = handler.and_then(|h| unsafe { files_of(lparam) }.map(|files| (h, files)));
+            match files {
+                Some((handler, files)) => LRESULT::from(!files.is_empty() && handler(files)),
+                None => unsafe { DefSubclassProc(hwnd, message, wparam, lparam) },
+            }
+        }
         WM_NCDESTROY => {
             CAPTIONS.with(|c| {
                 c.borrow_mut().remove(&(hwnd as isize));
             });
+            let handler = FILES.with(|f| f.borrow_mut().remove(&(hwnd as isize)));
+            if handler.is_some() {
+                let name = wide(FILES_PROPERTY);
+                // SAFETY: removes what `accept_files` set; `name` outlives the call.
+                unsafe {
+                    RemovePropW(hwnd, name.as_ptr());
+                }
+            }
             // SAFETY: removes this procedure from the window it was installed on.
             unsafe {
                 RemoveWindowSubclass(hwnd, Some(caption_proc), CAPTION_SUBCLASS);
@@ -333,4 +520,19 @@ fn registry_string(root: HKEY, subkey: &str, name: &str) -> Option<String> {
     let text = &buffer[..written];
     let end = text.iter().position(|&unit| unit == 0).unwrap_or(written);
     String::from_utf16(&text[..end]).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_survive_the_way_to_another_window() {
+        let odd = OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800, 0x78]);
+        let files = vec![PathBuf::from(r"C:\a b\ü.md"), PathBuf::from(odd)];
+        assert_eq!(decode_files(&encode_files(&files)), files);
+        // Whatever another program sends: only whole paths count.
+        assert!(decode_files(&wide("relative.txt")).is_empty());
+        assert!(decode_files(&[]).is_empty());
+    }
 }

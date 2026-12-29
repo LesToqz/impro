@@ -197,19 +197,14 @@ impl MainWindow {
             ),
         ];
         for (menu, label, command, action, keys, hint) in entries {
-            let item = gtk::MenuItem::with_label(label);
+            let shortcut = keys.first().map(|key| accel_text(key));
+            let item = impro_chrome::menu_entry(label, shortcut.as_deref());
             let callback = self.callback(*action);
             item.connect_activate(move |_| callback());
             if let Some(key) = keys.first() {
                 let (key, modifiers) = gtk::accelerator_parse(key);
-                if *hint {
-                    if let Some(label) = item
-                        .child()
-                        .and_then(|w| w.downcast::<gtk::AccelLabel>().ok())
-                    {
-                        label.set_accel(key, modifiers);
-                    }
-                } else {
+                // The others are only shown: `handle_key` or the group below takes them.
+                if !*hint {
                     item.add_accelerator(
                         "activate",
                         &accelerators,

@@ -160,7 +160,7 @@ fn recent_row(path: &std::path::Path, home: Option<&std::path::Path>) -> gtk::Bu
     rows.pack_start(&title, false, false, 0);
     rows.pack_start(&detail, false, false, 0);
     button.add(&rows);
-    button.set_tooltip_text(Some(&shown));
+    button.set_tooltip_text(Some(&impro_core::text::wrappable(&shown)));
     name_button(&button, &name, Some(&shown));
     button
 }

@@ -95,6 +95,8 @@ fn test_window_defaults_and_theme_order() {
         });
         let expected: Vec<_> = themes::themes().iter().map(|t| t.id.clone()).collect();
         assert_eq!(ids, expected);
+        // A list below the button, not over it.
+        assert_eq!(dialog.theme_combo().wrap_width(), 1);
         dialog.build_all_pages();
         for key in settings::new_keys()
             .into_iter()
@@ -357,6 +359,11 @@ fn test_every_new_key_persists_clamps_and_emits() {
         let count = changes.borrow().len();
         indent.set_value(2.0); // No change, no emission.
         assert_eq!(changes.borrow().len(), count);
+        let reset = dialog.reset_button("indent_width").unwrap();
+        assert!(reset.is_sensitive());
+        reset.clicked();
+        assert_eq!(indent.value(), default_of("indent_width").as_f64().unwrap());
+        assert!(!reset.is_sensitive());
     });
 }
 
@@ -914,7 +921,33 @@ fn test_about_page_and_copy_path() {
         let fx = Fixture::new();
         let dialog = &fx.dialog;
         let path = settings::settings_path().display().to_string();
-        assert_eq!(dialog.settings_path_label().text(), path);
+        let label = dialog.settings_path_label();
+        assert_eq!(label.text(), path);
+        // Each line but the last one.
+        let lines = |text: &str| {
+            label.set_text(text);
+            let layout = label.layout().unwrap();
+            layout.set_width(300 * pango::SCALE);
+            let lines = 0..layout.line_count() - 1;
+            let line = |at| {
+                let line = layout.line_readonly(at).unwrap();
+                let start = line.start_index() as usize;
+                text[start..start + line.length() as usize].to_owned()
+            };
+            lines.map(line).collect::<Vec<_>>()
+        };
+        // A path breaks between two names.
+        let broken = lines(&format!(
+            r"C:\{}settings.json",
+            r"some folder-name\".repeat(12)
+        ));
+        assert!(!broken.is_empty());
+        let whole = |line: &String| line.trim_end_matches('\\').ends_with("name");
+        assert!(broken.iter().all(whole), "{broken:?}");
+        // A long name breaks anywhere, but not right behind the drive.
+        let broken = lines(&format!(r"C:\{}", "x".repeat(200)));
+        assert!(!broken.is_empty() && broken[0].len() > 3, "{broken:?}");
+        label.set_text(&path);
         dialog.copy_button().clicked();
         let text = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD).wait_for_text();
         assert_eq!(text.as_deref(), Some(path.as_str()));

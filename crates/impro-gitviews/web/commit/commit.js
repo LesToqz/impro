@@ -247,12 +247,11 @@
     pending.set(key, {m, gap, start, end});
   }
   function updateGap(m, gap) {
-    if (gap.end !== null && gap.start > gap.end || gap.exhausted) { gap.bar.remove(); return; }
+    if (C.finished(gap) || gap.exhausted) { gap.bar.remove(); return; }
     gap.bar.replaceChildren();
-    const label = gap.end === null ? 'Show next 20 lines' : (gap.end - gap.start + 1).toLocaleString('en-US') + ' hidden lines';
     const up = button('↑', '', () => requestContext(m, gap, 'up'), 'Expand context above');
     const down = button('↓', '', () => requestContext(m, gap, 'down'), 'Expand context below');
-    gap.label = button(label, 'gap-label', () => requestContext(m, gap, gap.before === 0 ? 'up' : 'down'));
+    gap.label = button(C.gapLabel(gap), 'gap-label', () => requestContext(m, gap, gap.before === 0 ? 'up' : 'down'));
     if (gap.end !== null) gap.bar.append(up);
     gap.bar.append(down, gap.label);
   }
@@ -267,13 +266,13 @@
     const cached = m.gaps.map(g => ({...g, bar: null, node: null}));
     m.gaps = []; m.rendered = true; m.section.dataset.rendered = 'true';
     const fragment = document.createDocumentFragment(), file = m.file;
-    if (file.mode_change) fragment.append(el('span', 'chip mode', 'mode ' + file.mode_change.join(' → ')));
+    if (file.mode_change) fragment.append(el('span', 'chip mode', C.modeLabel(file.mode_change)));
     if (file.binary || file.too_large || !(file.hunks || []).length) {
       fragment.append(el('div', 'file-note', file.binary ? 'Binary file not shown' : file.too_large ?
-        `Large diff not shown · +${file.additions} −${file.deletions}` : file.mode_change ? 'File permissions changed; contents are unchanged.' : 'No text changes in this file.'));
+        `Large diff not shown · +${file.additions} −${file.deletions}` : ['added', 'deleted'].includes(file.status) ? 'Empty file' : file.mode_change ? 'File permissions changed; contents are unchanged.' : 'No text changes in this file.'));
     } else {
       const diff = el('div', 'diff');
-      const specs = file.status === 'deleted' ? [] : C.gaps(file.hunks);
+      const specs = file.status === 'deleted' ? [] : C.gaps(file.hunks, file.lines);
       file.hunks.forEach((hunk, i) => {
         const spec = specs.find(g => g.before === i);
         if (spec) diff.append(gapNode(m, cached.find(g => g.before === i) || spec));

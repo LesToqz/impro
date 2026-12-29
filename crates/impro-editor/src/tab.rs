@@ -243,6 +243,7 @@ impl EditorTab {
                 }
                 if let Some(p) = t.panel.upgrade() {
                     p.update_status();
+                    p.refresh_find_soon();
                 }
             }
         });
@@ -449,11 +450,30 @@ impl EditorTab {
         self.follow
             .set(self.view.is_focus() && !self.reloading.get() && !all);
     }
-    /// Show a line at the top of the view. GTK measures the lines above it little by little, which
-    /// pushes it away, so put it back until nothing moves any more or the person does something.
+    /// Show a line at the top of the view.
     pub(crate) fn show_at_top(self: &Rc<Self>, line: i32) {
+        self.hold(self.buffer.iter_at_line(line).offset(), 0);
+    }
+    /// A place in the text and how far below the top of the view it is: the caret if it is in view,
+    /// else the first line.
+    fn place(&self) -> (i32, i32) {
+        let seen = self.view.visible_rect();
+        let caret = self.buffer.iter_at_offset(self.cursor());
+        let line = self.view.iter_location(&caret);
+        let in_view = line.y() >= seen.y() && line.y() + line.height() <= seen.y() + seen.height();
+        let at = if in_view {
+            caret
+        } else {
+            self.view.line_at_y(seen.y()).0
+        };
+        (at.offset(), self.view.iter_location(&at).y() - seen.y())
+    }
+    /// Show the text at `offset` this far below the top of the view. GTK measures the lines above it
+    /// little by little, which pushes it away, so put it back until nothing moves any more or the
+    /// person does something.
+    fn hold(self: &Rc<Self>, offset: i32, below: i32) {
         self.drop_aim();
-        let at = self.buffer.iter_at_line(line);
+        let at = self.buffer.iter_at_offset(offset);
         let mark = self
             .buffer
             .create_mark(None, &at, true)
@@ -470,7 +490,7 @@ impl EditorTab {
             };
             let line = view.iter_location(&t.buffer.iter_at_mark(&mark));
             let bar = t.source_scroll.vadjustment();
-            bar.set_value(bar.value() + f64::from(line.y() - view.visible_rect().y()));
+            bar.set_value(bar.value() + f64::from(line.y() - view.visible_rect().y() - below));
             let now = (bar.value(), bar.upper());
             still.set(if seen.replace(now) == now {
                 still.get() + 1
@@ -649,7 +669,7 @@ impl EditorTab {
         );
         self.header
             .widget
-            .set_tooltip_text(Some(&path.to_string_lossy()));
+            .set_tooltip_text(Some(&impro_core::text::wrappable(&path.to_string_lossy())));
     }
     /// Opened by a single click in the explorer: the next such open replaces this tab, until
     /// it is edited, its tab is double-clicked or the file is opened for editing.
@@ -713,7 +733,8 @@ impl EditorTab {
     pub(crate) fn disk_time(&self) -> SystemTime {
         self.conflict.get().unwrap_or(self.mtime.get())
     }
-    /// Whether the text has changes that are not on disk. (A deleted file counts as modified.)
+    /// Whether the text has changes that are lost with the tab. A deleted file counts as modified,
+    /// but the person removed the text they saved.
     pub(crate) fn edited(&self) -> bool {
         self.buffer.is_modified()
             && !(self.deleted.get() && self.text() == *self.saved_text.borrow())
@@ -994,7 +1015,7 @@ impl EditorTab {
     pub fn markdown_button(&self) -> Option<gtk::Button> {
         self.md_button.borrow().clone()
     }
-    pub fn set_markdown_mode(&self, mode: &str) {
+    pub fn set_markdown_mode(self: &Rc<Self>, mode: &str) {
         let renderer = self.md_renderer.borrow().clone();
         let Some(renderer) = renderer else {
             return;
@@ -1015,8 +1036,9 @@ impl EditorTab {
         } else {
             mode
         };
-        let adj = self.source_scroll.vadjustment();
-        let scroll = adj.value();
+        let scroll = self.source_scroll.vadjustment().value();
+        // The lines get other heights: the same text stays in view, not the same distance.
+        let place = (scroll > 0.0 && self.md_mode.get() != mode).then(|| self.place());
         let cursor = self.cursor();
         self.md_mode.set(mode);
         let live = mode == "preview";
@@ -1035,7 +1057,10 @@ impl EditorTab {
         self.buffer
             .place_cursor(&self.buffer.iter_at_offset(cursor));
         self.follow.set(follow);
-        self.restore_scroll(scroll);
+        match place {
+            Some((offset, below)) => self.hold(offset, below),
+            None => self.restore_scroll(scroll),
+        }
         self.view.grab_focus();
         panel.update_status();
     }

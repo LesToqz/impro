@@ -8,8 +8,11 @@ How to use Impro, feature by feature. Building, tests and the project layout are
 `impro [path ...]` takes folders and files. A folder is the project root (with
 several, the first wins); files open in the editor in argument order, and with no
 folder the first file's parent is the root. `file://` URIs are accepted, so a
-desktop entry can pass `%F` or `%U`. On Linux a launch that names paths opens its
-own window; a plain `impro` still focuses a running one.
+desktop entry can pass `%F` or `%U`.
+
+While impro runs, a launch that names only files opens them in its window (the one used last), and
+its project stays as it is. A launch that names a folder opens its own window. A plain `impro`
+focuses the running window on Linux and opens another one on Windows.
 
 With no path, impro opens the current directory, except when the launch is
 *ambient*, meaning nobody chose that directory. Then it reopens the last folder
@@ -109,7 +112,8 @@ names such as `con` are refused, with the reason. The same goes for notes.
 File → Open Folder and the recent folders go to another project: impro asks about unsaved
 files, closes the files of this one and brings back those that were open in the other one.
 Terminals that only wait for a command start again in the new folder. One in which a program
-runs stays as it is. Deletion is permanent by default; Settings →
+runs stays as it is. The system's folder picker can take seconds to appear for the first time;
+a notice says that it is on its way. Deletion is permanent by default; Settings →
 File explorer can move deleted items to the system trash instead.
 
 Git colours in the explorer mark untracked and staged new files green, modified
@@ -124,8 +128,12 @@ Undo takes back typed text word by word and shows where it did so. Ctrl+/ makes 
 lines comments and back, in the way of the language: `#`, `//`, `--` and so on, and around the
 line in CSS (`/* */`), HTML and Markdown (`<!-- -->`). In a file without comments, such as JSON, or
 of a kind that impro does not know, a notice says so.
-Ctrl+F opens the in-file find bar (case-insensitive, Enter finds the next match).
-Unsaved files prompt on close/quit.
+Ctrl+F opens the in-file find bar (case-insensitive). It marks every match and says how many there
+are and which one you are at. Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the
+one before; F3 also works in the text, and after the bar is closed. The bar comes back when there is
+nothing to find.
+Unsaved files prompt on close/quit. Quitting also asks when a program, such as a server or a build,
+still runs in a terminal, and names it.
 Tab and Shift+Tab move the selected lines to the right and left and keep them selected.
 An opening quote or bracket gets its closing partner where there is room for it, so not in
 front of a word and not for an apostrophe. Backspace between the two removes both.
@@ -140,8 +148,12 @@ A file that another program removed is marked "(deleted)"; saving it writes it a
 The tab strip follows Zed's: tabs as wide as their title on a 32 px bar, the active tab in
 the editor colour and open towards the text, edges between the tabs, muted titles on the
 inactive ones, a dot before the title while a file has unsaved changes, and a close button
-that shows while the pointer is over a tab. A Markdown tab of a project file switches
-between preview and code with the eye and `</>` buttons at its top right.
+that shows while the pointer is over a tab. When the tabs need more room than there is, arrows
+appear beside them; these and the wheel move the strip and leave the open file open. Drag a tab to
+put it elsewhere. A right click on a tab offers Close, Close Others, Close Tabs to the Right,
+Close All and Copy Path.
+A Markdown tab of a project file switches between preview and code with the eye and `</>` buttons
+at its top right, and both show the same place of the file.
 Syntax highlighting detects filenames and shebangs: examples include Python,
 JavaScript/TypeScript/JSX/TSX, HTML/XML, CSS, JSON, YAML, TOML, shell, C/C++, Rust,
 Go, Java, SQL, Markdown, Dockerfile and Makefile through syntect.
@@ -173,8 +185,11 @@ files. A click on an unresolved node offers to create that note in the project r
 nothing is created before you say so. The context menu opens the file in the preview
 tab or in a tab of its own, reveals it in the explorer and copies its path.
 
+Notes are shown by their title, other files by their full name.
+
 The controls panel has **Filters / Groups / Display / Forces** sections. Filters
-remove non-matching nodes; **Hide missing targets** hides unresolved targets.
+remove non-matching nodes, also the missing ones; **Hide missing targets** hides all
+unresolved targets.
 Tags and attachments start hidden, orphans and source files start visible.
 Groups use the first matching non-empty query. Display adjusts labels, node/line
 sizes and arrows; Forces adjusts attraction, repulsion and link distance.
@@ -211,6 +226,8 @@ or **Git graph: Open git graph** in the command palette. The menu, shortcut and
 palette focus an existing Git graph, or open one below the editor (on the right
 if the bottom dock is full). Each dock permits one Git graph
 alongside Graph view and terminals. The shortcut also works from a terminal.
+Next to several terminals a graph gets the room of two. Where it is still narrow, its buttons
+stand in a strip above it.
 
 The default branch has a main line, with coloured branch lanes and labels,
 merge callouts, a HEAD pointer, tag and remote chips, and a dashed tail showing
@@ -433,12 +450,19 @@ In a new project the bottom terminal dock is open, with side-by-side panes, and 
 right dock is hidden; it stacks its panes vertically. Afterwards both are as you left
 them. Terminals that open by themselves leave the keyboard to the editor. Both docks can be open together. Drag the
 bottom divider to the very top or the right divider to the far left to collapse
-the editor area. In a narrow window it is the right dock that gives way, not the editor.
+the editor area. In a narrow window it is the right dock that gives way, not the editor. The more is
+open side by side, the wider the smallest window is, up to half the screen.
 Hiding a dock preserves its shells; showing an empty dock
 starts a new shell.
 
 - Drag between panes to resize them left/right in the bottom dock or up/down in
-  the right dock; double-click a divider to restore equal sizes.
+  the right dock; double-click a divider to restore equal sizes (a graph gets the room of two
+  terminals). When a pane closes, the others share its room and keep their proportions.
+- Drag over text to select it; double-click selects a word and triple-click a line. The
+  selection has the colours of the theme, as in the editor.
+- The wheel scrolls three lines per notch, and a touchpad as far as the fingers move.
+- On Windows Ctrl+V pastes. PowerShell does that by itself, and full-screen programs such as
+  editors get the key for their own use; Ctrl+Shift+V pastes everywhere.
 
 Each terminal has its own header, labelled bash1…bash6 in order (or the selected
 shell's name), with fullscreen and delete icons. The **+** in the dock's top-right
@@ -522,7 +546,8 @@ These are app bindings; GTK text editing and shell bindings also apply.
 | Ctrl+Alt+H | Open or focus Git graph |
 | Ctrl+W | Close tab (editor) |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo (editor) |
-| Ctrl+F | Find in the current file (editor); Enter finds next match |
+| Ctrl+F | Find in the current file (editor) |
+| Enter or F3 / Shift+Enter or Shift+F3 | Next / previous match (F3 also in the text) |
 | Ctrl+Shift+M | Toggle Markdown live preview / source (`.md`, `.markdown` tabs) |
 | Esc | Close the Quick Switcher / Command Palette / update box; in the explorer search box or results: clear the query, back to the editor |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous editor tab |
@@ -537,6 +562,7 @@ These are app bindings; GTK text editing and shell bindings also apply.
 | Ctrl+Alt+Left / Right | Previous / next terminal, wrapping within its dock |
 | Ctrl+Alt+Up / Down | Previous / next terminal in the stacked right dock |
 | Ctrl+Shift+C / V | Copy / paste (terminal focus; the editor uses Ctrl+Shift+M for Markdown source mode) |
+| Ctrl+V | Paste (terminal focus, on Windows) |
 | Ctrl+Shift+Plus (or Ctrl+Shift+=) / Minus / 0 | Increase / decrease / reset terminal font (hold Ctrl+Shift for each) |
 | F2 / Delete / F5 | Rename / delete / refresh (explorer tree; ignored while the search box has focus) |
 | Enter / Space / Backspace | Rename / open (a file as a preview, a folder expands or collapses) / delete (explorer tree) |

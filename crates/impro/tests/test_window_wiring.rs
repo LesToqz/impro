@@ -11,7 +11,8 @@ fn test_command_list_has_every_menu_action_with_its_accelerator() {
             let top = top.downcast::<gtk::MenuItem>().unwrap();
             let menu = top.submenu().unwrap().downcast::<gtk::Menu>().unwrap();
             for entry in menu.children() {
-                let label = entry.downcast::<gtk::MenuItem>().unwrap().label().unwrap();
+                let item = entry.downcast::<gtk::MenuItem>().unwrap();
+                let (label, shortcut) = impro_chrome::menu_entry_texts(&item);
                 let expected = match label.as_str() {
                     "Graph view" => "Graph view: Open graph view".into(),
                     "Local graph" => "Graph view: Open local graph".into(),
@@ -19,7 +20,10 @@ fn test_command_list_has_every_menu_action_with_its_accelerator() {
                     "Settings…" => "Settings: Open settings".into(),
                     _ => format!("{}: {}", top.label().unwrap(), label.trim_end_matches('…')),
                 };
-                assert!(commands.iter().any(|c| c.label == expected), "{expected}");
+                let command = commands.iter().find(|c| c.label == expected);
+                let command = command.unwrap_or_else(|| panic!("{expected}"));
+                // The menu and the palette write a shortcut in the same way.
+                assert_eq!(shortcut.as_ref(), command.hotkey.first(), "{expected}");
             }
         }
         assert_eq!(

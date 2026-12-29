@@ -1,6 +1,8 @@
 //! Offline checks against `tests/golden/*.json`: answers the reference gave on
 //! synthetic trees, frozen by `scripts/graph-oracle/freeze.py`. The trees are
-//! rebuilt here, so no Python and no reference checkout is needed.
+//! rebuilt here, so no Python and no reference checkout is needed. Where the
+//! engine differs on purpose, the file holds the engine's answer: see K4 in
+//! `scripts/graph-oracle/KNOWN_DIFFERENCES.md`.
 
 #![allow(dead_code)]
 

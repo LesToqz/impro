@@ -195,6 +195,38 @@ fn test_edited_labels_cover_recent_times_and_calendar_boundaries() {
 }
 
 #[test]
+fn test_the_longest_time_has_room_in_every_row() {
+    run(|| {
+        let f = setup();
+        // The rows have a fixed height, so GTK would measure only the first ones.
+        write_notes(&f.folder(), (0..30).map(|n| format!("note {n:02}")));
+        let path = f.folder().join("note 25.md");
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(59 * 60);
+        file.set_modified(past).unwrap();
+        drop(file);
+        let needed = |f: &Fix, text: &str| {
+            let size = f.panel.font_size();
+            let layout = f.notes.tree.create_pango_layout(Some(text));
+            let attributes = pango::AttrList::new();
+            attributes.insert(pango::AttrSize::new((size * 1024.0) as i32));
+            attributes.insert(pango::AttrFloat::new_scale(0.82));
+            layout.set_attributes(Some(&attributes));
+            layout.pixel_size().0 + 16
+        };
+        f.panel.refresh_notes();
+        let cell = f.notes.edited_cell.clone();
+        for _ in 0..2 {
+            let least = needed(&f, "59 min ago");
+            let cell = cell.clone();
+            pump_until("room for the time", move || cell.fixed_size().0 >= least);
+            assert!(f.notes.edited_cell.fixed_size().0 < least + 40);
+            f.panel.set_font_size(16.0);
+        }
+    });
+}
+
+#[test]
 fn test_edited_metadata_refreshes_without_changing_model_or_selection() {
     run(|| {
         let f = setup();

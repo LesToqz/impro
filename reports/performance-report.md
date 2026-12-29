@@ -91,8 +91,8 @@ times for more than 0.1 s.
 **Should be:** ready to type in under 1 second, also with 5 MB.
 
 **Cause (proven):** the loader adds the text in pieces of 4 KB, for at most 2 ms at a time, and only when
-GTK has nothing else to do ([tab.rs:404](../crates/impro-editor/src/tab.rs#L404),
-[panel.rs:625](../crates/impro-editor/src/panel.rs#L625)). After every piece GTK measures the new lines and
+GTK has nothing else to do ([tab.rs:405](../crates/impro-editor/src/tab.rs#L405),
+[panel.rs:702](../crates/impro-editor/src/panel.rs#L702)). After every piece GTK measures the new lines and
 paints the window again, about 33 times a second. In the profile of a 1 MB file, Impro's own loading is 1
 percent of the time. Measuring lines is 33 percent, and most of the rest is painting.
 
@@ -125,10 +125,10 @@ it.
 **Should be:** under 0.1 s of work for a click.
 
 **Cause (proven):** the style sheet gives everything that has the focus another outline colour
-([style.css:20](../crates/impro-ui/src/style.css#L20)). So GTK tells the text view "your style has changed"
+([style.css:21](../crates/impro-ui/src/style.css#L21)). So GTK tells the text view "your style has changed"
 whenever it gets or loses the focus. The editor answers by setting its tab width again
-([tab.rs:372](../crates/impro-editor/src/tab.rs#L372),
-[tab.rs:845](../crates/impro-editor/src/tab.rs#L845)). The width is always the same, but GTK throws away the
+([tab.rs:373](../crates/impro-editor/src/tab.rs#L373),
+[tab.rs:866](../crates/impro-editor/src/tab.rs#L866)). The width is always the same, but GTK throws away the
 measurements of the whole file and starts from the first line. At a tab switch this happens twice, for the
 old and for the new tab.
 
@@ -219,7 +219,7 @@ because the search field waits 0.15 s after the last letter.
 **Should be:** under 0.05 s.
 
 **Cause (from the code, and it fits the numbers):** the search runs on the main thread, up to the end of the
-text and then once more from the start ([panel.rs:1644](../crates/impro-editor/src/panel.rs#L1644)).
+text and then once more from the start ([find.rs:111](../crates/impro-editor/src/find.rs#L111)).
 
 **Fix idea:** search in small steps and stop when a new letter arrives. The second pass only needs to go up
 to the caret.
@@ -242,7 +242,7 @@ The slowest letter in the 1.4 MB file came after 245 ms.
 **Should be:** no difference.
 
 **Cause (proven):** at every letter Impro copies the whole text of the file for the graph, once for each
-open graph, also when it is hidden ([window.rs:557](../crates/impro/src/window.rs#L557)). In the profile
+open graph, also when it is hidden ([window.rs:589](../crates/impro/src/window.rs#L589)). In the profile
 this copy is 78 percent of the work. The graph uses the text only 0.4 s after the last letter, so nearly all
 copies are thrown away.
 
@@ -364,9 +364,9 @@ once. The window itself stays usable. Its longest stop was 0.1 s.
 **Should be:** the list of files within 1 second.
 
 **Cause (proven):** Impro colours the changes of all files, one file after the other, before it sends
-anything to the page ([diff.rs:391](../crates/impro-gitviews/src/diff.rs#L391)). It does this although a
+anything to the page ([diff.rs:446](../crates/impro-gitviews/src/diff.rs#L446)). It does this although a
 page with more than 40 files shows them all closed at first
-([commit.js:328](../crates/impro-gitviews/web/commit/commit.js#L328)). Text files are not coloured, and with
+([commit.js:327](../crates/impro-gitviews/web/commit/commit.js#L327)). Text files are not coloured, and with
 them the wait is gone.
 
 **Fix idea:** send the list of files first. Colour a file when somebody opens it.
@@ -390,9 +390,9 @@ It gets worse when you have looked at all 40 tabs before (5 runs): four zoom ste
 **Should be:** under 0.2 s, no matter how many tabs are open.
 
 **Cause (from the code, and the time grows with the tabs):** Impro changes all open tabs at once, also those
-that nobody sees ([panel.rs:1564](../crates/impro-editor/src/panel.rs#L1564) for the zoom,
-[panel.rs:1542](../crates/impro-editor/src/panel.rs#L1542) and
-[panel.rs:1549](../crates/impro-editor/src/panel.rs#L1549) for the theme). GTK then measures every changed
+that nobody sees ([panel.rs:1737](../crates/impro-editor/src/panel.rs#L1737) for the zoom,
+[panel.rs:1715](../crates/impro-editor/src/panel.rs#L1715) and
+[panel.rs:1722](../crates/impro-editor/src/panel.rs#L1722) for the theme). GTK then measures every changed
 file again.
 
 **Fix idea:** change only the visible tab. Mark the others, and change them when they are shown.
@@ -462,7 +462,7 @@ find out where.
 for 2.2 s and end after 1.1 s (5 runs). The window does not wait for them, so you only notice the load.
 
 **Cause (from the code):** the Git colours are read again whenever another file becomes the current one
-([window.rs:544](../crates/impro/src/window.rs#L544)), although a tab switch changes no file.
+([window.rs:576](../crates/impro/src/window.rs#L576)), although a tab switch changes no file.
 
 **Fix idea:** read them after saving, after a Git command and when the window gets the focus.
 

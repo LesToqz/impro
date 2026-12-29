@@ -11,11 +11,12 @@ button, combobox button { background: {button_bg}; color: {foreground};
     text-shadow: none; font-size: {type.control}px;
     min-height: {geometry.button_content}px; padding: {spacing.compact}px {spacing.control}px; }
 button:hover, button:active, button:checked { background: alpha({overlay}, {opacity.hover}); }
-button:disabled, entry:disabled, menuitem:disabled, menuitem:disabled accelerator { color: {faint}; }
+button:disabled, entry:disabled, menuitem:disabled, menuitem:disabled accelerator,
+menu menuitem:disabled label.impro-shortcut { color: {faint}; }
 combobox:disabled { opacity: {opacity.disabled}; }
 combobox arrow { color: {muted}; min-width: {spacing.control}px; min-height: {spacing.compact}px;
     margin-left: {spacing.compact}px; }
-button, menuitem, row, notebook > header.top > tabs > tab, treeview.view,
+button, menuitem, row, treeview.view,
 scrollbar, scrollbar slider, menu, popover, tooltip { transition: none; }
 *:focus { outline-color: {border_focus}; outline-style: solid;
     outline-width: {geometry.focus_ring}px; outline-offset: -{geometry.focus_ring}px; }
@@ -41,9 +42,10 @@ menuitem:hover, menuitem:selected, popover modelbutton:hover, popover modelbutto
 row:hover, row:selected { background: alpha({overlay}, {opacity.hover}); color: {foreground}; }
 /* Room between the names and the shortcuts, which line up on the right. */
 menu menuitem label { padding-right: {spacing.section}px; }
-menuitem accelerator { color: {muted}; }
+menuitem accelerator, menu menuitem label.impro-shortcut { color: {muted}; }
+menu menuitem label.impro-shortcut { padding-right: 0; }
 menu separator { background: {border}; min-height: {geometry.border}px; margin: 0; }
-menuitem.destructive-action { color: {danger}; }
+menuitem.destructive-action:not(:disabled) { color: {danger}; }
 scrollbar, scrollbar trough { background: transparent; border: 0;
     box-shadow: none; padding: 0; margin: 0; min-width: 0; min-height: 0; }
 scrollbar slider { background: alpha({overlay}, {opacity.scrollbar}); border: 0; box-shadow: none;

@@ -34,7 +34,8 @@ const GLYPHS: &[(&str, Paths)] = &[
     ("panel-left", &[RECT_3_3_18, "M9 3v18"]),
     ("panel-right", &[RECT_3_3_18, "M15 3v18"]),
     ("panel-bottom", &[RECT_3_3_18, "M3 15h18"]),
-    // Lucide `chevron-right`, `chevron-down`.
+    // Lucide `chevron-left`, `chevron-right`, `chevron-down`.
+    ("chevron-left", &["m15 18-6-6 6-6"]),
     ("chevron-right", &["m9 18 6-6-6-6"]),
     ("chevron-down", &["m6 9 6 6 6-6"]),
     // Lucide `x`, `plus`.
@@ -58,6 +59,15 @@ const GLYPHS: &[(&str, Paths)] = &[
             "M12 2v13",
             "m16 6-4-4-4 4",
             "M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8",
+        ],
+    ),
+    // Lucide `table`, `link`.
+    ("table", &[RECT_3_3_18, "M12 3v18", "M3 9h18", "M3 15h18"]),
+    (
+        "link",
+        &[
+            "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+            "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71",
         ],
     ),
     // Lucide `search`.

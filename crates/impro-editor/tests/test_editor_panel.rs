@@ -93,8 +93,8 @@ fn test_empty_open_switch_duplicate() {
         assert_eq!(h.panel.tabs().len(), 2);
         assert!(h.panel.notebook().is_scrollable());
         assert_eq!(
-            first.header.widget.tooltip_text().as_deref(),
-            first.path().to_str()
+            first.header.widget.tooltip_text().unwrap(),
+            impro_core::text::wrappable(first.path().to_str().unwrap())
         );
     });
 }
@@ -558,12 +558,19 @@ fn test_scroll_preserved_in_same_view() {
         let h = Harness::new();
         let t = h.open("a.md", &"paragraph\n\n".repeat(400));
         pump(50);
-        let adj = t.source_scroll.vadjustment();
-        adj.set_value(300.0);
-        let before = adj.value();
-        t.set_markdown_mode("source");
-        pump(30);
-        assert!((adj.value() - before).abs() < 1.0);
+        // The lines have other heights in the two modes, so the text counts, not the distance.
+        let top = || t.view.line_at_y(t.view.visible_rect().y()).0.line();
+        t.source_scroll.vadjustment().set_value(300.0);
+        pump(50);
+        let before = top();
+        assert!(before > 0);
+        for mode in ["source", "preview"] {
+            t.set_markdown_mode(mode);
+            // A line that is partly above the edge in one mode can be all above it in the other.
+            poll(|| (top() - before).abs() <= 1);
+            pump(100);
+            assert!((top() - before).abs() <= 1, "{mode}");
+        }
     });
 }
 #[test]

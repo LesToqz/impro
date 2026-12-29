@@ -62,6 +62,9 @@ Project epochs reject responses from a previous Open Folder operation.
 1. Parse arguments before GTK; `--help` and `--version` exit without a display.
    Initialize bundled icon support and read the settings snapshot before UI event
    dispatch. The application id is `dev.impro.impro`, with window title `impro`.
+   A launch that names only files gives them to the running impro and ends: on Linux through
+   the application id, on Windows, where there is no session bus, with a window message
+   (`win::hand_over`).
 2. Register feature CSS and apply the initial palette/fonts. Construct the
    complete widget skeleton: titlebar, explorer, editor, dock containers and
    overlay. Wire menus/signals and apply in-memory preferences. Initial directory
@@ -152,7 +155,9 @@ also exposes validated `gitgraph_*` keys. Graph controls synchronize across view
 Notes live in `.impro/Notes`, created lazily. Editor and Markdown offsets count
 Unicode characters, matching GtkTextBuffer rather than UTF-8 bytes. Live Markdown
 renders around the active source line; source remains the authoritative document
-for saving, find, copy, undo and cursor reporting. Source mode is available through
+for saving, find, copy, undo and cursor reporting. Find (`impro-editor/src/find.rs`) lists all
+matches but marks only those around the caret, and the tab strip (`strip.rs`) is impro's own around
+a GTK notebook, whose arrows would change the open tab. Source mode is available through
 Ctrl+Shift+M. Table grids are built lazily through `TableHost`, retain stable block
 marks, forward history to the editor and fill visible cells between loop yields.
 Slash commands and the selection toolbar share pure note-edit commands from core.

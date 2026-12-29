@@ -5,19 +5,17 @@
    editor; tabs left of it edged on the left, tabs right of it on the right (TabHeader).
    Inactive titles are muted, a preview tab's title is italic, the close button shows while
    the pointer is over its tab, and a dot before the title marks unsaved changes. */
-.impro-editor notebook > header.top { background: {ui['sidebar_bg']};
-    border: 0; padding: 0; margin: 0; box-shadow: inset 0 -1px {ui['border']}; }
-.impro-editor notebook > header.top > tabs { padding: 0; margin: 0; border: 0; }
-.impro-editor notebook > header.top > tabs > tab { background: transparent;
-    color: {ui['muted']}; border: 0; border-radius: 0; box-shadow: none; outline-offset: -2px;
-    -gtk-outline-radius: 0; min-height: 0; min-width: 0; padding: 0; margin: 0; font-size: 13px; }
-.impro-editor notebook > header.top > tabs > tab:hover { color: {ui['muted']}; }
-.impro-editor notebook > header.top > tabs > tab:checked { background: {ui['bg']};
-    color: {ui['foreground']}; }
-.impro-editor notebook > header.top > arrow { min-width: 24px; min-height: 32px; margin: 0;
-    padding: 0; border: 0; border-radius: 0; background: transparent; color: {ui['muted']}; }
-.impro-editor notebook > header.top > arrow:hover { color: {ui['foreground']}; }
-.impro-tab-inner { min-height: 32px; padding: 0 5px; border: 0 solid {ui['border']}; }
+.impro-tabs { background: {ui['sidebar_bg']}; min-height: 32px;
+    box-shadow: inset 0 -1px {ui['border']}; }
+.impro-tabs scrolledwindow, .impro-tabs viewport { background: transparent; border: 0; }
+.impro-tabs undershoot, .impro-tabs overshoot { background: none; }
+.impro-tabs button.impro-tab-arrow { min-width: 24px; min-height: 32px; margin: 0; padding: 0;
+    border: 0; box-shadow: none; background: transparent; color: {ui['muted']}; }
+.impro-tabs button.impro-tab-arrow:hover { color: {ui['foreground']}; }
+.impro-tabs button.impro-tab-arrow:disabled { color: {ui['faint']}; }
+.impro-tab-inner { min-height: 32px; padding: 0 5px; border: 0 solid {ui['border']};
+    background: transparent; color: {ui['muted']}; font-size: 13px; }
+.impro-tab-inner.active { background: {ui['bg']}; color: {ui['foreground']}; }
 .impro-tab-inner.edge-left { border-left-width: 1px; padding-left: 4px; }
 .impro-tab-inner.edge-right { border-right-width: 1px; padding-right: 4px; }
 .impro-tab-label.preview { font-style: italic; }
@@ -26,7 +24,7 @@
 .impro-editor .impro-tab-close { opacity: 0; min-width: 0; min-height: 0;
     padding: 0; margin: 0; border: 0; box-shadow: none;
     background: transparent; color: {ui['muted']}; transition: none; }
-tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
+.impro-tab-inner.hover .impro-tab-close,
 .impro-tab-close:focus { opacity: 1; }
 .impro-editor .impro-tab-close:hover { background: alpha({ui['overlay']}, .1); color: {ui['foreground']}; }
 .impro-editor textview, .impro-editor textview text { background-color: {ui['bg']};
@@ -67,6 +65,9 @@ tab:hover .impro-tab-close, .impro-tab-inner.hover .impro-tab-close,
 .impro-empty { color: {ui['muted']}; font-size: 16px; padding: 12px; }
 .impro-find-bar > revealer > box { background: {ui['sidebar_bg']}; border-top: 1px solid {ui['border']};
     border-bottom: 0; box-shadow: none; padding: 8px; }
+.impro-find-bar entry.error { border-color: {ui['danger']}; }
+.impro-find-count { color: {ui['muted']}; font-size: 13px; font-feature-settings: "tnum"; }
+.impro-find-count.error { color: {ui['danger']}; }
 .impro-disk-notice { background: {ui['sidebar_bg']}; border-top: 1px solid {ui['border']};
     padding: 8px; font-size: 13px; }
 .impro-status { background: {ui['sidebar_bg']}; color: {ui['muted']}; font-size: 12px;

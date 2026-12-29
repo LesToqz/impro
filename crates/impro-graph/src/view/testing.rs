@@ -88,7 +88,7 @@ pub fn label_paint(view: &GraphView, id: &str) -> Option<LabelPaint> {
         .painter
         .borrow()
         .labels
-        .metrics(scene.graph.nodes[i].label())
+        .metrics(scene.graph.nodes[i].title())
     {
         paint.bitmap_font_size = Some(px);
         paint.bitmap_size = Some((w, h));

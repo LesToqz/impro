@@ -267,6 +267,8 @@ mod imp {
         pub bell: Cell<bool>,
         pub copy_on_select: Cell<bool>,
         pub palette: RefCell<TerminalColors>,
+        /// Background and text of what is selected.
+        pub selection: RefCell<(String, String)>,
         pub body: RefCell<Option<PaneSplit>>,
         pub overlay: RefCell<Option<gtk::Overlay>>,
         pub add: RefCell<Option<AddButton>>,
@@ -309,6 +311,7 @@ mod imp {
                     colors.cursor.clear();
                     colors
                 }),
+                selection: RefCell::default(),
                 body: RefCell::new(None),
                 overlay: RefCell::new(None),
                 add: RefCell::new(None),
@@ -750,6 +753,23 @@ impl TerminalPanel {
                 .map(|obj| obj.handle_key(t, e.keyval(), e.state()))
                 .unwrap_or(glib::Propagation::Proceed)
         });
+        // Windows keeps the press of Ctrl+Shift+0 for itself (it changes the input language), so
+        // only the release arrives.
+        #[cfg(windows)]
+        {
+            let weak = self.downgrade();
+            terminal.connect_key_release_event(move |t, e| {
+                let state = e.state() & gtk::accelerator_get_default_mod_mask();
+                let zero = u32::from(e.hardware_keycode()) == u32::from(b'0');
+                if zero && state == gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK
+                {
+                    if let Some(obj) = weak.upgrade() {
+                        obj.set_scale(t, 1.0);
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+        }
         let weak = self.downgrade();
         terminal.connect_button_press_event(move |t, e| {
             if e.button() != 3 {
@@ -848,7 +868,8 @@ impl TerminalPanel {
             .unwrap_or(children.len());
         self.imp().panes.borrow_mut().insert(index, pane.clone());
         drop(admission);
-        self.body().insert(&pane.frame, position);
+        self.body()
+            .insert(&pane.frame, position, pane.view.is_some());
         if pane.is_closed() || self.imp().destroyed.get() {
             return false;
         }
@@ -1309,6 +1330,10 @@ impl TerminalPanel {
     }
     pub fn apply_theme(&self, theme: &Theme) {
         let p = &theme.terminal;
+        *self.imp().selection.borrow_mut() = (
+            theme.ui["editor_selection"].clone(),
+            theme.ui["selection_fg"].clone(),
+        );
         let _ = self.apply_palette(&p.foreground, &p.background, &p.ansi, Some(&p.cursor));
     }
     /// Apply an already-loaded settings snapshot; this method performs no file IO.
@@ -1352,6 +1377,10 @@ impl TerminalPanel {
             .collect();
         t.set_colors(fg.as_ref(), bg.as_ref(), &ansi);
         t.set_color_cursor(gdk::RGBA::parse(&p.cursor).ok().as_ref());
+        // As in the editor. The defaults are for a dark background.
+        let (background, text) = self.imp().selection.borrow().clone();
+        t.set_color_highlight(gdk::RGBA::parse(&background).ok().as_ref());
+        t.set_color_highlight_foreground(gdk::RGBA::parse(&text).ok().as_ref());
     }
     fn configure(&self, t: &Terminal) {
         t.style_context().add_class("impro-vte");
@@ -1404,6 +1433,11 @@ impl TerminalPanel {
             t.feed_child(&[0x13]);
             return glib::Propagation::Stop;
         }
+        #[cfg(windows)]
+        if state == ctrl && name == "v" && !self.pastes_itself(t) {
+            t.paste_clipboard();
+            return glib::Propagation::Stop;
+        }
         if state == ctrl | gdk::ModifierType::MOD1_MASK
             && (["left", "right"].contains(&name.as_str())
                 || (self.stacked() && ["up", "down"].contains(&name.as_str())))
@@ -1441,15 +1475,34 @@ impl TerminalPanel {
                             -0.1
                         }
                 };
-                let rewrap = t.rewrap_on_resize();
-                t.set_rewrap_on_resize(false);
-                t.set_font_scale(scale.clamp(0.5, 3.0));
-                t.set_rewrap_on_resize(rewrap);
-                self.commit_layout();
+                self.set_scale(t, scale);
             }
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
+    }
+    fn set_scale(&self, t: &Terminal, scale: f64) {
+        let rewrap = t.rewrap_on_resize();
+        t.set_rewrap_on_resize(false);
+        t.set_font_scale(scale.clamp(0.5, 3.0));
+        t.set_rewrap_on_resize(rewrap);
+        self.commit_layout();
+    }
+    /// Ctrl+V belongs to the program: PowerShell pastes by itself, and keeps several lines
+    /// together, and editors have their own use for the key.
+    #[cfg(windows)]
+    fn pastes_itself(&self, t: &Terminal) -> bool {
+        if t.is_full_screen() {
+            return true;
+        }
+        let panes = self.panes();
+        let pane = panes.iter().find(|p| p.terminal.as_ref() == Some(t));
+        let program = pane
+            .and_then(|pane| pane.pid())
+            .and_then(|pid| impro_core::process::front_program(pid as u32));
+        program.is_some_and(|name| {
+            ["powershell.exe", "pwsh.exe"].contains(&name.to_lowercase().as_str())
+        })
     }
     pub fn context_menu(&self, t: &Terminal) -> gtk::Menu {
         let menu = impro_ui::widgets::menu();

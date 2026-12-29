@@ -2,6 +2,7 @@
 use super::{widgets::Tools, Inner, Kind, LinkHost, Role};
 use crate::{
     blockedit::{self, Edit},
+    livetable::TableView,
     mdview::{self, LinkTarget},
 };
 use gtk::prelude::*;
@@ -50,6 +51,10 @@ impl Inner {
             return false;
         }
         let (x, y) = event.position();
+        if let Some(table) = self.table_above(y).filter(|_| self.view.is_editable()) {
+            table.leave(true);
+            return true;
+        }
         let link = self.link_at(x, y);
         if link.is_some() {
             let (bx, by) =
@@ -63,6 +68,21 @@ impl Inner {
             link,
             event.state().contains(gdk::ModifierType::CONTROL_MASK),
         )
+    }
+
+    /// The table at the end of the note, if window coordinate `y` is below it. No line is there
+    /// yet: the caret would go into the last cell.
+    fn table_above(&self, y: f64) -> Option<TableView> {
+        let (id, widget) = {
+            let blocks = self.blocks.borrow();
+            let last = blocks.items.last().filter(|b| b.kind == Kind::Table)?;
+            let slot = last.widgets.iter().find(|s| s.role == Role::Table)?;
+            (last.id, slot.widget.clone())
+        };
+        let bottom = widget.translate_coordinates(&self.view, 0, widget.allocated_height())?;
+        let tables = self.tables.borrow().clone()?;
+        let mut views = tables.views().into_iter();
+        views.find(|view| y >= f64::from(bottom.1) && view.block().id == id)
     }
 
     pub(super) fn press_with(&self, link: Option<(String, bool)>, ctrl: bool) -> bool {

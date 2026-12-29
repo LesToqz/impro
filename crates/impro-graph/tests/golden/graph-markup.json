@@ -4926,7 +4926,7 @@
      }
     },
     {
-     "digest": "964b272b3392e0d5",
+     "digest": "8b2de53b353de4fc",
      "mode": "build",
      "name": "q:strict:27:/a/b/",
      "options": {
@@ -5082,7 +5082,7 @@
      }
     },
     {
-     "digest": "964b272b3392e0d5",
+     "digest": "8b2de53b353de4fc",
      "mode": "build",
      "name": "q:strict:63:sub/",
      "options": {

@@ -45,6 +45,19 @@ impl ExplorerPanel {
             cell.set_property("foreground-rgba", colour);
         }
         cell.set_property("foreground-set", colour.is_some());
+        // GTK leaves out the foreground of a selected row, but not these.
+        let attributes = colour.map(|colour| {
+            let part = |value: f64| (value * f64::from(u16::MAX)).round() as u16;
+            let (red, green, blue) = (
+                part(colour.red()),
+                part(colour.green()),
+                part(colour.blue()),
+            );
+            let list = pango::AttrList::new();
+            list.insert(pango::AttrColor::new_foreground(red, green, blue));
+            list
+        });
+        cell.set_property("attributes", attributes);
     }
 
     /// The theme role of the name colour Git status gives `path` (a folder's from the files

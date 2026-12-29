@@ -1076,15 +1076,16 @@ impl SearchPanel {
     }
 
     fn update_summary(&self) {
+        use impro_core::text::count;
         let imp = self.imp();
         let results = imp.results.borrow();
         let summary = if results.truncated {
             format!("Showing the first {} results", results.total_matches)
         } else if results.total_matches > 0 {
             format!(
-                "{} results in {} files{}",
-                results.total_matches,
-                results.total_files,
+                "{} in {}{}",
+                count(results.total_matches, "result"),
+                count(results.total_files, "file"),
                 if imp.searching.get() {
                     ", searching…"
                 } else {
@@ -1092,7 +1093,7 @@ impl SearchPanel {
                 }
             )
         } else if !results.file_names.is_empty() {
-            format!("{} file name results", results.file_names.len())
+            count(results.file_names.len(), "file name result")
         } else if imp.searching.get() {
             "Searching…".to_owned()
         } else {

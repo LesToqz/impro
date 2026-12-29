@@ -416,11 +416,15 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> u32 {
     ch(f(0.0)) << 16 | ch(f(8.0)) << 8 | ch(f(4.0))
 }
 
-/// Packed `0xRRGGBB` of the colour for the `index`-th rule: hue starts at 210°
-/// and advances 137.5° per rule, saturation 65 %, lightness 64 % (dark) or
+/// Hue of the first rule: rose, which is the farthest from the colours that files, tags and the
+/// current file have in the themes.
+const FIRST_RULE_HUE: f64 = 340.0;
+
+/// Packed `0xRRGGBB` of the colour for the `index`-th rule: the hue starts at
+/// 340° and advances 137.5° per rule, saturation 65 %, lightness 64 % (dark) or
 /// 42 % (light).
 pub fn new_rule_rgb(index: usize, dark_theme: bool) -> u32 {
-    let hue = (210.0 + 137.5 * index as f64) % 360.0;
+    let hue = (FIRST_RULE_HUE + 137.5 * index as f64) % 360.0;
     hsl_to_rgb(hue, 65.0, if dark_theme { 64.0 } else { 42.0 })
 }
 
@@ -562,14 +566,14 @@ mod tests {
 
     #[test]
     fn generated_rule_colours_step_around_the_hue_wheel() {
-        // hue 210° at S 65 %, L 64 % / 42 %
-        assert_eq!(new_rule_color(0, true), "#68a3df");
-        assert_eq!(new_rule_color(0, false), "#256bb1");
+        // hue 340° at S 65 %, L 64 % / 42 %
+        assert_eq!(new_rule_color(0, true), "#df688f");
+        assert_eq!(new_rule_color(0, false), "#b12554");
         assert_ne!(new_rule_color(0, true), new_rule_color(1, true));
         let first = new_rule_rgb(0, true);
         assert!(
-            (first & 255) > (first >> 16 & 255),
-            "blue dominates the first rule"
+            (first >> 16 & 255) > (first & 255),
+            "not the blue that files have"
         );
         let light = new_rule_rgb(0, false);
         let sum = |c: u32| (c >> 16 & 255) + (c >> 8 & 255) + (c & 255);

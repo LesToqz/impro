@@ -6144,7 +6144,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "c4417532d06ba866",
      "mode": "build",
      "name": "q:strict:0:alpha",
      "options": {
@@ -6157,7 +6157,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "c4417532d06ba866",
      "mode": "build",
      "name": "q:strict:1:ALPHA",
      "options": {
@@ -6170,7 +6170,7 @@
      }
     },
     {
-     "digest": "9dba9f20c0726498",
+     "digest": "96919c590c173b3d",
      "mode": "build",
      "name": "q:strict:2:alpha beta",
      "options": {
@@ -6183,7 +6183,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "bdb296e6a7a2cf0f",
      "mode": "build",
      "name": "q:strict:3:alpha OR beta",
      "options": {
@@ -6196,7 +6196,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "c4417532d06ba866",
      "mode": "build",
      "name": "q:strict:4:alpha OR",
      "options": {
@@ -6209,7 +6209,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "c4417532d06ba866",
      "mode": "build",
      "name": "q:strict:5:OR alpha",
      "options": {
@@ -6235,7 +6235,7 @@
      }
     },
     {
-     "digest": "50f490e43293ec03",
+     "digest": "7145585e44ea3a10",
      "mode": "build",
      "name": "q:strict:7:alpha  OR  beta gamma OR delta",
      "options": {
@@ -6300,7 +6300,7 @@
      }
     },
     {
-     "digest": "fab66ec95b79d66e",
+     "digest": "87bccdeb40a363da",
      "mode": "build",
      "name": "q:strict:12:alpha -beta",
      "options": {
@@ -6352,7 +6352,7 @@
      }
     },
     {
-     "digest": "2db5b674272715d3",
+     "digest": "c4417532d06ba866",
      "mode": "build",
      "name": "q:strict:21:/al.ha/",
      "options": {
@@ -6378,7 +6378,7 @@
      }
     },
     {
-     "digest": "36b35249cd50d49b",
+     "digest": "57283daf8e43c983",
      "mode": "build",
      "name": "q:strict:27:/a/b/",
      "options": {
@@ -6391,7 +6391,7 @@
      }
     },
     {
-     "digest": "76493451e4a4aa90",
+     "digest": "5086aa20f594f323",
      "mode": "build",
      "name": "q:strict:30:PATH:Sub",
      "options": {
@@ -6521,7 +6521,7 @@
      }
     },
     {
-     "digest": "36d0759bcb6a12ee",
+     "digest": "c1246b0e707e2c33",
      "mode": "build",
      "name": "q:strict:60:path:sub OR file:alpha",
      "options": {
@@ -6534,7 +6534,7 @@
      }
     },
     {
-     "digest": "36b35249cd50d49b",
+     "digest": "7ab9b3e55e7cd264",
      "mode": "build",
      "name": "q:strict:63:sub/",
      "options": {
@@ -6547,7 +6547,7 @@
      }
     },
     {
-     "digest": "354f5b959785de0b",
+     "digest": "80f74f874464fe1a",
      "mode": "build",
      "name": "q:strict:66:é",
      "options": {
@@ -6573,7 +6573,7 @@
      }
     },
     {
-     "digest": "94775190dd7f0a70",
+     "digest": "6979c3b7bdafa236",
      "mode": "build",
      "name": "q:strict:72:[[alpha]]",
      "options": {
@@ -6586,7 +6586,7 @@
      }
     },
     {
-     "digest": "82e64e78b411a2ba",
+     "digest": "738119e9405abcf5",
      "mode": "build",
      "name": "q:strict:75:-path:sub -file:alpha",
      "options": {

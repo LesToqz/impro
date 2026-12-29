@@ -33,7 +33,14 @@ pub const DEFAULT_HOTKEYS: [(&str, &str); 35] = [
         "Ctrl+Alt+Up / Ctrl+Alt+Down",
     ),
     ("Copy in terminal", "Ctrl+Shift+C"),
-    ("Paste in terminal", "Ctrl+Shift+V"),
+    (
+        "Paste in terminal",
+        if cfg!(windows) {
+            "Ctrl+V"
+        } else {
+            "Ctrl+Shift+V"
+        },
+    ),
     ("Zoom terminal in", "Ctrl+Shift+Plus"),
     ("Zoom terminal out", "Ctrl+Shift+Minus"),
     ("Reset terminal zoom", "Ctrl+Shift+0"),

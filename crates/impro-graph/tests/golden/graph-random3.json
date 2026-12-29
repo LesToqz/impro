@@ -5410,7 +5410,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:0:alpha",
      "options": {
@@ -5423,7 +5423,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:1:ALPHA",
      "options": {
@@ -5436,7 +5436,7 @@
      }
     },
     {
-     "digest": "ee084da2372cfd13",
+     "digest": "c356ae1be5e31c6a",
      "mode": "build",
      "name": "q:strict:2:alpha beta",
      "options": {
@@ -5449,7 +5449,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "c2e4124bbf058588",
      "mode": "build",
      "name": "q:strict:3:alpha OR beta",
      "options": {
@@ -5462,7 +5462,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:4:alpha OR",
      "options": {
@@ -5475,7 +5475,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:5:OR alpha",
      "options": {
@@ -5501,7 +5501,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:7:alpha  OR  beta gamma OR delta",
      "options": {
@@ -5566,7 +5566,7 @@
      }
     },
     {
-     "digest": "6025abf788663a9b",
+     "digest": "a5c3efdd1ec63b22",
      "mode": "build",
      "name": "q:strict:12:alpha -beta",
      "options": {
@@ -5618,7 +5618,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:21:/al.ha/",
      "options": {
@@ -5644,7 +5644,7 @@
      }
     },
     {
-     "digest": "50e79007f859ba78",
+     "digest": "53f9497ac616f65f",
      "mode": "build",
      "name": "q:strict:27:/a/b/",
      "options": {
@@ -5657,7 +5657,7 @@
      }
     },
     {
-     "digest": "9709c554b9599d4e",
+     "digest": "7184cf00cf01c942",
      "mode": "build",
      "name": "q:strict:30:PATH:Sub",
      "options": {
@@ -5787,7 +5787,7 @@
      }
     },
     {
-     "digest": "842a673e034df9ef",
+     "digest": "3e5ac23f2179cd49",
      "mode": "build",
      "name": "q:strict:60:path:sub OR file:alpha",
      "options": {
@@ -5800,7 +5800,7 @@
      }
     },
     {
-     "digest": "9709c554b9599d4e",
+     "digest": "7184cf00cf01c942",
      "mode": "build",
      "name": "q:strict:63:sub/",
      "options": {
@@ -5813,7 +5813,7 @@
      }
     },
     {
-     "digest": "604e85d44cd21271",
+     "digest": "7829f38433086b47",
      "mode": "build",
      "name": "q:strict:66:é",
      "options": {
@@ -5839,7 +5839,7 @@
      }
     },
     {
-     "digest": "ee084da2372cfd13",
+     "digest": "c356ae1be5e31c6a",
      "mode": "build",
      "name": "q:strict:72:[[alpha]]",
      "options": {
@@ -7503,7 +7503,7 @@
     },
     {
      "depth": 1,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:1:11",
@@ -7537,7 +7537,7 @@
     },
     {
      "depth": 1,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:1:01",
@@ -7571,7 +7571,7 @@
     },
     {
      "depth": 2,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:2:11",
@@ -7605,7 +7605,7 @@
     },
     {
      "depth": 2,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:2:01",
@@ -7639,7 +7639,7 @@
     },
     {
      "depth": 6,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": true,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:6:11",
@@ -7673,7 +7673,7 @@
     },
     {
      "depth": 6,
-     "digest": "d22fb0116e3b20e2",
+     "digest": "c96a628d17ed337c",
      "incoming": false,
      "mode": "local",
      "name": "loc:strict:Sub/Gamma Ray.md:6:01",

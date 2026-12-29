@@ -1117,7 +1117,7 @@ impl Painter {
             return;
         }
         let drop = scene.drop[i] as f64;
-        let text = scene.graph.nodes[i].label();
+        let text = scene.graph.nodes[i].title();
         let renders = self.labels.renders_this_frame;
         let Some((surface, px, width, height)) =
             self.labels.get(text, on_screen * dev, font, !self.motion)

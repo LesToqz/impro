@@ -434,6 +434,8 @@ struct AddInner {
     kinds: RefCell<Vec<String>>,
     limit: Cell<usize>,
     callback: RefCell<Option<Choose>>,
+    /// What had the keyboard when the menu opened.
+    back: glib::WeakRef<gtk::Widget>,
 }
 #[derive(Clone)]
 pub struct AddButton(Rc<AddInner>);
@@ -441,6 +443,8 @@ impl AddButton {
     pub fn new(limit: usize) -> Self {
         let icon = IconButton::new("list-add-symbolic", "+", "New pane");
         icon.button.style_context().add_class("impro-terminal-add");
+        // A click leaves the keyboard where it is, and closing the menu brings it back there.
+        icon.button.set_focus_on_click(false);
         icon.button.set_halign(gtk::Align::End);
         icon.button.set_valign(gtk::Align::Start);
         let popover = impro_ui::widgets::popover(&icon.button);
@@ -457,6 +461,7 @@ impl AddButton {
             kinds: RefCell::new(Vec::new()),
             limit: Cell::new(limit),
             callback: RefCell::new(None),
+            back: glib::WeakRef::new(),
         }));
         let weak = Rc::downgrade(&obj.0);
         obj.0.icon.button.connect_clicked(move |_| {
@@ -547,6 +552,10 @@ impl AddButton {
         if self.0.kinds.borrow().is_empty() {
             return;
         }
+        let window = self.widget().toplevel();
+        let window = window.and_then(|top| top.downcast::<gtk::Window>().ok());
+        let focus = window.and_then(|window| window.focused_widget());
+        self.0.back.set(focus.as_ref());
         unsafe {
             gtk::ffi::gtk_popover_set_transitions_enabled(
                 self.0.popover.to_glib_none().0,
@@ -584,7 +593,10 @@ impl AddButton {
             .unwrap_or(0);
         if key == Escape {
             self.0.popover.popdown();
-            self.widget().grab_focus();
+            match self.0.back.upgrade().filter(|w| w.is_mapped()) {
+                Some(widget) => widget.grab_focus(),
+                None => self.widget().grab_focus(),
+            }
         } else if key == Return || key == KP_Enter || key == space {
             let k = self.0.kinds.borrow().get(index as usize).cloned();
             if let Some(k) = k {

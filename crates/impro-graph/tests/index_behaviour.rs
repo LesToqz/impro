@@ -155,20 +155,22 @@ fn query_and_colour_rules() {
         "an empty rule matches everything in data mode"
     );
 
-    // strict mode: every file and tag is tested, missing targets stay
-    let g = idx.build_graph(&GraphOptions {
-        query: "file:alpha".into(),
-        existing_only: false,
-        strict_filters: true,
-        groups: vec!["tag:planet".into(), String::new(), "path:folder".into()],
-        ..GraphOptions::default()
-    });
+    // strict mode: every file, tag and missing target is tested
+    let strict = |query: &str| {
+        idx.build_graph(&GraphOptions {
+            query: query.into(),
+            existing_only: false,
+            strict_filters: true,
+            groups: vec!["tag:planet".into(), String::new(), "path:folder".into()],
+            ..GraphOptions::default()
+        })
+    };
+    let g = strict("file:alpha OR missing");
+    assert!(ids(&g).contains("?Missing"));
+    let g = strict("file:alpha");
     assert_eq!(
         ids(&g),
-        ["?Missing", "folder/Alpha.md"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
+        ["folder/Alpha.md"].iter().map(|s| s.to_string()).collect()
     );
     assert_eq!(
         g.nodes[g.index_of("folder/Alpha.md").unwrap()].group,

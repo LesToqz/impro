@@ -21,6 +21,8 @@ pub(crate) struct Listing {
     pub edited: Vec<String>,
 }
 
+/// Size of the times next to the names of the notes, relative to these.
+const TIME_SCALE: f64 = 0.82;
 /// Main-thread time spent merging notes rows per step.
 const APPLY_BUDGET: Duration = Duration::from_millis(3);
 /// Height of the line between the tree and the notes (`paned > separator` in the app's style).
@@ -195,7 +197,7 @@ impl ExplorerPanel {
         let edited_cell = gtk::CellRendererText::new();
         edited_cell.set_xalign(1.0);
         edited_cell.set_xpad(8);
-        edited_cell.set_scale(0.82);
+        edited_cell.set_scale(TIME_SCALE);
         util::pack_end(&column, &edited_cell, false);
         let weak = self.downgrade();
         util::data_func(&column, &edited_cell, move |cell, model, iter| {
@@ -754,6 +756,7 @@ impl ExplorerPanel {
                 edited.retain(|path, _| current.contains(path));
             }
         }
+        self.fit_note_times();
         let count = listing.notes.len();
         w.notes.count.set_text(&count.to_string());
         w.notes
@@ -773,6 +776,31 @@ impl ExplorerPanel {
             self.set_notes_visible(imp.notes_enabled.get() && listing.exists);
         }
         self.watch_notes(&listing.watch);
+    }
+
+    /// Room for the longest of the times. The rows have a fixed height, so GTK measures only the
+    /// first ones, and a longer time further down would be cut off.
+    pub(super) fn fit_note_times(&self) {
+        let notes = &self.w().notes;
+        let layout = notes.tree.create_pango_layout(None);
+        let attributes = pango::AttrList::new();
+        let size = self.imp().font_size.get() * f64::from(pango::SCALE);
+        attributes.insert(pango::AttrSize::new(size as i32));
+        attributes.insert(pango::AttrFloat::new_scale(TIME_SCALE));
+        layout.set_attributes(Some(&attributes));
+        let edited = self.imp().notes_edited.borrow();
+        let texts: HashSet<&String> = edited.values().collect();
+        let widest = texts.into_iter().map(|text| {
+            layout.set_text(text);
+            layout.pixel_size().0
+        });
+        let width = widest.max().unwrap_or(0) + 2 * notes.edited_cell.padding().0;
+        if notes.edited_cell.fixed_size().0 != width {
+            notes.edited_cell.set_fixed_size(width, -1);
+            if let Some(column) = notes.tree.column(0) {
+                column.queue_resize();
+            }
+        }
     }
 
     fn watch_notes(&self, paths: &[PathBuf]) {

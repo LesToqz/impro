@@ -43,8 +43,8 @@ numbers and wrong types use defaults, finite numbers clamp to bounds. Only hop
 counts are rounded to integers; other persisted numbers remain continuous.
 Slider steps affect interaction, not saved-value quantization. Up to twelve
 ordered colour rules are accepted. New rules use hex colours, stepping around
-the hue wheel by 137.5 degrees from a blue starting hue (210 degrees), with
-65% saturation and 64% dark / 42% light luminance. Existing packed RGBA colours
+the hue wheel by 137.5 degrees from a rose starting hue (340 degrees), which no
+kind of node has in the themes, with 65% saturation and 64% dark / 42% light luminance. Existing packed RGBA colours
 remain accepted for saved preferences.
 
 ## Controls and accessibility
@@ -85,8 +85,7 @@ Notes use Markdown references and tags; source files contribute imports. Assets
 appear only when referenced and enabled. A missing reference is a synthetic
 node, and can be hidden. Search supports AND terms, OR clauses, negation,
 quoted text, regular expressions and path/file/tag/content fields. Strict UI
-filtering tests each file or tag; missing targets remain until their references
-are removed. A local focus always survives search. Disabling unlinked files
+filtering tests each file, tag and missing target. A local focus always survives search. Disabling unlinked files
 removes nodes with no surviving edges. The first nonempty matching colour rule
 colours a file; tags and missing targets retain their kind colours.
 

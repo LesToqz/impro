@@ -175,6 +175,29 @@ fn test_toggle_active_chain_and_one_step_undo() {
 }
 
 #[test]
+fn test_buttons_stay_below_the_pointer_between_two_clicks() {
+    run(|| {
+        let fx = Fx::new();
+        fx.select("selected");
+        let place = || {
+            let at = fx.toolbar().popover().pointing_to().expect("a place");
+            (at.x(), at.width())
+        };
+        let first = place();
+        let buttons = fx.toolbar().buttons();
+        for command in ["bold", "italic", "bold", "link"] {
+            buttons[command].clicked();
+            pump(200);
+            assert_eq!(fx.selected(), "selected");
+            assert_eq!(place(), first, "{command}");
+        }
+        // Another selection has its own place.
+        fx.select("words");
+        assert_ne!(place(), first);
+    });
+}
+
+#[test]
 fn test_other_inline_formats_link_copy_and_turn_into() {
     run(|| {
         let fx = Fx::new();

@@ -411,6 +411,38 @@ fn test_right_dock_gives_way_in_a_narrow_window_and_comes_back() {
     });
 }
 #[test]
+fn test_the_smallest_width_follows_what_is_open() {
+    run(|| {
+        let h = Harness::new();
+        h.open("a.txt", "text\n");
+        let native = h.w.window.window().unwrap();
+        let monitor = h.w.window.display().monitor_at_window(&native).unwrap();
+        // The window can always have half the screen.
+        let most = (monitor.workarea().width() / 2 - 24).max(640);
+        let least = || h.w.window.size_request().0;
+        let editor = || h.w.dock_bottom.preferred_width().0;
+        let check = |needed: i32| {
+            poll(|| least() >= needed.min(most) && least() <= most);
+            h.w.window.resize(100, 100);
+            poll(|| h.w.window.allocated_width() == least());
+            frame(&h.w.window);
+            if needed <= most {
+                assert!(h.w.dock_bottom.allocated_width() >= editor());
+            }
+        };
+        let alone = h.w.sidebar.position() + editor();
+        check(alone.max(640));
+        let before = least();
+        h.w.window.resize(1500, 760);
+        poll(|| h.w.window.size().0 == 1500);
+        h.w.toggle_terminal_right();
+        poll(|| h.w.layout_ready());
+        check(alone + 200);
+        h.w.toggle_terminal_right();
+        poll(|| least() == before);
+    });
+}
+#[test]
 fn test_both_collapsed_then_restored() {
     run(|| {
         let h = Harness::new();

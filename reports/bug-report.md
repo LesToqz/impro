@@ -11,8 +11,8 @@ graph, Git pages, settings, themes and updates.
 - **Impro never crashed.** It also closed cleanly and left no program behind.
 - I found **74 problems: 14 serious, 20 medium and 40 small.**
 - **All 14 serious bugs are fixed in Impro 1.0.0**, and number 18 with them. 1.0.0-rc3 still has them.
-- **The other 19 medium bugs are fixed after 1.0.0.** The next version will have these fixes; 1.0.0 still
-  has the bugs.
+- **The other 19 medium bugs and all small ones are fixed after 1.0.0.** The next version will have these
+  fixes; 1.0.0 still has the bugs.
 - Numbers 1 to 6 were the worst: they can delete or damage what people write.
 - Number 73 is serious too. It was found late, like number 74, so both come after the small ones.
 
@@ -53,7 +53,7 @@ Line numbers belong to the code of 24 December 2026, with these fixes in it.
 ![Four selected lines, and the same place after pressing Tab: the lines are gone](bug-report/tab-deletes-lines.png)
 
 **Cause:** the Tab command first deletes the selection and then types the spaces
-([panel.rs:1866](../crates/impro-editor/src/panel.rs#L1866)).
+([panel.rs:1998](../crates/impro-editor/src/panel.rs#L1998)).
 
 **Fix idea:** if more than one line is selected, indent each line instead.
 
@@ -72,7 +72,7 @@ with "Reload" and "Keep mine".
 ![The question has only Overwrite and Cancel](bug-report/changed-on-disk.png)
 
 **Cause:** the editor only compares the file when you save. The question is in
-[panel.rs:435](../crates/impro-editor/src/panel.rs#L435).
+[panel.rs:509](../crates/impro-editor/src/panel.rs#L509).
 
 ### 3. The same file opens twice (fixed)
 
@@ -130,7 +130,7 @@ heading is normal text where you paste it.
 | `"""` | four quotes |
 
 **Cause:** every quote and opening bracket gets a partner, always
-([panel.rs:1780](../crates/impro-editor/src/panel.rs#L1780)).
+([panel.rs:1912](../crates/impro-editor/src/panel.rs#L1912)).
 
 **Fix idea:** no partner for `'` after a letter, and none if a letter follows. Backspace between a new
 pair should remove both.
@@ -149,8 +149,8 @@ mouse.
 
 **Cause:** the palette is built early. The invisible layer that catches clicks outside the palette is
 added later, so it lies on top of the palette
-([overlay.rs:195](../crates/impro-chrome/src/overlay.rs#L195) and
-[overlay.rs:254](../crates/impro-chrome/src/overlay.rs#L254)).
+([overlay.rs:197](../crates/impro-chrome/src/overlay.rs#L197) and
+[overlay.rs:256](../crates/impro-chrome/src/overlay.rs#L256)).
 
 **Fix idea:** move the palette to the top each time it opens.
 
@@ -160,7 +160,7 @@ added later, so it lies on top of the palette
 
 **What happens:** nothing, until you click into the text.
 
-**Cause:** opening Find gives it the keyboard ([panel.rs:1638](../crates/impro-editor/src/panel.rs#L1638)).
+**Cause:** opening Find gives it the keyboard ([find.rs:101](../crates/impro-editor/src/find.rs#L101)).
 Nothing gives the keyboard back to the text when Find closes.
 
 ### 9. Changing the theme or accent breaks the code font (fixed)
@@ -172,7 +172,7 @@ right. The old ones stay wrong until you open them again or restart Impro.
 
 ![Code in a normal text font after a theme change](bug-report/theme-breaks-code-font.png)
 
-**Cause:** open tabs get an empty font name ([panel.rs:1581](../crates/impro-editor/src/panel.rs#L1581)).
+**Cause:** open tabs get an empty font name ([panel.rs:1754](../crates/impro-editor/src/panel.rs#L1754)).
 The setting itself is checked for "empty" one line earlier, but the unchecked name goes to the tabs.
 
 ### 10. impro Light: some terminal text cannot be seen (fixed)
@@ -215,7 +215,7 @@ I opened the Impro project itself in Impro.
 
 **Cause:** the ignored folders do not include `target`, `dist` or `build`
 ([walk.rs:10](../crates/impro-core/src/walk.rs#L10)), and `.gitignore` is not used. The limit is
-in [commands.rs:553](../crates/impro/src/commands.rs#L553).
+in [commands.rs:548](../crates/impro/src/commands.rs#L548).
 
 **Fix idea:** follow `.gitignore`. Say "searching..." while it works, and say so when a list is cut.
 
@@ -231,7 +231,7 @@ you. What you type is lost, and Ctrl+End stops at the part that is loaded. The p
 times for other file sizes.
 
 **Cause:** the file goes into the editor in small pieces, for 2 milliseconds at a time, and is locked
-until the end ([tab.rs:404](../crates/impro-editor/src/tab.rs#L404)).
+until the end ([tab.rs:405](../crates/impro-editor/src/tab.rs#L405)).
 
 **Fix idea:** load faster, and show "Loading..." until it is ready.
 
@@ -287,7 +287,7 @@ file, the view does not move there, so you do not see what was undone
 **19. Ctrl+/ does nothing in most languages (fixed).** It works only in Python, shell, TOML, YAML and `.conf`
 files. In JavaScript nothing happens, and there is no message.
 Now it works in nearly every language, and in other files a message says why nothing happens.
-([panel.rs:1845](../crates/impro-editor/src/panel.rs#L1845))
+([panel.rs:1977](../crates/impro-editor/src/panel.rs#L1977))
 
 **20. The sidebar covers your work in a half-screen window (fixed).** It happens when something is docked on the
 right. The left part of the editor, start page and terminal is hidden.
@@ -321,7 +321,7 @@ makes inline code there now.
 **27. Markdown files in the project cannot be edited in the preview (fixed).** Nothing tells you to switch to the
 code view first. The manual says the opposite ("type directly into the document"). In the graph, a click
 on a missing file quietly makes an empty file in the project folder and opens it as a blank page like
-this. ([tab.rs:1023](../crates/impro-editor/src/tab.rs#L1023), [views.rs:256](../crates/impro/src/views.rs#L256))
+this. ([tab.rs:1045](../crates/impro-editor/src/tab.rs#L1045), [views.rs:256](../crates/impro/src/views.rs#L256))
 Now you can type into the preview of every Markdown file, and the graph asks before it makes a file.
 
 **28. `[[Links]]` often do nothing (fixed).** They work only for files in the main folder, the same folder or the
@@ -335,7 +335,7 @@ Now Ctrl+Shift+G opens the graph, and Ctrl+Alt+G still does where it is free.
 **30. After the start the terminal has the keyboard, even if you opened a file (fixed).** Start Impro with a file
 and type: your words go to PowerShell, not into the file (10 of 10 starts). On the start page Ctrl+P types
 `^P` into the terminal, although the page advertises this key for the Quick Switcher. Every new terminal
-takes the keyboard, also the first one. ([panel.rs:876](../crates/impro-terminal/src/panel.rs#L876))
+takes the keyboard, also the first one. ([panel.rs:897](../crates/impro-terminal/src/panel.rs#L897))
 
 **31. Two graph menu entries do not do what they say (fixed).** "Open in right pane" and "Open another tab" both
 open a normal tab. ([views.rs:136](../crates/impro/src/views.rs#L136) ignores which one you chose)
@@ -353,7 +353,7 @@ did not save is not kept, and a terminal starts empty.
 open and you rename `src`. Impro only says "Permission denied". The reason: Impro watches the folder of the
 open file for changes, and Windows does not rename a folder above a watched one. An unfolded folder deeper
 inside is watched too, so it probably does the same. Fix idea: stop watching for the moment of the rename.
-([gitdeco.rs:264](../crates/impro-explorer/src/explorer/gitdeco.rs#L264),
+([gitdeco.rs:277](../crates/impro-explorer/src/explorer/gitdeco.rs#L277),
 [watch.rs:147](../crates/impro-explorer/src/explorer/watch.rs#L147))
 
 ---
@@ -362,45 +362,45 @@ inside is watched too, so it probably does the same. Fix idea: stop watching for
 
 | # | Part | Problem |
 | --- | --- | --- |
-| 33 | Menus | Menus say `Shift+Ctrl+P`, the start page and palette say `Ctrl+Shift+P`. |
-| 34 | Window | Right-click on the title bar shows no system menu. [windows.md:94](../docs/windows.md#L94) says it does. Alt+Space works. |
-| 35 | Window | The tip "Check for updates" covers the close button of the open update box. |
-| 36 | Window | The window can get so small (about 550 × 420) that the editor is cut off and buttons overlap. |
-| 37 | Window | Starting Impro with a file always opens a new window, even if Impro is already open. |
-| 38 | Window | The question when you quit does not name the unsaved files. It also does not warn about programs that still run in the terminals. |
-| 39 | Window | The first "Open Folder" window needs about 2 seconds, longer on a busy PC, without any sign. |
-| 40 | Messages | Long paths break right after `C:`. Some messages start with "cannot", others with "Cannot". |
-| 41 | Explorer | The selected file loses its Git colour. |
-| 42 | Explorer | In the menu of the empty area "Delete" cannot be used but is bright red. "Rename" is grey, as it should be. |
-| 43 | Explorer | Right-click does nothing in a thin strip under the file list ([mod.rs:430](../crates/impro-explorer/src/explorer/mod.rs#L430)). |
-| 44 | Explorer | Delete a file that is open, then close its tab: Impro asks "Save changes?". Enter brings the deleted file back. |
-| 45 | Search | "1 file name results" should be "1 file name result". |
-| 46 | Find | No number of hits, other hits are not marked, and no sign when nothing is found. Shift+Enter and F3 do nothing. |
-| 47 | Tabs | No right-click menu. The wheel does nothing. The small arrows change the file instead of moving the tabs. |
-| 48 | Editor | Zoom changes the text but not the line numbers. |
-| 49 | Editor | Switching a Markdown file between preview and code loses your place. |
-| 50 | Notes | The time in the notes list is cut off ("1 min agc"). |
-| 51 | Notes | The Table button puts the cursor in the last cell, not in the first. |
-| 52 | Notes | You cannot leave a table at the end of a note by clicking below it. The Down key works. |
-| 53 | Notes | The Link button in a table removes the space before it. |
-| 54 | Notes | The Table and Link icons are hard to recognise. |
-| 55 | Notes | The small toolbar above selected text jumps to the side after a click. |
-| 56 | Terminal | Double-click does not select a word. |
-| 57 | Terminal | Selected text has the same blue in every theme. |
-| 58 | Terminal | Ctrl+V pastes only in PowerShell. `cmd` shows `^V`, Node does nothing. |
-| 59 | Terminal | Ctrl+Shift+0 (normal text size) never works. Making it bigger and smaller works. |
-| 60 | Terminal | Open the `+` menu and press Esc: the keyboard stays on the `+` button, and what you type is lost. |
-| 61 | Terminal | A turn of the wheel is always 3 lines, however fast you turn. From the code, touchpads probably scroll too fast ([widget.rs:1374](../crates/impro-vte/src/windows/widget.rs#L1374)); I could not try one. |
-| 62 | Terminal | After you close one pane, the others have different sizes. |
-| 63 | Graph | Names have no file ending, so there are three "config", two "main" and two "app". |
-| 64 | Graph | The first colour rule gets nearly the same blue as the normal colour. |
-| 65 | Graph | The filter keeps "missing" files that do not match. |
-| 66 | Git pages | "Show next 20 lines" at the end of a file shows nothing. |
-| 67 | Git pages | New files say "mode 000000 → 100644" instead of "new file". |
-| 68 | Git pages | Next to several terminals the Git graph is very narrow, and its buttons cover it. |
-| 69 | Settings | Half of the theme list is empty space, and 7 of the 14 themes are hidden above a small arrow. |
-| 70 | Settings | Windows texts name Linux things: "login shell" ([pages.rs:853](../crates/impro-settings-ui/src/pages.rs#L853)), VTE and WebKitGTK ([pages.rs:19](../crates/impro-settings-ui/src/pages.rs#L19)). |
-| 71 | Settings | Only "Indent width" has no reset arrow. |
+| 33 | Menus | Menus say `Shift+Ctrl+P`, the start page and palette say `Ctrl+Shift+P`. **(fixed)** |
+| 34 | Window | Right-click on the title bar shows no system menu. [windows.md:94](../docs/windows.md#L94) says it does. Alt+Space works. **(fixed)** |
+| 35 | Window | The tip "Check for updates" covers the close button of the open update box. **(fixed)** |
+| 36 | Window | The window can get so small (about 550 × 420) that the editor is cut off and buttons overlap. **(fixed)** |
+| 37 | Window | Starting Impro with a file always opens a new window, even if Impro is already open. **(fixed)** A start with a folder still gets its own window. |
+| 38 | Window | The question when you quit does not name the unsaved files. It also does not warn about programs that still run in the terminals. **(fixed)** |
+| 39 | Window | The first "Open Folder" window needs about 2 seconds, longer on a busy PC, without any sign. **(fixed)** It still takes this time, but a notice says that it is coming. |
+| 40 | Messages | Long paths break right after `C:`. Some messages start with "cannot", others with "Cannot". **(fixed)** |
+| 41 | Explorer | The selected file loses its Git colour. **(fixed)** |
+| 42 | Explorer | In the menu of the empty area "Delete" cannot be used but is bright red. "Rename" is grey, as it should be. **(fixed)** |
+| 43 | Explorer | Right-click does nothing in a thin strip under the file list ([mod.rs:430](../crates/impro-explorer/src/explorer/mod.rs#L430)). **(fixed)** |
+| 44 | Explorer | Delete a file that is open, then close its tab: Impro asks "Save changes?". Enter brings the deleted file back. **(fixed)** |
+| 45 | Search | "1 file name results" should be "1 file name result". **(fixed)** |
+| 46 | Find | No number of hits, other hits are not marked, and no sign when nothing is found. Shift+Enter and F3 do nothing. **(fixed)** |
+| 47 | Tabs | No right-click menu. The wheel does nothing. The small arrows change the file instead of moving the tabs. **(fixed)** |
+| 48 | Editor | Zoom changes the text but not the line numbers. **(fixed)** |
+| 49 | Editor | Switching a Markdown file between preview and code loses your place. **(fixed)** |
+| 50 | Notes | The time in the notes list is cut off ("1 min agc"). **(fixed)** |
+| 51 | Notes | The Table button puts the cursor in the last cell, not in the first. **(fixed)** |
+| 52 | Notes | You cannot leave a table at the end of a note by clicking below it. The Down key works. **(fixed)** |
+| 53 | Notes | The Link button in a table removes the space before it. **(fixed)** |
+| 54 | Notes | The Table and Link icons are hard to recognise. **(fixed)** |
+| 55 | Notes | The small toolbar above selected text jumps to the side after a click. **(fixed)** |
+| 56 | Terminal | Double-click does not select a word. **(fixed)** |
+| 57 | Terminal | Selected text has the same blue in every theme. **(fixed)** |
+| 58 | Terminal | Ctrl+V pastes only in PowerShell. `cmd` shows `^V`, Node does nothing. **(fixed)** Now it pastes in all of them. Full-screen programs such as editors keep the key. |
+| 59 | Terminal | Ctrl+Shift+0 (normal text size) never works. Making it bigger and smaller works. **(fixed)** |
+| 60 | Terminal | Open the `+` menu and press Esc: the keyboard stays on the `+` button, and what you type is lost. **(fixed)** |
+| 61 | Terminal | A turn of the wheel is always 3 lines, however fast you turn. From the code, touchpads probably scroll too fast ([widget.rs:1388](../crates/impro-vte/src/windows/widget.rs#L1388)); I could not try one. **(fixed)** Now a fast turn goes further. The touchpad is still not tried. |
+| 62 | Terminal | After you close one pane, the others have different sizes. **(fixed)** |
+| 63 | Graph | Names have no file ending, so there are three "config", two "main" and two "app". **(fixed)** |
+| 64 | Graph | The first colour rule gets nearly the same blue as the normal colour. **(fixed)** |
+| 65 | Graph | The filter keeps "missing" files that do not match. **(fixed)** |
+| 66 | Git pages | "Show next 20 lines" at the end of a file shows nothing. **(fixed)** |
+| 67 | Git pages | New files say "mode 000000 → 100644" instead of "new file". **(fixed)** |
+| 68 | Git pages | Next to several terminals the Git graph is very narrow, and its buttons cover it. **(fixed)** Now it gets the room of two terminals, and the buttons stand above it. |
+| 69 | Settings | Half of the theme list is empty space, and 7 of the 14 themes are hidden above a small arrow. **(fixed)** |
+| 70 | Settings | Windows texts name Linux things: "login shell" ([pages.rs:904](../crates/impro-settings-ui/src/pages.rs#L904)), VTE and WebKitGTK ([pages.rs:19](../crates/impro-settings-ui/src/pages.rs#L19)). **(fixed)** |
+| 71 | Settings | Only "Indent width" has no reset arrow. **(fixed)** |
 | 72 | Manual | It mentioned a "status language label" that is not shown, and a green accent for impro Dark, which is blue now **(fixed)**. |
 
 ## Seen once

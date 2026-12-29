@@ -413,6 +413,51 @@ fn test_down_from_the_last_block_creates_a_paragraph_after_the_table() {
 }
 
 #[test]
+fn test_a_click_below_a_table_at_the_end_leaves_it() {
+    run(|| {
+        let fx = Fx::open(&format!("top\n\n{TABLE}"));
+        let view = fx.focus(1, 1);
+        let widget = view.widget();
+        let height = widget.allocated_height();
+        let (_, bottom) = widget
+            .translate_coordinates(&fx.tab.view, 0, height)
+            .unwrap();
+        let window = TextViewExt::window(&fx.tab.view, gtk::TextWindowType::Text).unwrap();
+        let press = |y: i32| {
+            let kind = gdk::EventType::ButtonPress;
+            let event = button_event_at(kind, &window, 60.0, f64::from(y), 1);
+            let view = &fx.tab.view;
+            let handled = view.emit_by_name::<bool>("button-press-event", &[&event]);
+            pump(30);
+            handled
+        };
+        assert!(press(bottom + 20));
+        assert_eq!(fx.text(), format!("top\n\n{TABLE}\n"));
+        assert_eq!(fx.tab.cursor(), fx.buffer().char_count());
+        assert!(fx.tab.view.is_focus());
+    });
+}
+
+#[test]
+fn test_link_command_keeps_the_space_before_it() {
+    run(|| {
+        let fx = Fx::open(&format!("top\n\n{TABLE}\nend\n"));
+        let view = fx.focus(1, 0);
+        let editor = view.editor().unwrap().buffer().unwrap();
+        editor.place_cursor(&editor.end_iter());
+        fx.type_text(" see ");
+        assert_eq!(fx.at(&view), (1, 0), "a space at the end keeps the cell");
+        impro_ui::notes::apply_to_buffer("link", &fx.buffer()).unwrap();
+        fx.ready(true);
+        assert!(
+            fx.text().contains("| 1 see [link text](url) |"),
+            "{}",
+            fx.text()
+        );
+    });
+}
+
+#[test]
 fn test_main_caret_entering_from_above_or_below_lands_in_a_cell() {
     run(|| {
         let source = format!("top\n\n{TABLE}\nend\n");

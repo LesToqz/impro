@@ -15,6 +15,7 @@ use std::{
     ops::Deref,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    time::Duration,
 };
 
 /// Cloneable application-window owner; callbacks hold weak references to it.
@@ -70,6 +71,10 @@ pub struct WindowWidgets {
     /// Sizes the docks had last time, until they have them again; 0 for the usual one.
     pub(crate) dock_sizes: [Cell<i32>; 2],
     pub(crate) split: Cell<crate::docks::Split>,
+    /// The smallest size without docks, once the window is on a screen, and whether the smallest
+    /// width is about to be looked at again (see `keep_usable_size`).
+    pub(crate) least_size: Cell<Option<(i32, i32)>>,
+    pub(crate) least_width_pending: Cell<bool>,
     /// Whether to keep the workplace, and with its files (see `crate::session`). None in tests and
     /// tools.
     pub(crate) workplace: Cell<Option<bool>>,
@@ -270,6 +275,8 @@ impl MainWindow {
             startup_panes: RefCell::new(startup_panes),
             dock_sizes: dock_sizes.map(Cell::new),
             split: Cell::default(),
+            least_size: Cell::default(),
+            least_width_pending: Cell::default(),
             workplace: Cell::new(None),
             workplace_timer: RefCell::new(None),
             restoring: Cell::new(false),
@@ -337,7 +344,32 @@ impl MainWindow {
         });
         this.window
             .set_title(&crate::win::policy::window_title(&this.root()));
+        this.keep_usable_size();
         this
+    }
+    /// Below this size the editor is cut off and buttons lie over each other. The screen is known
+    /// once the window is on it.
+    fn keep_usable_size(&self) {
+        let weak = self.weak();
+        self.window.connect_map(move |window| {
+            let Some(this) = weak.upgrade().map(Self) else {
+                return;
+            };
+            if this.least_size.get().is_some() {
+                return;
+            }
+            let wanted = crate::win::policy::MIN_DEFAULT_SIZE;
+            let wanted = (impro_ui::scale::px(wanted.0), impro_ui::scale::px(wanted.1));
+            let least = crate::win::policy::smallest_size(wanted, this.work_area());
+            this.least_size.set(Some(least));
+            window.set_size_request(least.0, least.1);
+        });
+    }
+    /// The size of the screen that the window is on, without the taskbar.
+    pub(crate) fn work_area(&self) -> Option<(i32, i32)> {
+        let native = self.window.window()?;
+        let area = self.window.display().monitor_at_window(&native)?.workarea();
+        Some((area.width(), area.height()))
     }
 
     pub(crate) fn weak(&self) -> Weak<WindowWidgets> {
@@ -605,14 +637,8 @@ impl MainWindow {
         if !tab.view.is_editable() {
             return;
         }
-        match impro_ui::notes::apply_to_buffer(id, &tab.buffer) {
-            Ok(edit) if id == "table" && tab.markdown_mode() == Some("preview") => {
-                let offset = edit.start + edit.text.chars().count();
-                tab.buffer
-                    .place_cursor(&tab.buffer.iter_at_offset(offset as i32));
-            }
-            Err(error) => self.notify(&error.to_string(), "error"),
-            _ => {}
+        if let Err(error) = impro_ui::notes::apply_to_buffer(id, &tab.buffer) {
+            self.notify(&error.to_string(), "error");
         }
         if let Some(mark) = tab.buffer.get_insert() {
             tab.view.scroll_mark_onscreen(&mark);
@@ -756,6 +782,7 @@ impl MainWindow {
         let revision = self.root_revision.get() + 1;
         self.root_revision.set(revision);
         let path = path.to_path_buf();
+        let shown = crate::launch::display_path(&path, None, cfg!(windows));
         let weak = self.weak();
         self.worker(
             move || {
@@ -763,7 +790,7 @@ impl MainWindow {
                     if p.is_dir() {
                         Ok(p)
                     } else {
-                        Err(std::io::Error::other("not a directory"))
+                        Err(std::io::Error::other("It is not a folder."))
                     }
                 })
             },
@@ -774,7 +801,9 @@ impl MainWindow {
                     }
                     match result {
                         Ok(root) => then(&this, root),
-                        Err(error) => this.notify(&error.to_string(), "error"),
+                        Err(error) => {
+                            this.notify(&format!("Cannot open {shown}: {error}"), "error");
+                        }
                     }
                 }
             },
@@ -834,6 +863,53 @@ impl MainWindow {
             alive.borrow_mut().take();
         });
         dialog.show();
+        self.announce_picker(&dialog);
+    }
+    /// The first folder picker of the system takes seconds to appear. Say so, until it is there: then
+    /// it has the keyboard instead of this window.
+    fn announce_picker(&self, dialog: &gtk::FileChooserNative) {
+        const PATIENCE: Duration = Duration::from_millis(200);
+        let notice = Rc::new(RefCell::new(None::<impro_chrome::Notice>));
+        let arrived = Rc::new(Cell::new(false));
+        let gone = {
+            let (weak, notice, arrived) = (self.weak(), notice.clone(), arrived.clone());
+            move || {
+                arrived.set(true);
+                if let (Some(this), Some(notice)) =
+                    (weak.upgrade().map(Self), notice.borrow_mut().take())
+                {
+                    this.overlay.dismiss(&notice);
+                }
+            }
+        };
+        let handler = Rc::new(RefCell::new(None));
+        let (once, left) = (handler.clone(), gone.clone());
+        let id = self.window.connect_focus_out_event(move |window, _| {
+            left();
+            if let Some(id) = once.borrow_mut().take() {
+                window.disconnect(id);
+            }
+            glib::Propagation::Proceed
+        });
+        *handler.borrow_mut() = Some(id);
+        let weak = self.window.downgrade();
+        dialog.connect_response(move |_, _| {
+            gone();
+            if let (Some(window), Some(id)) = (weak.upgrade(), handler.borrow_mut().take()) {
+                window.disconnect(id);
+            }
+        });
+        let weak = self.weak();
+        glib::timeout_add_local_once(PATIENCE, move || {
+            if let Some(this) = weak.upgrade().map(Self) {
+                if !arrived.get() && !this.closed.get() {
+                    let shown = this
+                        .overlay
+                        .notify("Opening the folder picker\u{2026}", 0, "info");
+                    *notice.borrow_mut() = shown.ok();
+                }
+            }
+        });
     }
     pub fn request_quit(&self) {
         if self.quitting.replace(true) {
@@ -841,17 +917,71 @@ impl MainWindow {
         }
         let weak = self.weak();
         self.editor.request_quit(move |ok| {
-            if let Some(this) = weak.upgrade().map(Self) {
-                this.quitting.set(false);
-                if ok {
-                    this.remember_workplace();
-                    impro_settings_ui::flush();
-                    unsafe {
-                        this.window.destroy();
-                    }
-                }
+            let Some(this) = weak.upgrade().map(Self) else {
+                return;
+            };
+            let running = if ok {
+                this.running_programs()
+            } else {
+                Vec::new()
+            };
+            if running.is_empty() {
+                this.finish_quit(ok);
+            } else {
+                this.ask_about_programs(&running);
             }
         });
+    }
+    fn finish_quit(&self, ok: bool) {
+        self.quitting.set(false);
+        if ok {
+            self.remember_workplace();
+            impro_settings_ui::flush();
+            unsafe {
+                self.window.destroy();
+            }
+        }
+    }
+    /// The names of the programs that run in the terminals' shells, each once.
+    pub fn running_programs(&self) -> Vec<String> {
+        let panes = self.panels().into_iter().flat_map(|panel| panel.panes());
+        let mut names: Vec<String> = panes
+            .filter_map(|pane| pane.pid())
+            .flat_map(|pid| impro_core::process::child_programs(pid as u32))
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+    /// Closing the window ends what runs in its terminals, a server or a build for example.
+    fn ask_about_programs(&self, running: &[String]) {
+        let (verb, end) = if running.len() == 1 {
+            ("is", "It ends")
+        } else {
+            ("are", "They end")
+        };
+        let dialog = gtk::MessageDialog::new(
+            Some(&self.window),
+            gtk::DialogFlags::MODAL,
+            gtk::MessageType::Warning,
+            gtk::ButtonsType::None,
+            &format!("{} {verb} still running in a terminal.", running.join(", ")),
+        );
+        impro_chrome::frame_dialog(&dialog, "Quit");
+        dialog.set_secondary_text(Some(&format!("{end} when impro closes.")));
+        dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+        dialog.add_button("Quit", gtk::ResponseType::Ok);
+        dialog.set_default_response(gtk::ResponseType::Cancel);
+        let weak = self.weak();
+        dialog.connect_response(move |dialog, response| {
+            unsafe {
+                dialog.destroy();
+            }
+            if let Some(this) = weak.upgrade().map(Self) {
+                this.finish_quit(response == gtk::ResponseType::Ok);
+            }
+        });
+        dialog.show();
     }
     pub fn shutdown(&self) {
         if self.closed.replace(true) {

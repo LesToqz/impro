@@ -45,10 +45,12 @@
 mod comments;
 mod disk;
 mod file;
+mod find;
 pub mod gutter;
 pub mod highlight;
 mod history;
 mod panel;
+mod strip;
 mod tab;
 pub use comments::toggle_comments;
 pub use file::{

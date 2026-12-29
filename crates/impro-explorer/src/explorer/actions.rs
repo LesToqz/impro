@@ -389,7 +389,7 @@ impl ExplorerPanel {
             let label = gtk::Label::new(Some(&format!("In {place}")));
             label.set_xalign(0.0);
             label.set_ellipsize(pango::EllipsizeMode::Start);
-            label.set_tooltip_text(Some(&place));
+            label.set_tooltip_text(Some(&impro_core::text::wrappable(&place)));
             label.style_context().add_class("impro-dialog-place");
             content.add(&label);
         }
@@ -419,7 +419,8 @@ impl ExplorerPanel {
                         Ok(()) => close_dialog(&panel_weak, &dialog),
                         Err(error) => {
                             if let Some(label) = label_weak.upgrade() {
-                                label.set_text(&friendly_error(&error.to_string(), &submitted));
+                                let text = friendly_error(&error.to_string(), &submitted);
+                                label.set_text(&impro_core::text::wrappable(&text));
                                 label.set_visible(true);
                             }
                             dialog.set_response_sensitive(gtk::ResponseType::Ok, true);
@@ -558,7 +559,7 @@ impl ExplorerPanel {
             gtk::DialogFlags::MODAL,
             gtk::MessageType::Error,
             gtk::ButtonsType::Close,
-            message,
+            &impro_core::text::wrappable(message),
         );
         impro_chrome::frame_dialog(&dialog, "Error");
         *self.imp().dialog.borrow_mut() = Some(dialog.clone().upcast());
@@ -723,6 +724,15 @@ impl ExplorerPanel {
         tree.grab_focus();
         self.popup_menu(Some(event));
         glib::Propagation::Stop
+    }
+
+    /// Right click beside the rows: the menu for the project folder.
+    pub(super) fn on_empty_button(&self, event: &gdk::EventButton) {
+        self.imp().want_select.borrow_mut().take();
+        let tree = &self.w().tree;
+        tree.selection().unselect_all();
+        tree.grab_focus();
+        self.popup_menu(Some(event));
     }
 
     fn search_has_focus(&self) -> bool {

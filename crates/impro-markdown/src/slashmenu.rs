@@ -663,9 +663,15 @@ impl Inner {
                 .icons
                 .iter()
                 .find(|name| theme.as_ref().is_some_and(|t| t.has_icon(name)));
-            let widget: gtk::Widget = match icon {
-                Some(name) => gtk::Image::from_icon_name(Some(name), gtk::IconSize::Menu).upcast(),
-                None => gtk::Label::new(Some(command.glyph)).upcast(),
+            let picture = theme
+                .as_ref()
+                .and_then(|_| impro_ui::notes::picture(command.id));
+            let widget: gtk::Widget = match (picture, icon) {
+                (Some(picture), _) => picture.upcast(),
+                (None, Some(name)) => {
+                    gtk::Image::from_icon_name(Some(name), gtk::IconSize::Menu).upcast()
+                }
+                (None, None) => gtk::Label::new(Some(command.glyph)).upcast(),
             };
             let tile = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             tile.style_context().add_class("slash-icon");

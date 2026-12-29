@@ -26,7 +26,8 @@
   function oldOffset(hunk) {
     return hunk.old_start + Math.max(1, hunk.old_lines) - hunk.new_start - Math.max(1, hunk.new_lines);
   }
-  function gaps(hunks) {
+  /* `lines` is the length of the new file, if it is known. */
+  function gaps(hunks, lines) {
     if (!hunks.length) return [];
     const out = [];
     let start = 1, offset = hunks[0].old_start + (hunks[0].old_lines ? 0 : 1) - hunks[0].new_start - (hunks[0].new_lines ? 0 : 1);
@@ -36,11 +37,27 @@
       start = Math.max(1, h.new_start + Math.max(1, h.new_lines));
       offset = oldOffset(h);
     });
-    out.push({before: hunks.length, start, end: null, offset});
+    const tail = {before: hunks.length, start, end: null, offset};
+    if (Number.isInteger(lines)) tail.last = lines;
+    if (!finished(tail)) out.push(tail);
     return out;
   }
+  function finished(gap) { return gap.start > (gap.end ?? gap.last ?? Infinity); }
+  function gapLabel(gap) {
+    if (gap.end !== null) return (gap.end - gap.start + 1).toLocaleString('en-US') + ' hidden lines';
+    const [start, end] = requestRange(gap, 'down'), count = end - start + 1;
+    return count === 1 ? 'Show last line' : `Show ${end === gap.last ? 'last' : 'next'} ${count} lines`;
+  }
+  /* What to say about the file modes of a change; Git has mode 000000 for "no file". */
+  function modeLabel(modes) {
+    if (!modes) return '';
+    const kinds = {'100755': 'executable file', '120000': 'symbolic link', '160000': 'submodule'};
+    if (modes[0] === '000000') return 'new ' + (kinds[modes[1]] || 'file');
+    if (modes[1] === '000000') return 'deleted ' + (kinds[modes[0]] || 'file');
+    return 'mode ' + modes.join(' → ');
+  }
   function requestRange(gap, direction) {
-    if (gap.end === null) return [gap.start, gap.start + 19];
+    if (gap.end === null) return [gap.start, Math.min(gap.start + 19, gap.last ?? Infinity)];
     if (gap.end - gap.start < 40) return [gap.start, gap.end];
     return direction === 'up' ? [Math.max(gap.start, gap.end - 19), gap.end] :
       [gap.start, Math.min(gap.end, gap.start + 19)];
@@ -59,7 +76,7 @@
     }
     return ranges;
   }
-  const api = {dateLabel, fullDate, changedRange, oldOffset, gaps, requestRange, pairs};
+  const api = {dateLabel, fullDate, changedRange, oldOffset, gaps, finished, gapLabel, modeLabel, requestRange, pairs};
   root.CommitCore = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window === 'undefined' ? globalThis : window);

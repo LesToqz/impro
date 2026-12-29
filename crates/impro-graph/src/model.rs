@@ -58,11 +58,20 @@ pub struct Node {
 }
 
 impl Node {
-    /// Display name: file stem, tag text or missing target text.
+    /// Short name: file stem, tag text or missing target text.
     pub fn label(&self) -> &str {
         match self.kind {
             NodeKind::Tag | NodeKind::Unresolved => &self.id[1..],
             _ => stem(&self.id),
+        }
+    }
+
+    /// The name in the graph. Only notes go without their ending: `main.rs` and `main.css` are
+    /// different files.
+    pub fn title(&self) -> &str {
+        match self.kind {
+            NodeKind::Code | NodeKind::Attachment => self.file_name(),
+            _ => self.label(),
         }
     }
 
@@ -486,6 +495,11 @@ mod tests {
         assert_eq!(node("#a/b", NodeKind::Tag).label(), "a/b");
         assert_eq!(node("#a/b", NodeKind::Tag).path(), "");
         assert_eq!(node("?Missing", NodeKind::Unresolved).label(), "Missing");
+        assert_eq!(node("dir/My Note.md", NodeKind::Note).title(), "My Note");
+        assert_eq!(node("src/main.rs", NodeKind::Code).title(), "main.rs");
+        assert_eq!(node("a/pic.png", NodeKind::Attachment).title(), "pic.png");
+        assert_eq!(node("#a/b", NodeKind::Tag).title(), "a/b");
+        assert_eq!(node("?Missing", NodeKind::Unresolved).title(), "Missing");
     }
 
     #[test]

@@ -84,33 +84,72 @@ pub fn move_boundary(sizes: &mut [i32], index: usize, delta: f64, minimum: i32) 
 #[derive(Default, Clone, Debug)]
 pub struct SplitLayout {
     pub ratios: Vec<f64>,
+    /// Which panes are pages, such as the Git graph.
+    pages: Vec<bool>,
 }
 impl SplitLayout {
+    /// The same size for every pane. Next to two or more others a page gets the room of two:
+    /// it is no use as narrow as a terminal.
     pub fn equalize(&mut self) {
-        self.ratios.fill(1.0);
+        let crowded = self.ratios.len() > 2;
+        for (i, ratio) in self.ratios.iter_mut().enumerate() {
+            let page = self.pages.get(i).copied().unwrap_or(false);
+            *ratio = if crowded && page { 2.0 } else { 1.0 };
+        }
     }
-    pub fn insert(&mut self, index: usize) {
-        self.ratios.insert(index.min(self.ratios.len()), 1.0);
+    pub fn insert(&mut self, index: usize, page: bool) {
+        let index = index.min(self.ratios.len());
+        self.pages.resize(self.ratios.len(), false);
+        self.pages.insert(index, page);
+        self.ratios.insert(index, 1.0);
         self.equalize();
     }
+    /// The other panes share the room and keep their sizes relative to each other: panes of the
+    /// same size stay so.
     pub fn remove(&mut self, index: usize) {
-        if index >= self.ratios.len() {
-            return;
+        if index < self.ratios.len() {
+            self.ratios.remove(index);
         }
-        let removed = self.ratios.remove(index);
-        let left = index.checked_sub(1);
-        let right = (index < self.ratios.len()).then_some(index);
-        let total = left.map(|i| self.ratios[i]).unwrap_or(0.0)
-            + right.map(|i| self.ratios[i]).unwrap_or(0.0);
-        let count = usize::from(left.is_some()) + usize::from(right.is_some());
-        for i in [left, right].into_iter().flatten() {
-            self.ratios[i] += removed
-                * if total > 0.0 {
-                    self.ratios[i] / total
-                } else {
-                    1.0 / count as f64
-                };
+        if index < self.pages.len() {
+            self.pages.remove(index);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_gets_the_room_of_two_terminals() {
+        let mut l = SplitLayout::default();
+        l.insert(0, false);
+        l.insert(1, true);
+        assert_eq!(l.ratios, [1., 1.], "halves next to one terminal");
+        l.insert(1, false);
+        assert_eq!(l.ratios, [1., 1., 2.]);
+        l.insert(0, false);
+        let sizes = sizes_from_ratios(&l.ratios, 1000, 160);
+        assert_eq!(sizes, [200, 200, 200, 400]);
+        l.ratios = vec![300., 100., 200., 400.];
+        l.remove(0);
+        l.equalize();
+        assert_eq!(l.ratios, [1., 1., 2.]);
+    }
+
+    #[test]
+    fn closing_a_pane_keeps_the_others_in_proportion() {
+        let mut l = SplitLayout::default();
+        for i in 0..4 {
+            l.insert(i, false);
+        }
+        l.remove(1);
+        assert_eq!(l.ratios, [1.; 3], "the same size stays the same size");
+        l.ratios = vec![200., 300., 400.];
+        l.remove(1);
+        assert_eq!(l.ratios, [200., 400.]);
+        l.remove(7);
+        assert_eq!(l.ratios, [200., 400.]);
     }
 }
 
@@ -223,7 +262,7 @@ mod imp {
     impl ContainerImpl for PaneSplit {
         fn add(&self, child: &gtk::Widget) {
             let len = self.panes.borrow().len();
-            self.obj().insert(child, len);
+            self.obj().insert(child, len, false);
         }
         fn remove(&self, child: &gtk::Widget) {
             let index = self.panes.borrow().iter().position(|p| p == child);
@@ -300,7 +339,7 @@ impl PaneSplit {
             self.imp().minimum.get(),
         )
     }
-    pub fn insert(&self, child: &impl IsA<gtk::Widget>, index: usize) {
+    pub fn insert(&self, child: &impl IsA<gtk::Widget>, index: usize, page: bool) {
         if child.parent().is_some() {
             return;
         }
@@ -309,7 +348,7 @@ impl PaneSplit {
             .panes
             .borrow_mut()
             .insert(index, child.clone().upcast());
-        self.imp().layout.borrow_mut().insert(index);
+        self.imp().layout.borrow_mut().insert(index, page);
         child.set_parent(self);
         self.rebuild_handles();
         self.queue_resize();

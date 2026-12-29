@@ -3,8 +3,13 @@ use crate::log::{
     clean, read_refs, run, timezone_minutes, valid_hash, GitError, MAX_OUTPUT, TIMEOUT,
 };
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
+/// Unchanged lines around a change.
+const CONTEXT: usize = 3;
+/// Room for the paths of one command: Windows allows 32,767 characters for all of it.
+const MAX_PATHS: usize = 16_000;
 const METADATA: &str =
     "%H%x00%h%x00%P%x00%s%x00%b%x00%an%x00%ae%x00%at%x00%ai%x00%cn%x00%ce%x00%ct%x00%ci";
 const OPTIONS: &[&str] = &[
@@ -241,6 +246,55 @@ pub fn parse_patch(data: &[u8], max_lines: usize) -> (Vec<Value>, bool, bool) {
     }
     (hunks, false, clipped)
 }
+/// How many lines the new file has, if its last hunk shows the end of it: only there Git gives fewer
+/// unchanged lines than asked for, or says that the last line has no end.
+fn length_from(hunks: &[Value]) -> Option<i64> {
+    let hunk = hunks.last()?;
+    let lines = hunk["lines"].as_array()?;
+    let ended = lines.iter().any(|l| l["t"] == "\\");
+    let unchanged = lines.iter().rev().take_while(|l| l["t"] == " ").count();
+    (ended || unchanged < CONTEXT).then(|| {
+        let (start, count) = (hunk["new_start"].as_i64(), hunk["new_lines"].as_i64());
+        // Without a line on the new side the start is the line before the hunk.
+        start.unwrap_or(0) + count.unwrap_or(0) - i64::from(count != Some(0))
+    })
+}
+/// The number of lines of files in a commit. Those that Git does not tell are left out.
+fn count_lines(root: &Path, sha: &str, paths: &[&str], deadline: Instant) -> HashMap<String, i64> {
+    let mut counts = HashMap::new();
+    let mut rest = paths;
+    while !rest.is_empty() {
+        let mut room = MAX_PATHS;
+        let fits = rest.iter().take_while(|path| {
+            let left = room.checked_sub(path.len() + 20);
+            room = left.unwrap_or(0);
+            left.is_some()
+        });
+        let (now, later) = rest.split_at(fits.count().max(1));
+        rest = later;
+        let specs: Vec<_> = now
+            .iter()
+            .map(|path| format!(":(top,literal){path}"))
+            .collect();
+        let mut args = vec!["grep", "-c", "-z", "-a", "--full-name", "-e", "", sha, "--"];
+        args.extend(specs.iter().map(String::as_str));
+        let Ok((data, _)) = run(root, &args, deadline, MAX_OUTPUT, false) else {
+            continue;
+        };
+        // Every record is `<commit>:<path>`, NUL, the number and a line end.
+        let mut data = data.as_slice();
+        while let Some(nul) = data.iter().position(|b| *b == 0) {
+            let (name, tail) = (&data[..nul], &data[nul + 1..]);
+            let end = tail.iter().position(|b| *b == b'\n');
+            let end = end.unwrap_or(tail.len());
+            if let Some(path) = name.get(sha.len() + 1..) {
+                counts.insert(text(path), number(&tail[..end]));
+            }
+            data = tail.get(end + 1..).unwrap_or_default();
+        }
+    }
+    counts
+}
 fn check_repo(root: &Path, deadline: Instant) -> Result<(), GitError> {
     run(root, &["rev-parse", "--git-dir"], deadline, 65536, false)
         .map(|_| ())
@@ -347,7 +401,8 @@ pub fn commit_detail(
         if !files.is_empty() {
             let mut args = vec!["diff-tree"];
             args.extend_from_slice(OPTIONS);
-            args.extend(["-p", "-U3", "-z"]);
+            let context = format!("-U{CONTEXT}");
+            args.extend(["-p", &context, "-z"]);
             if let Some(p) = parents.first() {
                 args.push(p);
             }
@@ -392,6 +447,29 @@ pub fn commit_detail(
                 index = end;
             }
             truncated |= clipped;
+            // The page offers more lines below the last hunk only if there are some.
+            let mut unknown = Vec::new();
+            for (i, file) in files.iter_mut().enumerate() {
+                let hunks = file["hunks"].as_array().filter(|hunks| !hunks.is_empty());
+                let Some(hunks) = hunks.filter(|_| file["status"] != "deleted") else {
+                    continue;
+                };
+                match length_from(hunks) {
+                    Some(lines) => file["lines"] = json!(lines),
+                    None => unknown.push(i),
+                }
+            }
+            let paths: Vec<_> = unknown
+                .iter()
+                .filter_map(|i| files[*i]["path"].as_str())
+                .collect();
+            let counts = count_lines(root, &sha, &paths, deadline);
+            for i in unknown {
+                let lines = files[i]["path"].as_str().and_then(|path| counts.get(path));
+                if let Some(lines) = lines {
+                    files[i]["lines"] = json!(lines);
+                }
+            }
         }
         result["files"] = Value::Array(files);
         result["truncated"] = json!(truncated);

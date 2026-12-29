@@ -340,6 +340,7 @@ pub fn tests() {
             p.web.set_size_request(240, 240);
             p.window.resize(240, 240);
             pump(150);
+            p.check("document.getElementById('bar').getBoundingClientRect().bottom<=document.getElementById('gg').getBoundingClientRect().top");
             for value in ["horizontal", "vertical"] {
                 p.check(&format!("(()=>{{const r=document.getElementById('b-{value}').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.top>=0&&r.bottom<=innerHeight;}})()"));
             }

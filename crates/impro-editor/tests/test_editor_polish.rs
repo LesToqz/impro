@@ -205,14 +205,9 @@ fn test_header_tab_strip_geometry_and_pixels() {
             assert_eq!(first.header.widget.allocated_height(), 32);
             assert_eq!(first.header.widget.width_request(), -1);
             assert!(first.header.widget.allocated_width() < 200);
-            assert_eq!(
-                first
-                    .page
-                    .translate_coordinates(&h.panel.notebook(), 0, 0)
-                    .unwrap()
-                    .1,
-                32
-            );
+            // The page starts right below it.
+            let page = first.page.translate_coordinates(&h.window, 0, 0).unwrap();
+            assert_eq!(page.1 - hy, 32);
             let (sx, _) = second
                 .header
                 .widget

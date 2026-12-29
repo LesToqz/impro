@@ -13,6 +13,10 @@ pub fn css(ui: &UiColors) -> String {
 pub fn build_css(ui: &UiColors) -> String {
     css(ui)
 }
+/// The picture of a note command whose icon in the icon theme does not show what it does.
+pub fn picture(command: &str) -> Option<gtk::DrawingArea> {
+    matches!(command, "table" | "link").then(|| crate::glyphs::image(command, 16))
+}
 pub fn apply_edit(buffer: &gtk::TextBuffer, edit: &Edit) {
     buffer.begin_user_action();
     let mut first = buffer.iter_at_offset(edit.start as i32);
@@ -89,7 +93,9 @@ impl NoteToolbar {
             button.set_size_request(28, 28);
             button.set_relief(gtk::ReliefStyle::None);
             button.set_can_focus(false);
-            if let Some(icon) = c
+            if let Some(picture) = picture(c.id) {
+                button.add(&picture);
+            } else if let Some(icon) = c
                 .icons
                 .iter()
                 .find(|name| icon_theme.as_ref().is_some_and(|t| t.has_icon(name)))

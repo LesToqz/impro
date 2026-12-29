@@ -5554,7 +5554,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:0:alpha",
      "options": {
@@ -5567,7 +5567,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:1:ALPHA",
      "options": {
@@ -5593,7 +5593,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:3:alpha OR beta",
      "options": {
@@ -5606,7 +5606,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:4:alpha OR",
      "options": {
@@ -5619,7 +5619,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:5:OR alpha",
      "options": {
@@ -5645,7 +5645,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:7:alpha  OR  beta gamma OR delta",
      "options": {
@@ -5710,7 +5710,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:12:alpha -beta",
      "options": {
@@ -5762,7 +5762,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:21:/al.ha/",
      "options": {
@@ -5788,7 +5788,7 @@
      }
     },
     {
-     "digest": "7dd0669ea8b7cd4f",
+     "digest": "cb78b2cfde2b4533",
      "mode": "build",
      "name": "q:strict:27:/a/b/",
      "options": {
@@ -5801,7 +5801,7 @@
      }
     },
     {
-     "digest": "778be2ad5fb29d2b",
+     "digest": "3e0a7b454da2ba61",
      "mode": "build",
      "name": "q:strict:30:PATH:Sub",
      "options": {
@@ -5931,7 +5931,7 @@
      }
     },
     {
-     "digest": "2b980e88eab147f3",
+     "digest": "2fca08fa37217464",
      "mode": "build",
      "name": "q:strict:60:path:sub OR file:alpha",
      "options": {
@@ -5944,7 +5944,7 @@
      }
     },
     {
-     "digest": "778be2ad5fb29d2b",
+     "digest": "3e0a7b454da2ba61",
      "mode": "build",
      "name": "q:strict:63:sub/",
      "options": {
@@ -5957,7 +5957,7 @@
      }
     },
     {
-     "digest": "188ce1f12cc2cf97",
+     "digest": "92f05f7cb5c52e0d",
      "mode": "build",
      "name": "q:strict:66:é",
      "options": {
@@ -5983,7 +5983,7 @@
      }
     },
     {
-     "digest": "c4ef959d1d5b68f5",
+     "digest": "3a100113b4d64ac2",
      "mode": "build",
      "name": "q:strict:72:[[alpha]]",
      "options": {

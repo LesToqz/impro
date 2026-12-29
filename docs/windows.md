@@ -114,7 +114,8 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
 - **Starting.** Launched from the Start Menu or a desktop shortcut, impro reopens the
   last folder you used instead of its own install directory; see
   [Opening projects](../README.md#opening-projects). `impro.exe [path ...]` accepts
-  folders and files, which is what the Explorer entries use.
+  folders and files, which is what the Explorer entries use. Files open in the window that
+  is already there; a folder gets a window of its own.
 - **Open Folder** is the system folder picker.
 - **Display scaling.** The executable declares system DPI awareness, so Windows never
   stretches (and blurs) the window, and impro scales its own interface to the Windows display
@@ -139,6 +140,10 @@ and `bundle-manifest.txt`. The layout and the reason it is flat are in
   Win32 would reinterpret (`CON`, a trailing dot), which keep the prefix. Terminal tabs are
   named plainly after the shell, `PowerShell` (PowerShell 7 or Windows PowerShell) or
   `Command Prompt`, and numbered from the second pane on (`PowerShell 2`).
+- **Programs in the terminals.** Before it quits, impro asks about programs that still run below a
+  shell. Git's `bin\bash.exe` starts a second `bash.exe`, which counts as the shell. The programs
+  that come with Git Bash itself, such as `less`, cut the tie to their shell, so impro does not
+  see them.
 
 The default window is 1200 x 790 pixels of client area. Windows only trims an oversized
 window to a little more than the screen, so on a small or heavily scaled display it
@@ -149,6 +154,10 @@ maximised window is left alone. On the former CI runner (1024 x 768, usable area
 window became 1000 x 664 client pixels and its visible frame sat inside the usable area,
 with a normal first paint on every launch. `IMPRO_QA_TIMING=1` prints the decision
 (`impro: fit: work_area=... current=... fitted=...`).
+
+The smallest window is 640 x 420, and wider when more is open side by side: the sidebar, the
+editor with the panes below it, and the right dock keep a usable width. It never needs more than
+half of the usable area, so the window still fits when it is snapped to a side.
 
 This is done after the first map, on purpose: a first attempt that changed the default
 size and asked for the monitor while the window was being built left the first paint

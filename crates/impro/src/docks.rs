@@ -313,6 +313,7 @@ impl MainWindow {
         let i = usize::from(right);
         if right {
             self.share_width();
+            self.check_least_width();
         }
         if self.painted_once.get() || self.closed.get() || !self.size_pending[i].get() {
             self.schedule_dock_size(right);
@@ -361,6 +362,45 @@ impl MainWindow {
             }
         }
         self.split.set(now);
+    }
+    /// Whatever is open side by side keeps a usable width: more of it, and the window cannot get as
+    /// small.
+    fn check_least_width(&self) {
+        if self.least_size.get().is_none() || self.least_width_pending.replace(true) {
+            return;
+        }
+        let weak = self.weak();
+        // GTK is just laying out the window.
+        glib::idle_add_local_once(move || {
+            let Some(this) = weak.upgrade().map(Self) else {
+                return;
+            };
+            this.least_width_pending.set(false);
+            let Some(least) = this.least_size.get().filter(|_| !this.closed.get()) else {
+                return;
+            };
+            if this.is_terminal_fullscreen() {
+                return;
+            }
+            let now = this.window.allocated_width();
+            // The explorer, and the frame that GTK draws on Linux.
+            let mut needed = now - this.dock.allocated_width();
+            if this.dock_bottom.get_visible() {
+                needed += this.left_minimum();
+            }
+            if this.terminal_right.get_visible() {
+                needed += this
+                    .terminal_right
+                    .preferred_width()
+                    .0
+                    .max(impro_ui::scale::px(200));
+            }
+            let area = this.work_area().map(|area| area.0);
+            let width = crate::win::policy::smallest_width(least.0, needed, now, area);
+            if this.window.size_request().0 != width {
+                this.window.set_size_request(width, least.1);
+            }
+        });
     }
     fn left_minimum(&self) -> i32 {
         self.dock_bottom.preferred_width().0.max(300)

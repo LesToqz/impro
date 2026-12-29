@@ -1,5 +1,8 @@
 //! Application lifecycle and a first-paint PNG helper reused by later window tasks.
-use crate::{launch::Launch, MainWindow};
+use crate::{
+    launch::{Launch, RootSource},
+    MainWindow,
+};
 use gtk::prelude::*;
 use impro_core::identity;
 use std::{
@@ -20,14 +23,18 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
     let preselected = impro_ui::style::preselect_dark_variant(dark);
     timing("preferences", started);
     let qa_path = std::env::var_os(identity::QA_SCREENSHOT_ENV).map(PathBuf::from);
-    // Windows is deployed without a session bus. NON_UNIQUE disables bus-name
-    // ownership and remote activation; each invocation owns its own window. On Linux a
-    // plain `impro` focuses the running window, but a launch that names paths must not
-    // lose them to it, so those get their own process.
-    let flags = if cfg!(windows) || qa_path.is_some() || launch.has_paths {
+    // Files without a folder go to the window that is open, if there is one.
+    let files_only = launch.source == RootSource::FileParent && qa_path.is_none();
+    if files_only && crate::win::hand_over(&launch.files) {
+        return glib::ExitCode::SUCCESS;
+    }
+    // Windows is deployed without a session bus. NON_UNIQUE disables bus-name ownership and
+    // remote activation, and `win::hand_over` stands in for them. On Linux a plain `impro`
+    // focuses the running window and files open in it, but a folder gets its own process.
+    let flags = if cfg!(windows) || qa_path.is_some() || launch.has_paths && !files_only {
         gio::ApplicationFlags::NON_UNIQUE
     } else {
-        gio::ApplicationFlags::FLAGS_NONE
+        gio::ApplicationFlags::HANDLES_OPEN
     };
     timing("application-new", started);
     let app = gtk::Application::new(Some(identity::APP_ID), flags);
@@ -43,6 +50,25 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
         let _ = app.register(gio::Cancellable::NONE);
         timing("application-register", started);
     }
+    if files_only && !flags.contains(gio::ApplicationFlags::NON_UNIQUE) {
+        // The activation that `run_with_args` sends after this brings the other window forward.
+        let registered = app.register(gio::Cancellable::NONE).is_ok();
+        if registered && app.is_remote() {
+            let files: Vec<_> = launch.files.iter().map(gio::File::for_path).collect();
+            app.open(&files, "");
+        }
+    }
+    app.connect_open(|app, files, _| {
+        let files = files.iter().filter_map(|file| file.path()).collect();
+        if let Some(window) = app.active_window() {
+            OPEN_IN.with(|open| {
+                if let Some(take) = open.borrow().as_ref() {
+                    take(files);
+                }
+            });
+            window.present();
+        }
+    });
     let failed = Rc::new(Cell::new(false));
     let preferences = Rc::new(RefCell::new(preferences));
     let activation_failed = failed.clone();
@@ -74,6 +100,7 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
         if qa_path.is_none() {
             crate::updates::install(&owner);
             owner.keep_workplace(!named);
+            take_files(&owner);
         }
         timing("window-built", started);
         let window = &owner.window;
@@ -121,6 +148,34 @@ pub fn run(launch: Launch, started: Instant) -> glib::ExitCode {
     } else {
         exit
     }
+}
+type TakeFiles = dyn Fn(Vec<PathBuf>) -> bool;
+thread_local! {
+    /// Opens the files of another start in the window of this one.
+    static OPEN_IN: RefCell<Option<Box<TakeFiles>>> = const { RefCell::new(None) };
+}
+/// Files that impro is started with from now on open in this window.
+fn take_files(owner: &MainWindow) {
+    let weak = owner.weak();
+    let take = move |files: Vec<PathBuf>| {
+        let Some(owner) = weak.upgrade().map(MainWindow) else {
+            return false;
+        };
+        if owner.closed.get() || owner.quitting.get() {
+            return false;
+        }
+        // The other impro waits for the answer, not for the files.
+        let weak = owner.weak();
+        glib::idle_add_local_once(move || {
+            if let Some(owner) = weak.upgrade().map(MainWindow) {
+                owner.restore_terminal_fullscreen();
+                open_startup_files(&owner.editor, files);
+            }
+        });
+        true
+    };
+    crate::win::accept_files(owner.window.upcast_ref(), take.clone());
+    OPEN_IN.with(|open| *open.borrow_mut() = Some(Box::new(take)));
 }
 /// Open the files named on the command line once the window exists. Loads are chained so
 /// the tabs appear in argument order, and the first file ends up selected.
