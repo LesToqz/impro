@@ -142,6 +142,7 @@ impl Inner {
             code_font: code_font.clone(),
         };
         self.style.replace(state.clone());
+        self.styled.set(self.styled.get().wrapping_add(1));
         let mut palette = ui.clone();
         for (key, value) in [
             ("foreground", &fg),
@@ -323,6 +324,10 @@ impl Inner {
             checked.set_priority(table.size() - 1);
         }
         self.sync_accent();
+        if let Some(tables) = self.tables.borrow().clone() {
+            tables.restyled();
+            self.queue_fill();
+        }
         self.resize();
         if self.enabled.get() {
             let private: Vec<gtk::TextTag> = self

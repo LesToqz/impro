@@ -4,7 +4,7 @@ use crate::gitstatus::{self, Kind};
 use crate::pool::{self, CancelToken, Lane};
 use gio::prelude::*;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Quiet period before a Git scan starts after a burst of triggers.
 const DEBOUNCE: Duration = Duration::from_millis(150);
@@ -118,6 +118,17 @@ impl ExplorerPanel {
         }
     }
 
+    /// Scan again if the last scan began longer ago than `age`: for a moment that has nothing to do
+    /// with a change of a file. In a large project a scan takes seconds of work.
+    pub fn refresh_git_after(&self, age: Duration) {
+        let imp = self.imp();
+        let scanned = imp.git_scanned.get();
+        let soon = imp.git_running.get() || imp.git_timeout.borrow().is_some();
+        if !soon && scanned.is_none_or(|at| at.elapsed() > age) {
+            self.refresh_git();
+        }
+    }
+
     fn schedule_git(&self) {
         let weak = self.downgrade();
         let source = glib::timeout_add_local_once(DEBOUNCE, move || {
@@ -153,6 +164,7 @@ impl ExplorerPanel {
         }
         let Some(sender) = self.sender() else { return };
         imp.git_running.set(true);
+        imp.git_scanned.set(Some(Instant::now()));
         let generation = imp.git_generation.get();
         let root = imp.root.borrow().clone();
         let cancel = CancelToken::new();

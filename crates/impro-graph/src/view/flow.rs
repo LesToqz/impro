@@ -298,7 +298,11 @@ impl Inner {
         self.schedule_build(FILE_DELAY_MS);
     }
 
-    pub(super) fn buffer_changed(self: &Rc<Self>, path: &Path, text: Option<String>) {
+    pub(super) fn buffer_changed(
+        self: &Rc<Self>,
+        path: &Path,
+        text: impl FnOnce() -> Option<String> + 'static,
+    ) {
         if !self.relevant(path) {
             return;
         }
@@ -307,7 +311,6 @@ impl Inner {
         if kind_of(&id) == FileKind::Attachment {
             return;
         }
-        self.buffer_texts.borrow_mut().insert(path.clone(), text);
         if let Some(old) = self.buffer_timers.borrow_mut().remove(&path) {
             old.remove();
         }
@@ -320,11 +323,8 @@ impl Inner {
                     return;
                 };
                 inner.buffer_timers.borrow_mut().remove(&key);
-                let text = inner.buffer_texts.borrow_mut().remove(&key);
-                if let Some(text) = text {
-                    inner.host.update(Update::Text(key.clone(), text));
-                    inner.schedule_build(0);
-                }
+                inner.host.update(Update::Text(key, text()));
+                inner.schedule_build(0);
             },
         );
         self.buffer_timers.borrow_mut().insert(path, id);
@@ -334,14 +334,12 @@ impl Inner {
         if let Some(t) = self.buffer_timers.borrow_mut().remove(path) {
             t.remove();
         }
-        self.buffer_texts.borrow_mut().remove(path);
     }
 
     fn cancel_buffers(&self) {
         for (_, t) in self.buffer_timers.borrow_mut().drain() {
             t.remove();
         }
-        self.buffer_texts.borrow_mut().clear();
     }
 
     pub(super) fn path_renamed(self: &Rc<Self>, from: &Path, to: &Path) {

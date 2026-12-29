@@ -1,10 +1,14 @@
 //! Shared GTK infrastructure. Call init before applying the application's theme.
 #[cfg(windows)]
 mod fontsets;
+pub mod glide;
 pub mod glyphs;
 pub mod icons;
+#[cfg(windows)]
+mod layer;
 pub mod motion;
 pub mod notes;
+pub mod refresh;
 pub mod scale;
 pub mod style;
 pub mod widgets;

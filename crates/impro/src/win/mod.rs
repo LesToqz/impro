@@ -20,6 +20,27 @@ mod sys;
 #[cfg(windows)]
 pub fn init_process() {
     let _ = sys::set_app_user_model_id(impro_core::identity::APP_USER_MODEL_ID);
+    if let Ok(program) = std::env::current_exe() {
+        renew_icon_caches(&program.with_file_name("share").join("icons"));
+    }
+}
+
+/// GTK does not use the cache of an icon folder that is older than the folder, and looks through all
+/// the icons at each start then. That is so wherever Impro was unpacked: its files keep their dates,
+/// and the folders are new. Where only an administrator may write, the installer does this.
+#[cfg(any(windows, test))]
+fn renew_icon_caches(icons: &std::path::Path) {
+    let date = |path: &std::path::Path| std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    for theme in std::fs::read_dir(icons).into_iter().flatten().flatten() {
+        let (folder, cache) = (theme.path(), theme.path().join("icon-theme.cache"));
+        if date(&cache)
+            .zip(date(&folder))
+            .is_some_and(|(cache, folder)| cache < folder)
+        {
+            let file = std::fs::OpenOptions::new().write(true).open(cache);
+            let _ = file.and_then(|file| file.set_modified(std::time::SystemTime::now()));
+        }
+    }
 }
 
 /// Hook a new window so its native frame follows the theme: applied when the window is realized
@@ -105,4 +126,43 @@ pub fn system_client_area_animations() -> Option<bool> {
     return sys::client_area_animations();
     #[cfg(not(windows))]
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn an_old_icon_cache_gets_a_new_date() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = SystemTime::now() - Duration::from_secs(40 * 24 * 3600);
+        let date = |path: &std::path::Path| path.metadata().unwrap().modified().unwrap();
+        for theme in ["Adwaita", "hicolor"] {
+            let folder = temp.path().join(theme);
+            std::fs::create_dir(&folder).unwrap();
+            let cache = folder.join("icon-theme.cache");
+            std::fs::write(&cache, "icons").unwrap();
+            let file = std::fs::File::options().write(true).open(&cache).unwrap();
+            file.set_modified(old).unwrap();
+        }
+        std::fs::create_dir(temp.path().join("without")).unwrap();
+        super::renew_icon_caches(temp.path());
+        for theme in ["Adwaita", "hicolor"] {
+            let folder = temp.path().join(theme);
+            let cache = folder.join("icon-theme.cache");
+            assert!(date(&cache) >= date(&folder));
+            assert_eq!(std::fs::read(&cache).unwrap(), b"icons");
+        }
+        // One that is new enough stays as it is, and nothing is made up.
+        let cache = temp.path().join("Adwaita").join("icon-theme.cache");
+        let before = date(&cache);
+        super::renew_icon_caches(temp.path());
+        assert_eq!(date(&cache), before);
+        assert!(!temp
+            .path()
+            .join("without")
+            .join("icon-theme.cache")
+            .exists());
+        super::renew_icon_caches(&temp.path().join("nowhere"));
+    }
 }

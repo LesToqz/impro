@@ -8,6 +8,7 @@ use crate::search::{search_stream, FileGroup, SearchError, SearchOptions, Search
 use crate::util;
 use glib::subclass::Signal;
 use gtk::{prelude::*, subclass::prelude::*};
+use impro_ui::glide::Glide;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -302,7 +303,7 @@ impl SearchPanel {
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         impro_ui::widgets::hide_scrollbars(&scroll);
-        scroll.add(&tree);
+        Glide::add(&scroll, &tree, util::row_height(&tree));
         results_box.pack_start(&scroll, true, true, 0);
         stack.add_named(&results_box, "results");
         self.pack_start(&stack, true, true, 0);
@@ -1079,21 +1080,22 @@ impl SearchPanel {
         use impro_core::text::count;
         let imp = self.imp();
         let results = imp.results.borrow();
-        let summary = if results.truncated {
-            format!("Showing the first {} results", results.total_matches)
+        let more = if imp.searching.get() {
+            ", searching…"
+        } else {
+            ""
+        };
+        let summary = if results.truncated && results.total_matches > 0 {
+            format!("Showing the first {} results{more}", results.total_matches)
         } else if results.total_matches > 0 {
             format!(
-                "{} in {}{}",
+                "{} in {}{more}",
                 count(results.total_matches, "result"),
                 count(results.total_files, "file"),
-                if imp.searching.get() {
-                    ", searching…"
-                } else {
-                    ""
-                }
             )
         } else if !results.file_names.is_empty() {
-            count(results.file_names.len(), "file name result")
+            let names = count(results.file_names.len(), "file name result");
+            format!("{names}{more}")
         } else if imp.searching.get() {
             "Searching…".to_owned()
         } else {

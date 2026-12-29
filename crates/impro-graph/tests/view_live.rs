@@ -77,13 +77,14 @@ fn unsaved_buffers_apply_400_ms_after_the_last_change() {
     run(|| {
         let f = Fixture::new();
         let path = f.path("c.md");
+        // nobody needs this text any more when the time is over, so it is never copied
         f.view
-            .buffer_changed(&path, Some("[[orphan]] [[img]]".into()));
+            .buffer_changed(&path, || panic!("the text of an older change"));
         t::pump(250);
         let lines_before = f.view.summary().lines;
         // a newer change restarts the clock
         f.view
-            .buffer_changed(&path, Some("[[orphan]] [[img]] [[a]]".into()));
+            .buffer_changed(&path, || Some("[[orphan]] [[img]] [[a]]".into()));
         t::pump(250);
         assert_eq!(
             f.view.summary().lines,
@@ -93,7 +94,7 @@ fn unsaved_buffers_apply_400_ms_after_the_last_change() {
         assert!(t::wait_for(5_000, || f.view.summary().lines > lines_before));
         // the buffer shadows the file on disk; None goes back to disk
         let with_buffer = f.view.summary().lines;
-        f.view.buffer_changed(&path, None);
+        f.view.buffer_changed(&path, || None);
         assert!(t::wait_for(5_000, || f.view.summary().lines < with_buffer));
     });
 }
@@ -133,10 +134,11 @@ fn updates_outside_the_project_or_in_ignored_folders_are_ignored() {
         write(outside.path(), "x.md", "[[a]]");
         f.view.file_saved(&outside.path().join("x.md"));
         f.view
-            .buffer_changed(&outside.path().join("x.md"), Some("t".into()));
+            .buffer_changed(&outside.path().join("x.md"), || Some("t".into()));
         write(f.root(), ".git/notes.md", "[[a]]");
         f.view.file_saved(&f.path(".git/notes.md"));
-        f.view.buffer_changed(&f.path("pic.png"), Some("x".into()));
+        f.view
+            .buffer_changed(&f.path("pic.png"), || Some("x".into()));
         t::pump(700);
         assert_eq!(f.seen().updates, updates, "nothing to rebuild");
     });

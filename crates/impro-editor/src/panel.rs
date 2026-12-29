@@ -1,7 +1,7 @@
 use crate::{
     file::{self, Document},
     strip::{self, TabStrip},
-    tab::{EditorTab, TabHeader},
+    tab::{EditorTab, Outdated, TabHeader},
 };
 use gtk::{prelude::*, subclass::prelude::*};
 use impro_core::themes::{SyntaxColors, Theme, UiColors};
@@ -930,6 +930,7 @@ impl EditorPanel {
             previous.highlighter.set_active(false);
         }
         if let Some(tab) = &current {
+            tab.update_look(Outdated::default(), true);
             tab.highlighter.set_active(!tab.loading.get());
             if came {
                 self.check_tabs(vec![tab.clone()]);
@@ -1659,9 +1660,10 @@ impl EditorPanel {
             c.indent_tabs = tabs;
             c.indent_width = width;
         }
-        for t in self.tabs() {
-            t.set_tab_stops();
-        }
+        self.update_look(Outdated {
+            indent: true,
+            ..Default::default()
+        });
         Ok(())
     }
     pub fn set_auto_pair(&self, enabled: bool) {
@@ -1712,26 +1714,34 @@ impl EditorPanel {
         };
         tab.and_then(|t| t.markdown_mode())
     }
-    pub fn set_syntax_style(&self, styles: &SyntaxColors) {
-        self.imp().config.borrow_mut().syntax = styles.clone();
+    /// The tab that is seen changes at once, and the others when they are shown.
+    fn update_look(&self, changed: Outdated) {
+        let shown = self.current_tab();
         for t in self.tabs() {
-            t.highlighter.set_style(styles);
-            t.style_markdown();
+            let seen = shown.as_ref().is_some_and(|shown| Rc::ptr_eq(shown, &t));
+            t.update_look(changed, seen);
         }
     }
+    pub fn set_syntax_style(&self, styles: &SyntaxColors) {
+        self.imp().config.borrow_mut().syntax = styles.clone();
+        self.update_look(Outdated {
+            syntax: true,
+            ..Default::default()
+        });
+    }
     pub fn set_chrome(&self, colors: &UiColors) {
-        {
-            let mut c = self.imp().config.borrow_mut();
-            for (k, v) in colors {
-                if c.chrome.contains_key(k) && crate::gutter::valid_color(v) {
-                    c.chrome.insert(k.clone(), v.clone());
-                }
+        self.take_chrome(colors);
+        self.update_look(Outdated {
+            chrome: true,
+            ..Default::default()
+        });
+    }
+    fn take_chrome(&self, colors: &UiColors) {
+        let mut c = self.imp().config.borrow_mut();
+        for (k, v) in colors {
+            if c.chrome.contains_key(k) && crate::gutter::valid_color(v) {
+                c.chrome.insert(k.clone(), v.clone());
             }
-        }
-        let colors = self.chrome();
-        for t in self.tabs() {
-            t.chrome.apply(&colors);
-            t.style_markdown();
         }
     }
     pub fn set_font_size(&self, size: i32) {
@@ -1740,9 +1750,10 @@ impl EditorPanel {
             return;
         }
         self.imp().config.borrow_mut().font = size;
-        for t in self.tabs() {
-            t.set_font_size(size);
-        }
+        self.update_look(Outdated {
+            font: true,
+            ..Default::default()
+        });
         self.emit_by_name::<()>("font-size-changed", &[&size]);
     }
     pub fn set_default_font_size(&self, size: i32) {
@@ -1754,11 +1765,14 @@ impl EditorPanel {
     pub fn set_font_family(&self, family: Option<&str>) {
         // An empty name stands for the font of the style sheet.
         let family = family.filter(|s| !s.is_empty());
-        self.imp().config.borrow_mut().font_family = family.map(str::to_owned);
-        for t in self.tabs() {
-            t.chrome.set_font_family(family);
-            t.set_tab_stops();
+        if self.font_family().as_deref() == family {
+            return;
         }
+        self.imp().config.borrow_mut().font_family = family.map(str::to_owned);
+        self.update_look(Outdated {
+            font: true,
+            ..Default::default()
+        });
     }
     pub fn zoom(&self, step: i32) {
         if self.current_view_key().is_none() {
@@ -1766,8 +1780,13 @@ impl EditorPanel {
         }
     }
     pub fn apply_theme(&self, theme: &Theme) {
-        self.set_syntax_style(&theme.syntax);
-        self.set_chrome(&theme.chrome);
+        self.imp().config.borrow_mut().syntax = theme.syntax.clone();
+        self.take_chrome(&theme.chrome);
+        self.update_look(Outdated {
+            syntax: true,
+            chrome: true,
+            ..Default::default()
+        });
     }
     pub fn apply_settings(&self, values: &serde_json::Map<String, serde_json::Value>) {
         let flag = |key: &str| values.get(key).and_then(|v| v.as_bool());

@@ -657,10 +657,8 @@ fn run() -> Result<(), Box<dyn Error>> {
                 settle(&view)?;
             }
             "buffer" => {
-                view.buffer_changed(
-                    &root.join(text(&action, "id")),
-                    Some(text(&action, "text").to_string()),
-                );
+                let unsaved = text(&action, "text").to_string();
+                view.buffer_changed(&root.join(text(&action, "id")), || Some(unsaved));
                 t::pump(200);
                 extra["at200"] = snapshot(&view);
                 t::pump(400);
@@ -668,7 +666,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 settle(&view)?;
             }
             "buffer-clear" => {
-                view.buffer_changed(&root.join(text(&action, "id")), None);
+                view.buffer_changed(&root.join(text(&action, "id")), || None);
                 t::pump(700);
                 settle(&view)?;
             }

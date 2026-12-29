@@ -254,3 +254,16 @@ mod path_tests {
         assert_eq!(decode_path(&encode_path(&path)), path);
     }
 }
+
+/// The height of a row of `tree`, where all of them are alike. The wheel scrolls by rows.
+pub fn row_height(tree: &gtk::TreeView) -> impl Fn() -> f64 + 'static {
+    let tree = tree.downgrade();
+    move || {
+        let height = tree.upgrade().and_then(|tree| {
+            let (first, _) = tree.visible_range()?;
+            let area = tree.background_area(Some(&first), tree.column(0).as_ref());
+            Some(area.height()).filter(|height| *height > 0)
+        });
+        height.unwrap_or(22).into()
+    }
+}

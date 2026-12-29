@@ -754,3 +754,21 @@ fn test_code_card_paints_one_uniform_surface_down_to_its_footer() {
         );
     });
 }
+
+#[test]
+fn test_many_missing_pictures_leave_nothing_to_do() {
+    run(|| {
+        let missing: String = (0..400)
+            .map(|n| format!("![no {n}](none/{n}.png)\n"))
+            .collect();
+        let fx = Fx::new(&format!("# Pictures\n\n{missing}\nend"));
+        let bar = fx.tab.source_scroll.vadjustment();
+        for place in [0.5, 1.0, 0.0] {
+            bar.set_value(place * (bar.upper() - bar.page_size()));
+            pump(20);
+            settle(&fx.live);
+            assert!(!fx.live.pending());
+        }
+        assert!(fx.widgets("image").is_empty());
+    });
+}

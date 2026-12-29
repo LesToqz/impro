@@ -3,9 +3,44 @@
 use super::{
     model::BOTTOM_MARGIN, structure::INTERACTIVE, Aim, Inner, Kind, Role, Slot, BAND, TABLE_BAND,
 };
-use crate::{blockedit, mdview};
+use crate::{
+    blockedit,
+    livetable::{self, TableView},
+    mdview,
+};
 use gtk::prelude::*;
-use std::collections::BTreeSet;
+use impro_ui::glide;
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
+
+/// Where a widget lies.
+#[derive(Default)]
+pub(crate) struct Place {
+    /// What its place on the line came from. GTK has to lay out the paragraph to find it, which
+    /// takes longer than all the rest, so it is kept as long as this stays the same.
+    line: Cell<Option<Line>>,
+    /// From the left edge of the text, and from the top of the line.
+    at: Cell<(i32, i32)>,
+    /// Where GTK knows it to be, in the text.
+    moved: Cell<(i32, i32)>,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Line {
+    height: i32,
+    /// The last line of a code block: its top, as seen from this one, and its height.
+    last: (i32, i32),
+    lead: i32,
+    below: i32,
+    /// The height that the widget wants to have.
+    own: i32,
+    widths: Widths,
+    styled: u32,
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Widths {
+    margin: i32,
+    column: i32,
+    view: i32,
+}
 
 impl Inner {
     // -- caret --------------------------------------------------------------
@@ -188,7 +223,6 @@ impl Inner {
         *self.active.borrow_mut() = active;
         self.last_caret.set(Some(offset));
         self.queue_layout();
-        self.view.queue_draw();
     }
 
     pub(super) fn tables(&self) -> crate::livetable::Tables {
@@ -230,37 +264,83 @@ impl Inner {
         *self.fill_idle.borrow_mut() = Some(id);
     }
 
-    /// Build table cells (visible rows first) for one slice; true while cells remain.
+    /// Build table cells for one slice; true while cells remain. What is seen comes first, then what
+    /// is near, and at last the rest of the small tables.
     fn fill_tables(&self) -> bool {
         let Some(tables) = self.tables.borrow().clone() else {
             return false;
         };
         let started = std::time::Instant::now();
-        let height = self.view.allocated_height();
-        loop {
-            if started.elapsed() >= super::SLICE {
-                self.note_slice(started);
-                return true;
-            }
-            let mut more = false;
-            let views = tables.views();
-            for view in &views {
-                let top = view
-                    .widget()
-                    .translate_coordinates(&self.view, 0, 0)
-                    .map_or(0, |(_, y)| y);
-                let first = (-top).max(0) / crate::livetable::ROW_ESTIMATE;
-                let last = (height - top).max(0) / crate::livetable::ROW_ESTIMATE + 1;
-                more |= view.fill_visible_slice(first as usize..last as usize);
-            }
-            if !more {
-                for view in &views {
-                    more |= view.fill_slice();
+        let more = self.fill_slice(&tables.views(), &|| started.elapsed() >= super::SLICE);
+        self.note_slice(started);
+        more
+    }
+
+    /// Each time at least one cell or row is done, so this comes to an end however slow it is.
+    fn fill_slice(&self, views: &[TableView], late: &dyn Fn() -> bool) -> bool {
+        let page = self.view.allocated_height();
+        for around in [0, page / 2] {
+            for view in views {
+                let top = self.table_top(view);
+                if top
+                    .is_some_and(|top| view.fill_between(-top - around, page - top + around, late))
+                {
+                    return true;
                 }
             }
-            if !more {
-                self.note_slice(started);
-                return false;
+        }
+        for view in views {
+            if !view.large() {
+                while view.fill_slice() {
+                    if late() {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            let Some(top) = self.table_top(view) else {
+                continue;
+            };
+            let Some(moved) = view.measure(-top, late) else {
+                return true;
+            };
+            if let Some(adjustment) = self.view.vadjustment().filter(|_| moved != 0 && top < 0) {
+                // Rows above the viewport got another height.
+                self.size_replacements();
+                adjustment.set_value(adjustment.value() + f64::from(moved));
+            }
+            if view.drop_outside(-top - page, 2 * page - top, late) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Where the grid of a table begins in the view, once the table has its place.
+    fn table_top(&self, view: &TableView) -> Option<i32> {
+        let blocks = self.blocks.borrow();
+        let index = blocks.find_id(view.block().id)?;
+        let slots = &blocks.items[index].widgets;
+        let place = &slots.iter().find(|s| s.role == Role::Table)?.place;
+        place.line.get()?;
+        Some(place.moved.get().1 + livetable::GUTTER - self.view.visible_rect().y())
+    }
+
+    /// The rows of large tables that came into view have to be there at once, those near it soon.
+    fn show_rows(&self, allocating: bool) {
+        let Some(tables) = self.tables.borrow().clone() else {
+            return;
+        };
+        let page = self.view.allocated_height();
+        for view in tables.views().iter().filter(|view| view.large()) {
+            let Some(top) = self.table_top(view) else {
+                continue;
+            };
+            if !allocating {
+                view.fill_between(-top, page - top, &|| false);
+            }
+            if !view.filled(-top - page / 4, page - top + page / 4) {
+                self.queue_fill();
             }
         }
     }
@@ -362,103 +442,162 @@ impl Inner {
         }
     }
 
-    // -- widgets: realize near the viewport, place every frame -----------------
+    // -- widgets: made and shown near the viewport, and put in their places ----------------
 
-    /// Create or release block widgets for the current viewport band.
-    fn manage_band(&self, first: usize, last: usize) {
-        let (lo, hi) = self.band_bounds(first, last);
-        let (far_lo, far_hi) = (first.saturating_sub(3 * BAND), last + 3 * BAND);
-        let todo: Vec<(usize, bool)> = {
-            let blocks = self.blocks.borrow();
-            let top = blocks.len();
-            let mut todo = Vec::new();
-            let (table_lo, table_hi) = (first.saturating_sub(TABLE_BAND), last + TABLE_BAND);
-            let (from, to) = (lo.min(top), (hi + 1).min(top));
-            for (index, deco) in blocks.items[from..to].iter().enumerate() {
-                let index = from + index;
-                // Tables are the heaviest widgets: they join the band later than the rest.
-                if deco.table.is_some() && (index < table_lo || index > table_hi) {
-                    continue;
-                }
-                if deco.painted && !deco.wants.is_empty() && deco.widgets.is_empty() {
-                    todo.push((index, true));
-                }
-            }
-            let (table_far_lo, table_far_hi) =
-                (first.saturating_sub(3 * TABLE_BAND), last + 3 * TABLE_BAND);
-            if let Some(tables) = self.tables.borrow().as_ref() {
-                for view in tables.views() {
-                    if let Some(index) = blocks.find_id(view.block().id) {
-                        if (index < table_far_lo || index > table_far_hi)
-                            && !todo.contains(&(index, false))
-                        {
-                            todo.push((index, false));
-                        }
-                    }
-                }
-            }
-            // Widgets far from the viewport are released, but only rescan the whole
-            // list when the viewport moved far since the last scan.
-            let moved = first.abs_diff(self.last_scan.get()) > BAND / 2;
-            if moved || self.band.get().0 == usize::MAX {
-                self.last_scan.set(first);
-                self.band.set((0, 0));
-                let released = |i: usize| i < far_lo || i > far_hi;
-                for (index, deco) in blocks.items.iter().enumerate() {
-                    if released(index)
-                        && !deco.widgets.is_empty()
-                        && !todo.contains(&(index, false))
-                    {
-                        todo.push((index, false));
-                    }
-                }
-            }
-            todo
-        };
-        for (index, realize) in todo {
-            if realize {
-                self.realize(index);
-            } else {
-                self.release(index);
-            }
-        }
-    }
-
-    /// Per-frame placement of the realized widgets and details.
+    /// Bring everything around the viewport up to date.
     pub(super) fn position(&self) {
         let started = std::time::Instant::now();
-        self.position_inner();
+        self.follow();
+        while self.prepare(None) {}
         self.slow("position", started);
     }
 
-    fn position_inner(&self) {
+    /// The text moved, or lines above it got another height: what is seen has to be right in the
+    /// same picture. What may come next is made when there is time.
+    pub(super) fn follow(&self) {
         if !self.enabled.get() || !self.view.is_realized() {
             return;
         }
-        let Some((first, last)) = self.visible_blocks() else {
+        let allocating = self.allocating.get();
+        if let Some((first, last)) = self.visible_blocks() {
+            if self.unpainted.get() > 0 && !self.unpainted_in(first, last).is_empty() {
+                *self.aim.borrow_mut() = Aim::default();
+                self.hint.set(None);
+                self.schedule(INTERACTIVE);
+            }
+            if !allocating {
+                for index in self.bare_blocks(first, last, first, last) {
+                    self.realize(index);
+                }
+            }
+            let widths = self.widths();
+            for index in first..=last {
+                self.place_block(index, widths);
+            }
+            let visible = self.view.visible_rect();
+            let (top, bottom) = (visible.y(), visible.y() + visible.height());
+            let (from, to) = self.shown.get();
+            let near = visible.height() / 2;
+            if allocating || from > top - near || to < bottom + near {
+                self.queue_position();
+            }
+        }
+        self.show_rows(allocating);
+        if !allocating {
             self.position_details();
+        }
+    }
+
+    fn queue_position(&self) {
+        if self.position_idle.borrow().is_some() {
             return;
-        };
-        if self.unpainted.get() > 0 && !self.unpainted_in(first, last).is_empty() {
-            *self.aim.borrow_mut() = Aim::default();
-            self.hint.set(None);
-            self.schedule(INTERACTIVE);
         }
-        self.manage_band(first, last);
-        let width = self.column_width();
+        let weak = self.weak.clone();
+        let id = glib::idle_add_local_full(glib::Priority::LOW, move || {
+            let Some(s) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if s.prepare(Some(super::SLICE)) {
+                return glib::ControlFlow::Continue;
+            }
+            s.position_idle.borrow_mut().take();
+            glib::ControlFlow::Break
+        });
+        *self.position_idle.borrow_mut() = Some(id);
+    }
+
+    /// Make the widgets of the blocks up to a page away from the viewport and put them in their
+    /// places, and drop those far away. Returns whether there is more to do after `limit`.
+    fn prepare(&self, limit: Option<std::time::Duration>) -> bool {
+        if !self.enabled.get() || !self.view.is_realized() {
+            return false;
+        }
+        let Some((first, last)) = self.visible_blocks() else {
+            return false;
+        };
         let visible = self.view.visible_rect();
-        let (top, bottom) = (visible.y(), visible.y() + visible.height());
-        let (lo, hi) = (first.saturating_sub(3 * BAND), last + 3 * BAND);
-        let range: Vec<usize> = {
-            let blocks = self.blocks.borrow();
-            (lo..=hi.min(blocks.len().saturating_sub(1)))
-                .filter(|&i| i < blocks.len() && !blocks.items[i].widgets.is_empty())
-                .collect()
-        };
-        for index in range {
-            self.place_block(index, width, top, bottom);
+        let page = visible.height();
+        let (top, bottom) = (visible.y(), visible.y() + page);
+        let (mut from, mut to) = self.shown.get();
+        if from > top - page / 2 || to < bottom + page / 2 {
+            (from, to) = (top - page, bottom + page);
         }
-        self.position_details();
+        let (lo, hi) = {
+            let (start, _) = self.view.line_at_y(from);
+            let (end, _) = self.view.line_at_y(to);
+            let blocks = self.blocks.borrow();
+            (blocks.index(start.offset()), blocks.index(end.offset()))
+        };
+        let started = std::time::Instant::now();
+        let late = || limit.is_some_and(|limit| started.elapsed() >= limit);
+        let near = (lo.min(first.saturating_sub(BAND)), hi.max(last + BAND));
+        // At least one gets its widgets or its place each time, so this comes to an end.
+        for index in self.bare_blocks(near.0, near.1, first, last) {
+            self.realize(index);
+            // There is nothing yet for a picture that is still being read, or that is missing.
+            let blocks = self.blocks.borrow();
+            let made = blocks
+                .items
+                .get(index)
+                .is_some_and(|b| !b.widgets.is_empty());
+            drop(blocks);
+            if made && late() {
+                return true;
+            }
+        }
+        let widths = self.widths();
+        for index in lo..=hi {
+            if self.place_block(index, widths) && late() {
+                return true;
+            }
+        }
+        self.shown.set((from, to));
+        self.release_far(near, first, last);
+        for index in (near.0.saturating_sub(2 * BAND)..lo).chain(hi + 1..=near.1 + 2 * BAND) {
+            self.hide_block(index);
+        }
+        self.slow("prepare", started);
+        false
+    }
+
+    /// The painted blocks in `lo..=hi` that still have no widgets, where `first..=last` is seen.
+    fn bare_blocks(&self, lo: usize, hi: usize, first: usize, last: usize) -> Vec<usize> {
+        let blocks = self.blocks.borrow();
+        let end = blocks.len().min(hi + 1);
+        // Tables are the heaviest widgets: they join later than the rest.
+        let tables = first.saturating_sub(TABLE_BAND)..=last + TABLE_BAND;
+        (lo.min(end)..end)
+            .filter(|index| {
+                let deco = &blocks.items[*index];
+                let far = deco.table.is_some() && !tables.contains(index);
+                deco.painted && !deco.wants.is_empty() && deco.widgets.is_empty() && !far
+            })
+            .collect()
+    }
+
+    /// Drop the widgets of blocks far away from those in `near`, and tables far from the viewport.
+    fn release_far(&self, near: (usize, usize), first: usize, last: usize) {
+        let mut far = Vec::new();
+        {
+            let blocks = self.blocks.borrow();
+            let close = first.saturating_sub(3 * TABLE_BAND)..=last + 3 * TABLE_BAND;
+            if let Some(tables) = self.tables.borrow().as_ref() {
+                let views = tables.views();
+                let views = views.iter().filter_map(|v| blocks.find_id(v.block().id));
+                far.extend(views.filter(|index| !close.contains(index)));
+            }
+            // This looks at the whole note, so only when the viewport moved far since last time.
+            if first.abs_diff(self.last_scan.get()) > BAND / 2 {
+                self.last_scan.set(first);
+                let close = near.0.saturating_sub(2 * BAND)..=near.1 + 2 * BAND;
+                let widgets = blocks.items.iter().enumerate();
+                let widgets = widgets.filter(|(i, b)| !close.contains(i) && !b.widgets.is_empty());
+                far.extend(widgets.map(|(i, _)| i));
+            }
+        }
+        for index in far {
+            self.release(index);
+        }
     }
 
     fn unpainted_in(&self, first: usize, last: usize) -> Vec<usize> {
@@ -469,11 +608,20 @@ impl Inner {
             .collect()
     }
 
-    fn place_block(&self, index: usize, width: i32, top: i32, bottom: i32) {
+    fn widths(&self) -> Widths {
+        Widths {
+            margin: self.view.left_margin(),
+            column: self.column_width(),
+            view: self.view.allocated_width(),
+        }
+    }
+
+    /// Put the widgets of a block where they belong, and let them be seen. False if they were there.
+    fn place_block(&self, index: usize, widths: Widths) -> bool {
         let (start, end, lead, below, slots, lead_tag) = {
             let blocks = self.blocks.borrow();
-            let Some(deco) = blocks.items.get(index) else {
-                return;
+            let Some(deco) = blocks.items.get(index).filter(|b| !b.widgets.is_empty()) else {
+                return false;
             };
             (
                 blocks.spans[index].0,
@@ -484,109 +632,174 @@ impl Inner {
                 deco.lead_tag.clone(),
             )
         };
+        let mut worked = false;
+        // The parts of a code card lie on the same line.
+        let mut known = None;
+        let last = std::cell::OnceCell::new();
         for slot in slots {
-            let widget = &slot.widget;
-            let iter = self.iter(start + slot.rel);
-            let rect = crate::char_location(&self.view, &iter);
-            let (mut x, mut y) = (self.view.left_margin(), rect.y());
-            let mut height = widget.preferred_height().1;
-            match slot.role {
-                Role::Tools => {
-                    x += 1;
-                    let (line_y, line_height) = self.view.line_yrange(&iter);
-                    widget.set_size_request(
-                        width - 2,
-                        impro_ui::scale::px(28).max(line_height - lead - 1),
-                    );
-                    y = line_y + lead + 1;
+            let offset = start + slot.rel;
+            let (iter, (top, height)) = match known {
+                Some((at, line)) if at == offset => line,
+                _ => {
+                    let iter = self.iter(offset);
+                    (iter, self.view.line_yrange(&iter))
                 }
-                Role::CodeCard | Role::CodeFooter | Role::CodeSideLeft | Role::CodeSideRight => {
-                    let (line_y, line_height) = self.view.line_yrange(&iter);
-                    let top_y = line_y + lead;
-                    let tail = self.iter(start.max(end - 1));
-                    let (mut bottom_y, mut bottom_height) = self.view.line_yrange(&tail);
-                    if bottom_y == line_y {
-                        bottom_y += lead;
-                        bottom_height -= lead;
-                    }
-                    let tail_end = bottom_y + bottom_height + below;
-                    y = top_y;
-                    height = impro_ui::scale::px(36).max(tail_end - 8 - y);
-                    if slot.role == Role::CodeFooter {
-                        y = bottom_y;
-                        x += 1;
-                        height = 1.max(tail_end - y - 9);
-                    }
-                    let side = matches!(slot.role, Role::CodeSideLeft | Role::CodeSideRight);
-                    if side {
-                        x += if slot.role == Role::CodeSideLeft {
-                            1
-                        } else {
-                            width - 16
-                        };
-                        y = line_y + line_height;
-                        height = 1.max(bottom_y - y);
-                    }
-                    // The right piece reaches the view's edge (see `code_widgets`).
-                    let right_edge = self.view.allocated_width() - x;
-                    widget.set_size_request(
-                        match slot.role {
-                            Role::CodeSideLeft => 15,
-                            Role::CodeSideRight => 15.max(right_edge),
-                            Role::CodeFooter => width - 2,
-                            _ => width,
-                        },
-                        height,
-                    );
-                }
-                Role::Marker => {
-                    x += impro_ui::scale::px(slot.data);
-                    // Centre on the text line: a task box is shorter than the line and sat on
-                    // its top edge, above the words it belongs to.
-                    y = rect.y() + ((rect.height() - height) / 2).max(0);
-                }
-                Role::Table | Role::Image | Role::Rule => {
-                    height = match slot.role {
-                        Role::Table => lead_tag
-                            .as_ref()
-                            .map_or(0, |t| t.property::<i32>("pixels-above-lines") - lead),
-                        Role::Image => widget
-                            .downcast_ref::<gtk::Image>()
-                            .and_then(|i| i.pixbuf())
-                            .map_or(0, |p| p.height()),
-                        _ => slot.data,
-                    };
-                    y -= height;
-                    if slot.role == Role::Rule {
-                        y += height / 2;
-                    }
-                    // A table keeps the `(width, -1)` request `size_replacements` measures
-                    // with; a different one here would resize it on every layout pass.
-                    widget.set_size_request(
-                        if slot.role != Role::Image { width } else { -1 },
-                        match slot.role {
-                            Role::Rule => 1,
-                            Role::Table => -1,
-                            _ => height,
-                        },
-                    );
-                }
-                Role::Quote => {
-                    let (line_y, line_height) = self.view.line_yrange(&iter);
-                    y = line_y + lead + 3;
-                    widget.set_size_request(2, 18.max(line_height - lead + below - 6));
-                    x += 4;
-                }
+            };
+            known = Some((offset, (iter, (top, height))));
+            let line = Line {
+                height,
+                last: if slot.role.is_code() {
+                    let (y, height) = *last.get_or_init(|| {
+                        let iter = self.iter(start.max(end - 1));
+                        self.view.line_yrange(&iter)
+                    });
+                    (y - top, height)
+                } else {
+                    (0, 0)
+                },
+                lead,
+                below,
+                own: slot.widget.preferred_height().1,
+                widths,
+                styled: self.styled.get(),
+            };
+            let place = &slot.place;
+            let changed = place.line.replace(Some(line)) != Some(line);
+            if changed {
+                self.fit(&slot, &iter, top, &line, lead_tag.as_ref());
             }
-            let visible = y + height >= top && y <= bottom;
-            widget.set_visible(visible);
-            if visible {
-                let (wx, wy) = self
-                    .view
-                    .buffer_to_window_coords(gtk::TextWindowType::Widget, x, y);
-                move_child(&self.view, widget, wx, wy);
+            let (x, y) = place.at.get();
+            let moved = place.moved.replace((x, top + y)) != (x, top + y);
+            if moved {
+                self.view.move_child(&slot.holder, x, top + y);
+            }
+            let seen = slot.holder.is_child_visible();
+            if moved || changed || !seen {
+                allocate_child(&self.view, &slot.holder, x, top + y);
+                worked = true;
+            }
+            if !seen {
+                slot.holder.set_child_visible(true);
             }
         }
+        worked
+    }
+
+    fn hide_block(&self, index: usize) {
+        let slots = match self.blocks.borrow().items.get(index) {
+            Some(deco) if !deco.widgets.is_empty() => deco.widgets.clone(),
+            _ => return,
+        };
+        for slot in slots {
+            slot.holder.set_child_visible(false);
+        }
+    }
+
+    /// Give a widget its size, and find its place on its line.
+    fn fit(
+        &self,
+        slot: &Slot,
+        iter: &gtk::TextIter,
+        line_y: i32,
+        line: &Line,
+        lead_tag: Option<&gtk::TextTag>,
+    ) {
+        let widget = &slot.widget;
+        let Line { lead, below, .. } = *line;
+        let line_height = line.height;
+        let width = line.widths.column;
+        let mut x = line.widths.margin;
+        let mut y;
+        match slot.role {
+            Role::Tools => {
+                x += 1;
+                widget.set_size_request(
+                    width - 2,
+                    impro_ui::scale::px(28).max(line_height - lead - 1),
+                );
+                y = line_y + lead + 1;
+            }
+            Role::CodeCard | Role::CodeFooter | Role::CodeSideLeft | Role::CodeSideRight => {
+                let top_y = line_y + lead;
+                let (mut bottom_y, mut bottom_height) = (line_y + line.last.0, line.last.1);
+                if bottom_y == line_y {
+                    bottom_y += lead;
+                    bottom_height -= lead;
+                }
+                let tail_end = bottom_y + bottom_height + below;
+                y = top_y;
+                let mut height = impro_ui::scale::px(36).max(tail_end - 8 - y);
+                if slot.role == Role::CodeFooter {
+                    y = bottom_y;
+                    x += 1;
+                    height = 1.max(tail_end - y - 9);
+                }
+                let side = matches!(slot.role, Role::CodeSideLeft | Role::CodeSideRight);
+                if side {
+                    x += if slot.role == Role::CodeSideLeft {
+                        1
+                    } else {
+                        width - 16
+                    };
+                    y = line_y + line_height;
+                    height = 1.max(bottom_y - y);
+                }
+                // The right piece reaches the view's edge (see `code_widgets`).
+                let right_edge = line.widths.view - x;
+                widget.set_size_request(
+                    match slot.role {
+                        Role::CodeSideLeft => 15,
+                        Role::CodeSideRight => 15.max(right_edge),
+                        Role::CodeFooter => width - 2,
+                        _ => width,
+                    },
+                    height,
+                );
+            }
+            Role::Marker => {
+                x += impro_ui::scale::px(slot.data);
+                // Centre on the text line: a task box is shorter than the line and sat on
+                // its top edge, above the words it belongs to.
+                let rect = crate::char_location(&self.view, iter);
+                y = rect.y() + ((rect.height() - line.own) / 2).max(0);
+            }
+            Role::Table | Role::Image | Role::Rule => {
+                let height = match slot.role {
+                    Role::Table => {
+                        lead_tag.map_or(0, |t| t.property::<i32>("pixels-above-lines") - lead)
+                    }
+                    Role::Image => widget
+                        .downcast_ref::<gtk::Image>()
+                        .and_then(|i| i.pixbuf())
+                        .map_or(0, |p| p.height()),
+                    _ => slot.data,
+                };
+                y = crate::char_location(&self.view, iter).y() - height;
+                if slot.role == Role::Rule {
+                    y += height / 2;
+                }
+                // A table keeps the `(width, -1)` request `size_replacements` measures
+                // with; a different one here would resize it on every layout pass.
+                widget.set_size_request(
+                    if slot.role != Role::Image { width } else { -1 },
+                    match slot.role {
+                        Role::Rule => 1,
+                        Role::Table => -1,
+                        _ => height,
+                    },
+                );
+            }
+            Role::Quote => {
+                y = line_y + lead + 3;
+                widget.set_size_request(2, 18.max(line_height - lead + below - 6));
+                x += 4;
+            }
+        }
+        if slot.role == Role::Table {
+            // The room for the grips.
+            (x, y) = (x - livetable::GUTTER, y - livetable::GUTTER);
+        }
+        slot.place.at.set((x, y - line_y));
     }
 
     fn detail_label(&self, class: &str) -> gtk::Label {
@@ -597,16 +810,17 @@ impl Inner {
         label
             .style_context()
             .add_provider(&self.provider, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
-        add_child(&self.view, label.upcast_ref());
+        self.hold(label.upcast_ref(), 0);
         label
     }
 
     fn place_detail(&self, label: &gtk::Label, x: i32, y: i32) {
-        let (x, y) = self
-            .view
-            .buffer_to_window_coords(gtk::TextWindowType::Widget, x, y);
-        move_child(&self.view, label.upcast_ref(), x, y);
-        label.show();
+        if let Some(holder) = label.parent() {
+            label.show();
+            self.view.move_child(&holder, x, y);
+            allocate_child(&self.view, &holder, x, y);
+            holder.set_child_visible(true);
+        }
     }
 
     /// The "Type '/' for commands" hint on an empty line.
@@ -654,6 +868,9 @@ impl Inner {
             self.place_detail(&label, rect.x() + 4, rect.y());
         } else if let Some(label) = self.placeholder.borrow().clone() {
             label.hide();
+            if let Some(holder) = label.parent() {
+                holder.set_child_visible(false);
+            }
         }
     }
 }
@@ -663,41 +880,80 @@ impl Inner {
     pub(super) fn attach(&self, widget: &gtk::Widget, rel: i32, role: Role, data: i32) -> Slot {
         widget.set_no_show_all(true);
         self.provide(widget);
-        add_child(&self.view, widget);
+        // The grips of a table lie to the left of it and above it.
+        let room = if role == Role::Table {
+            livetable::GUTTER
+        } else {
+            0
+        };
         Slot {
             widget: widget.clone(),
+            holder: self.hold(widget, room),
             rel,
             role,
             data,
+            place: Rc::default(),
         }
+    }
+
+    /// Put `child` on the text, with `room` to the left of it and above it. It is seen once
+    /// `set_child_visible` says so.
+    fn hold(&self, child: &gtk::Widget, room: i32) -> gtk::EventBox {
+        let free = self.holders.borrow_mut().pop();
+        let holder = free.unwrap_or_else(|| self.new_holder());
+        child.show();
+        if room > 0 {
+            let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            inside.set_margin_start(room);
+            inside.set_margin_top(room);
+            inside.add(child);
+            inside.show();
+            holder.add(&inside);
+        } else {
+            holder.add(child);
+        }
+        holder
+    }
+
+    /// Destroy what is in `holder`, and keep that for the next one.
+    pub(super) fn let_go(&self, holder: &gtk::EventBox) {
+        holder.set_child_visible(false);
+        if let Some(child) = holder.child() {
+            unsafe { child.destroy() };
+        }
+        self.holders.borrow_mut().push(holder.clone());
+    }
+
+    /// A widget on the text lies in a holder, which has a window of its own in that of the text. So
+    /// GTK moves it along when the text scrolls, and neither places nor paints it again for that.
+    fn new_holder(&self) -> gtk::EventBox {
+        let holder = gtk::EventBox::new();
+        holder.set_no_show_all(true);
+        // Not `hide` and `show`: GTK paints the whole view again for them.
+        holder.set_child_visible(false);
+        holder.show();
+        holder.connect_realize(|holder| {
+            if let Some(window) = holder.window() {
+                // The text gets the clicks, except those on buttons and the like.
+                window.set_pass_through(true);
+                // They have the usual pointer, not that of the text.
+                let pointer = gdk::Cursor::from_name(&window.display(), "default");
+                window.set_cursor(pointer.as_ref());
+            }
+        });
+        // GTK adds the place of what is in it, but as seen from another window. The result changes with
+        // each step of a scroll, and then it paints all of the holder again.
+        holder.connect_size_allocate(|holder, place| holder.set_clip(place));
+        let view = &self.view;
+        glide::quietly(|| view.add_child_in_window(&holder, gtk::TextWindowType::Text, 0, 0));
+        holder
     }
 }
 
-/// Key of the window position a child of the view was last moved to.
-const AT_KEY: &str = "impro-livemd-at";
-
-/// Add `child` to the view's widget window at the origin (it is moved when placed).
-fn add_child(view: &gtk::TextView, child: &gtk::Widget) {
-    view.add_child_in_window(child, gtk::TextWindowType::Widget, 0, 0);
-    // SAFETY: the key is only ever set to an `(i32, i32)` (see `move_child`).
-    unsafe {
-        child.set_data(AT_KEY, (0i32, 0i32));
-    }
-}
-
-/// Move a child of the view's widget window to (`x`, `y`) unless it was already sent there.
-///
-/// The request is remembered rather than compared with the child's allocation: GTK allocates
-/// the child only on the next layout pass, so two placements within one frame compared
-/// against a stale allocation and could leave the child at the earlier position. Moving it
-/// unconditionally would queue a resize from every frame.
-pub(super) fn move_child(view: &gtk::TextView, child: &gtk::Widget, x: i32, y: i32) {
-    // SAFETY: the key is only ever set to an `(i32, i32)`, here.
-    let last = unsafe { child.data::<(i32, i32)>(AT_KEY).map(|at| *at.as_ref()) };
-    if last != Some((x, y)) {
-        unsafe {
-            child.set_data(AT_KEY, (x, y));
-        }
-        view.move_child(child, x, y);
-    }
+/// Let a child of the view have its new place and size at once. GTK does that when it places the
+/// whole window, but not if it is doing so already.
+fn allocate_child(view: &gtk::TextView, holder: &impl IsA<gtk::Widget>, x: i32, y: i32) {
+    let (size, _) = holder.preferred_size();
+    let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Text, x, y);
+    holder.size_allocate(&gtk::Allocation::new(x, y, size.width, size.height));
 }

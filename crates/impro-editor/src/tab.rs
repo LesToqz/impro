@@ -6,15 +6,37 @@ use crate::{
 };
 use gtk::prelude::*;
 use impro_markdown::{LiveMarkdown, SlashMenu, MAX_BYTES};
+use impro_ui::glide::Glide;
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     time::{Instant, SystemTime},
 };
+/// When the caret passes the left or right edge, so many letters more come into view.
+const ROOM: i32 = 6;
+/// Letters that are written from right to left, and signs that make others go that way: the blocks
+/// that Unicode keeps for such scripts, and its marks for the direction.
+fn from_right_to_left(c: char) -> bool {
+    matches!(c,
+        '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}'
+        | '\u{10800}'..='\u{10fff}' | '\u{1e800}'..='\u{1efff}'
+        | '\u{200f}' | '\u{202b}' | '\u{202e}' | '\u{2067}')
+}
+/// What a tab still has to take over from the settings of the panel. GTK measures all of its text
+/// again for another font, so only the tab that is seen does this at once, and the others when they
+/// are shown.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Outdated {
+    pub syntax: bool,
+    pub chrome: bool,
+    pub font: bool,
+    pub indent: bool,
+}
 /// Stable file-tab handle. Release handles when checking final buffer destruction.
 pub struct EditorTab {
     panel: glib::WeakRef<EditorPanel>,
+    outdated: Cell<Outdated>,
     path: RefCell<PathBuf>,
     resolved_path: RefCell<PathBuf>,
     pub(crate) language_name: Cell<&'static str>,
@@ -59,6 +81,11 @@ pub struct EditorTab {
     /// The line that `show_at_top` keeps at the top of the view.
     aim: RefCell<Option<gtk::TextMark>>,
     max_load_slice: Cell<std::time::Duration>,
+    /// The widths of a tab and of a letter in pixels.
+    tab_width: Cell<i32>,
+    letter: Cell<i32>,
+    /// The view is about to look whether the caret is at its left or right edge.
+    passing: Cell<bool>,
     paint_source: Rc<RefCell<Option<glib::SourceId>>>,
     preview: Cell<bool>,
     /// The deferred comparison with the saved text (see `sync_dirty`).
@@ -96,7 +123,6 @@ impl EditorTab {
         view.set_pixels_below_lines(1);
         view.set_wrap_mode(gtk::WrapMode::None);
         view.set_left_margin(0);
-        view.set_right_margin(12);
         if std::env::var_os("IMPRO_EDITOR_TRACE").is_some() {
             let once = Rc::new(Cell::new(false));
             let seen = once.clone();
@@ -134,13 +160,17 @@ impl EditorTab {
             .style_context()
             .add_class("impro-editor-scroll");
         source_scroll.set_overlay_scrolling(false);
-        source_scroll.add(&view);
+        let text = view.downgrade();
+        let glide = Glide::add(&source_scroll, &view, move || {
+            text.upgrade().map_or(20.0, |view| line_height(&view))
+        });
         let page = gtk::Overlay::new();
         page.add(&source_scroll);
         let header = TabHeader::new("Close file", None);
         let history = History::new(&buffer);
         history.set_loading(true);
         let tab = Rc::new(Self {
+            outdated: Cell::default(),
             panel: panel.downgrade(),
             language_name: Cell::new(language_name),
             path: RefCell::new(path),
@@ -178,6 +208,9 @@ impl EditorTab {
             nudge: gtk::TextTag::builder().scale(1.0).build(),
             aim: RefCell::new(None),
             max_load_slice: Cell::new(initial_apply),
+            tab_width: Cell::new(0),
+            letter: Cell::new(1),
+            passing: Cell::new(false),
             paint_source: Rc::new(RefCell::new(None)),
             preview: Cell::new(false),
             dirty_check: RefCell::new(None),
@@ -233,6 +266,7 @@ impl EditorTab {
                 }
                 t.revision.set(t.revision.get() + 1);
                 t.follow_caret();
+                t.pass_edge();
                 // Editing keeps a preview tab.
                 if t.preview.get() {
                     t.set_preview(false);
@@ -329,6 +363,13 @@ impl EditorTab {
             }
         }
         let weak = Rc::downgrade(&tab);
+        glide.connect_by_hand(move || {
+            if let Some(t) = weak.upgrade() {
+                t.follow.set(false);
+                t.drop_aim();
+            }
+        });
+        let weak = Rc::downgrade(&tab);
         view.connect_scroll_event(move |_, _| {
             if let Some(t) = weak.upgrade() {
                 t.follow.set(false);
@@ -361,6 +402,17 @@ impl EditorTab {
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
+            }
+        });
+        let weak = Rc::downgrade(&tab);
+        view.connect_move_cursor(move |view, step, count, select| {
+            let Some(t) = weak.upgrade() else {
+                return;
+            };
+            t.pass_edge();
+            if step == gtk::MovementStep::VisualPositions && t.in_long_line() {
+                view.stop_signal_emission_by_name("move-cursor");
+                view.emit_move_cursor(gtk::MovementStep::LogicalPositions, count, select);
             }
         });
         let weak = Rc::downgrade(&tab);
@@ -425,12 +477,15 @@ impl EditorTab {
         } else {
             self.sync_slash_menu();
         }
-        self.highlighter.set_active(
-            self.panel
-                .upgrade()
-                .and_then(|p| p.current_tab())
-                .is_some_and(|tab| Rc::ptr_eq(&tab, self)),
-        );
+        let panel = self.panel.upgrade().filter(|panel| {
+            let shown = panel.current_tab();
+            shown.is_some_and(|tab| Rc::ptr_eq(&tab, self))
+        });
+        self.highlighter.set_active(panel.is_some());
+        if let Some(panel) = panel {
+            // So far the find bar knows only the beginning.
+            panel.refresh_find();
+        }
         self.update_title();
         // A new note has a title and nothing else yet: write below it, not in front of it.
         let only_title = |text: &str| {
@@ -449,6 +504,60 @@ impl EditorTab {
         let all = self.buffer.selection_bounds() == Some((start, end));
         self.follow
             .set(self.view.is_focus() && !self.reloading.get() && !all);
+    }
+    /// Whether the caret is in a line in which a step to the left or right takes GTK long: it works
+    /// out all places that a caret can have there, one by one, and each takes longer in a longer line.
+    /// With 20,000 letters that is 8 s. A step in the text goes to the same place, unless a part of
+    /// the line is written from right to left.
+    fn in_long_line(&self) -> bool {
+        let mut start = self.buffer.iter_at_offset(self.cursor());
+        if self.view.wrap_mode() != gtk::WrapMode::None || start.chars_in_line() < 200 {
+            return false;
+        }
+        start.set_line_offset(0);
+        let mut end = start;
+        end.forward_to_line_end();
+        let line = self.buffer.text(&start, &end, true);
+        line.is_some_and(|line| !line.chars().any(from_right_to_left))
+    }
+    /// A key moves the caret. At the left or right edge GTK would glide on by one letter for each
+    /// key, which takes eight pictures of the whole view. So go on by some letters, and at once.
+    fn pass_edge(self: &Rc<Self>) {
+        if self.passing.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        // GTK has measured the line then and wants to glide, and the next picture is still to come.
+        glib::idle_add_local_full(glib::Priority::from(115), move || {
+            if let Some(t) = weak.upgrade() {
+                t.passing.set(false);
+                t.go_on_sideways();
+            }
+            glib::ControlFlow::Break
+        });
+    }
+    fn go_on_sideways(&self) {
+        let wraps = self.view.wrap_mode() != gtk::WrapMode::None;
+        if wraps || !self.follow.get() || self.closed.get() {
+            return;
+        }
+        let (letter, seen) = (self.letter.get(), self.view.visible_rect());
+        let caret = self
+            .view
+            .iter_location(&self.buffer.iter_at_offset(self.cursor()));
+        let (left, right) = (caret.x(), caret.x() + caret.width());
+        let target = if right + letter > seen.x() + seen.width() {
+            right + ROOM * letter - seen.width()
+        } else if left - letter < seen.x() {
+            left - ROOM * letter
+        } else {
+            return;
+        };
+        // GTK glides a longer way, so that the eye can follow.
+        if (target - seen.x()).abs() <= 5 * ROOM * letter {
+            let bar = self.source_scroll.hadjustment();
+            bar.set_value(f64::from(target));
+        }
     }
     /// Show a line at the top of the view.
     pub(crate) fn show_at_top(self: &Rc<Self>, line: i32) {
@@ -567,6 +676,10 @@ impl EditorTab {
     }
     pub fn text(&self) -> String {
         crate::buffer_text(&self.buffer)
+    }
+    /// Another one after each change, also while the file loads.
+    pub(crate) fn find_revision(&self) -> (u64, i32) {
+        (self.revision.get(), self.buffer.char_count())
     }
     pub fn history_len(&self) -> usize {
         self.history.len()
@@ -858,12 +971,56 @@ impl EditorTab {
         self.set_tab_stops();
         self.style_markdown();
     }
+    /// Take over what changed in the panel: now if the tab is seen, else when it is.
+    pub(crate) fn update_look(&self, changed: Outdated, seen: bool) {
+        let before = self.outdated.get();
+        let outdated = Outdated {
+            syntax: before.syntax || changed.syntax,
+            chrome: before.chrome || changed.chrome,
+            font: before.font || changed.font,
+            indent: before.indent || changed.indent,
+        };
+        let Some(panel) = self.panel.upgrade().filter(|_| seen) else {
+            self.outdated.set(outdated);
+            return;
+        };
+        self.outdated.take();
+        if outdated.syntax {
+            self.highlighter.set_style(&panel.syntax_style());
+        }
+        if outdated.chrome {
+            self.chrome.apply(&panel.chrome());
+        }
+        if outdated.font {
+            let family = panel.font_family();
+            self.chrome.set_font(panel.font_size(), family.as_deref());
+        }
+        if outdated.font || outdated.indent {
+            self.set_tab_stops();
+        }
+        if outdated.syntax || outdated.chrome || outdated.font {
+            self.style_markdown();
+        }
+    }
     pub fn set_tab_stops(&self) {
-        let width = self.panel.upgrade().map(|p| p.indent_width()).unwrap_or(4);
-        let layout = gutter::layout_for(&self.view, &" ".repeat(width as usize));
-        let mut tabs = pango::TabArray::new(1, true);
-        tabs.set_tab(0, pango::TabAlign::Left, layout.pixel_size().0);
-        self.view.set_tabs(&tabs);
+        let letters = self.panel.upgrade().map(|p| p.indent_width()).unwrap_or(4);
+        let layout = gutter::layout_for(&self.view, &" ".repeat(letters as usize));
+        let width = layout.pixel_size().0;
+        self.letter.set((width / letters as i32).max(1));
+        self.make_room();
+        // The style of the view changes also when the keyboard comes or goes, and GTK measures the
+        // whole text again after `set_tabs`.
+        if self.tab_width.replace(width) != width {
+            let mut tabs = pango::TabArray::new(1, true);
+            tabs.set_tab(0, pango::TabAlign::Left, width);
+            self.view.set_tabs(&tabs);
+        }
+    }
+    /// Leave room for some letters to the right of the longest line (see `go_on_sideways`).
+    fn make_room(&self) {
+        if self.view.wrap_mode() == gtk::WrapMode::None {
+            self.view.set_right_margin(ROOM * self.letter.get());
+        }
     }
     pub(crate) fn style_markdown(&self) {
         let renderer = self.md_renderer.borrow().clone();
@@ -880,6 +1037,7 @@ impl EditorTab {
             if let Some(r) = renderer {
                 r.set_enabled(false);
                 r.destroy();
+                self.make_room();
             }
             self.md_mode.set("source");
             if let Some(p) = self.panel.upgrade() {
@@ -1051,6 +1209,7 @@ impl EditorTab {
         self.chrome
             .set_highlight_line(panel.highlight_line() && !live);
         renderer.set_enabled(live);
+        self.make_room();
         self.sync_slash_menu();
         // The caret goes back to its place. Nobody moved it, so the view does not go there either.
         let follow = self.follow.get();
@@ -1144,6 +1303,11 @@ impl EditorTab {
         self.highlighter.destroy();
         self.chrome.destroy();
     }
+}
+/// The height of a line of source text in pixels.
+fn line_height(view: &gtk::TextView) -> f64 {
+    let text = gutter::layout_for(view, "0").pixel_size().1;
+    f64::from(text + view.pixels_above_lines() + view.pixels_below_lines())
 }
 /// Show `mode` on the Markdown toggle: `</>` for the source and an eye for the preview, with
 /// a tooltip naming what a click switches to.

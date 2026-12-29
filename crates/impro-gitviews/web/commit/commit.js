@@ -4,6 +4,7 @@
   const root = document.documentElement;
   let detail = null, models = [], pending = new Map(), split = false, reduceMotion = false;
   let observer = null, copyTimer = null, focusedFile = -1, paused = false;
+  let wanted = [], fetching = -1;
   const theme = {syntax: {}};
   const defaults = {
     bg: '#202127', fg: '#dcdde4', muted: '#989ba9', surface: '#25262e', surface2: '#2c2d37',
@@ -52,6 +53,7 @@
   function clear() {
     if (observer) observer.disconnect();
     clearTimeout(copyTimer); pending.clear(); models = []; focusedFile = -1;
+    wanted = []; fetching = -1;
     app.replaceChildren(); window.scrollTo(0, 0);
   }
   function updateCollapseButton() {
@@ -155,8 +157,9 @@
     const basename = file.path.slice(slash + 1), dirname = file.path.slice(0, slash + 1);
     const name = file.old_path && file.old_path !== file.path ? file.old_path + ' → ' + file.path : basename;
     const changed = (file.hunks || []).flatMap(h => h.lines).find(l => l.t === '+' || l.t === '-');
+    const line = file.line || (changed ? (changed.n || changed.o || 1) : 1);
     const open = button(name, 'file-name', e => {
-      e.stopPropagation(); post({type: 'open-file', path: file.path, line: changed ? (changed.n || changed.o || 1) : 1});
+      e.stopPropagation(); post({type: 'open-file', path: file.path, line});
     }, 'Open ' + file.path);
     path.append(open);
     if (dirname && !(file.old_path && file.old_path !== file.path)) path.append(el('span', 'directory', dirname));
@@ -260,8 +263,32 @@
     gap.node = el('div', 'gap'); gap.bar = el('div', 'gap-bar'); gap.node.append(gap.bar);
     m.gaps.push(gap); updateGap(m, gap); return gap.node;
   }
+  /* A large commit comes without the lines of its files. They are fetched when a file is opened, for
+   * one file after the other. */
+  function requestChanges(m) {
+    if (m.waiting) return;
+    m.waiting = true;
+    m.clip.replaceChildren(el('div', 'file-note', 'Loading changes…'));
+    wanted.push(models.indexOf(m)); fetchNext();
+  }
+  function fetchNext() {
+    while (fetching < 0 && wanted.length) {
+      const index = wanted.shift();
+      if (post({type: 'changes', index})) fetching = index;
+      else models[index].clip.replaceChildren(el('div', 'file-note', 'Open in impro to load the changes'));
+    }
+  }
+  function provideChanges(index, file) {
+    if (index !== fetching) return;
+    fetching = -1;
+    const m = models[index];
+    m.waiting = false;
+    if (file) { m.file = file; if (!m.collapsed) renderBody(m); }
+    fetchNext();
+  }
   function renderBody(m) {
     if (m.rendered) return;
+    if (m.file.later) { requestChanges(m); return; }
     // A layout switch rebuilds from the loaded-context model, without fetching again.
     const cached = m.gaps.map(g => ({...g, bar: null, node: null}));
     m.gaps = []; m.rendered = true; m.section.dataset.rendered = 'true';
@@ -324,7 +351,7 @@
     const files = el('div', 'files'); app.append(files);
     const list = data.files || [];
     const lineCount = list.reduce((sum, f) => sum + (f.hunks || []).reduce((n, h) => n + h.lines.length, 0), 0);
-    const collapsed = list.length > 40 || lineCount > 4000;
+    const collapsed = data.closed || list.length > 40 || lineCount > 4000;
     if ('IntersectionObserver' in window) observer = new IntersectionObserver(entries => {
       entries.forEach(entry => {
         if (!paused && entry.isIntersecting) { const m = models.find(model => model.section === entry.target); if (m && !m.collapsed) renderBody(m); }
@@ -450,6 +477,6 @@
     paused = false; root.classList.remove('paused');
     models.forEach(m => { if (!m.collapsed && !m.rendered) { if (observer) observer.observe(m.section); else renderBody(m); } });
   }
-  window.ImproCommit = {setCommit, setState, setTheme, provideContext, setSettings, pause, resume};
+  window.ImproCommit = {setCommit, setState, setTheme, provideContext, provideChanges, setSettings, pause, resume};
   setTheme(); setState('loading'); post({type: 'ready'});
 })();

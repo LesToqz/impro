@@ -242,6 +242,27 @@ begin
   RegWriteExpandStringValue(EnvRoot(), EnvKey(), 'Path', Paths);
 end;
 
+{ GTK does not use the cache of an icon folder that is older than the folder, and looks through all the icons
+  at each start then. The files keep the date of the build, and the folders get that of the installation. }
+procedure RenewIconCache(Theme: String);
+var
+  Cache: String;
+  Icons: AnsiString;
+begin
+  Cache := ExpandConstant('{app}\share\icons\') + Theme + '\icon-theme.cache';
+  if LoadStringFromFile(Cache, Icons) then
+    SaveStringToFile(Cache, Icons, False);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    RenewIconCache('Adwaita');
+    RenewIconCache('hicolor');
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usPostUninstall then

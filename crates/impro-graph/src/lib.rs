@@ -76,8 +76,8 @@
 //! ```
 //!
 //! Live updates the window forwards: [`GraphView::set_root`] (Open Folder),
-//! [`GraphView::file_saved`], [`GraphView::buffer_changed`] (unsaved text, applied
-//! 400 ms after the last change; `None` returns to the file on disk),
+//! [`GraphView::file_saved`], [`GraphView::buffer_changed`] (how to get the unsaved
+//! text, 400 ms after the last change; `None` returns to the file on disk),
 //! [`GraphView::path_renamed`], [`GraphView::path_deleted`] and
 //! [`GraphView::set_active_file`] (highlights the file and moves the local
 //! graph). Command palette entries map to [`GraphView::open_global`] (Open

@@ -224,7 +224,8 @@ fn scrolled(child: &impl IsA<gtk::Widget>) -> (gtk::ScrolledWindow, CenteredColu
     let column = CenteredColumn::default();
     column.set_focus_vadjustment(&scroll.vadjustment());
     column.add(child);
-    scroll.add(&column);
+    // About the height of a line of text, and of a row.
+    impro_ui::glide::Glide::add(&scroll, &column, || impro_ui::scale::px(30).into());
     (scroll, column)
 }
 

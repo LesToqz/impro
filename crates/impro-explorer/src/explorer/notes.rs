@@ -265,7 +265,7 @@ impl ExplorerPanel {
             .build();
         scroll.style_context().add_class("impro-notes-scroll");
         impro_ui::widgets::hide_scrollbars(&scroll);
-        scroll.add(&tree);
+        Glide::add(&scroll, &tree, util::row_height(&tree));
         let stack = gtk::Stack::new();
         stack.add_named(&scroll, "list");
         stack.add_named(&empty, "empty");
