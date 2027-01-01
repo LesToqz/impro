@@ -227,6 +227,25 @@ fn test_explicit_refresh_after_staging() {
     });
 }
 
+/// A scan takes seconds of work in a large project. A tab switch alone is no reason for one.
+#[test]
+fn test_a_recent_scan_is_good_enough_for_a_tab_switch() {
+    run(|| {
+        let f = setup();
+        wait_idle(&f.panel);
+        let before = f.panel.git_generation();
+        f.panel.refresh_git_after(Duration::from_secs(60));
+        assert_eq!(f.panel.git_generation(), before);
+        assert!(!f.panel.git_timeout_pending());
+        // An older one is not, and one that is about to start is enough for all.
+        f.panel.refresh_git_after(Duration::ZERO);
+        assert_eq!(f.panel.git_generation(), before + 1);
+        f.panel.refresh_git_after(Duration::ZERO);
+        assert_eq!(f.panel.git_generation(), before + 1);
+        wait_idle(&f.panel);
+    });
+}
+
 #[test]
 fn test_metadata_monitor_detects_staging_and_commit() {
     run(|| {

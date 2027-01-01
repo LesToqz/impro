@@ -144,7 +144,7 @@ impl Inner {
         };
         if !attached {
             for slot in slots {
-                self.release_widget(&slot.widget);
+                self.release_slot(&slot);
             }
             return;
         }
@@ -190,7 +190,7 @@ impl Inner {
             }
         }
         for slot in slots {
-            self.release_widget(&slot.widget);
+            self.release_slot(&slot);
         }
     }
 

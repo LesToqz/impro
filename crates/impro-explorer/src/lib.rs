@@ -21,6 +21,7 @@
 //! * `ExplorerPanel::new(root)`; `root()`; `set_root(path)` (Open Folder).
 //! * `refresh()` (F5, Refresh button; also re-runs the search, Git and notes),
 //!   `refresh_git()` (debounced 150 ms; call after saves and on window focus-in),
+//!   `refresh_git_after(age)` (only if the last scan is older),
 //!   `refresh_notes()`.
 //! * Settings: `set_font_size(pt)`, `set_show_hidden`, `set_confirm_delete`,
 //!   `set_delete_mode(`[`DeleteMode`]`)` (`DeleteMode::parse("trash"|"delete")`),

@@ -877,3 +877,76 @@ fn test_git_debug_reports_failed_invocations_only_when_enabled() {
     assert!(!run(None).contains("impro: git failed"));
     assert!(!run(Some("0")).contains("impro: git failed"));
 }
+
+#[test]
+fn test_overview_of_a_large_commit_leaves_the_lines_out() {
+    let t = Temp::new();
+    let mut r = GitRepo::new(&t.0.join("repo"));
+    let old: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    r.commit(
+        &[
+            ("changed.py", Some(old.as_bytes())),
+            ("gone.py", Some(b"x\ny\n")),
+        ],
+        "first",
+    );
+    let changed = old.replace("line 20\n", "line twenty\n");
+    let names: Vec<_> = (0..40).map(|n| format!("new/{n:02}.py")).collect();
+    let mut files: Vec<(&str, Option<&[u8]>)> = names
+        .iter()
+        .map(|name| (name.as_str(), Some(b"a = 1\nb = 2\n".as_slice())))
+        .collect();
+    r.commit(&files, "forty files");
+    let forty = diff::commit_changes(&r.path, "HEAD", Limits::default());
+    assert_eq!(forty["files"].as_array().unwrap().len(), 40);
+    assert!(diff::overview(&forty).is_none(), "all of them are open");
+    let more: Vec<_> = (0..38).map(|n| format!("more/{n:02}.py")).collect();
+    files = more
+        .iter()
+        .map(|name| (name.as_str(), Some(b"return \"three\"\n".as_slice())))
+        .collect();
+    files.extend([
+        ("changed.py", Some(changed.as_bytes())),
+        ("gone.py", None),
+        ("empty.py", Some(b"".as_slice())),
+        ("picture.png", Some(b"\0\x01\x02".as_slice())),
+    ]);
+    r.commit(&files, "forty-two files");
+    let mut detail = diff::commit_changes(&r.path, "HEAD", Limits::default());
+    let page = diff::overview(&detail).expect("more than forty files");
+    assert_eq!(page["closed"], true);
+    for key in ["hash", "subject", "stats", "truncated", "parents"] {
+        assert_eq!(page[key], detail[key], "{key}");
+    }
+    let find = |name: &str| {
+        let list = page["files"].as_array().unwrap();
+        list.iter().find(|f| f["path"] == name).unwrap().clone()
+    };
+    assert_eq!(page["files"].as_array().unwrap().len(), 42);
+    for file in page["files"].as_array().unwrap() {
+        assert!(file["hunks"].is_null(), "{file}");
+    }
+    let changed = find("changed.py");
+    assert_eq!(
+        (&changed["line"], &changed["later"]),
+        (&json!(20), &json!(true))
+    );
+    assert_eq!(changed["additions"], 1);
+    assert_eq!(find("gone.py")["line"], 1);
+    // Nothing would come for these.
+    assert_eq!(find("empty.py")["later"], false);
+    assert_eq!(find("picture.png")["later"], false);
+    // Several threads colour the files as one would.
+    let files = detail["files"].as_array_mut().unwrap();
+    let mut alone = files.clone();
+    diff::highlight_files(files, Some(&Syntax));
+    for file in &mut alone {
+        diff::highlight_hunks(file, Some(&Syntax));
+    }
+    assert_eq!(*files, alone);
+    let colored = |file: &serde_json::Value| {
+        let runs = file["hunks"][0]["lines"][0]["k"].as_array();
+        runs.is_some_and(|runs| runs.len() == 2)
+    };
+    assert_eq!(files.iter().filter(|file| colored(file)).count(), 38);
+}

@@ -5,13 +5,16 @@ use std::{
     cell::{OnceCell, RefCell},
     ops::Range,
     rc::{Rc, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Hits marked at a time, around the one the person is at. The count has all of them.
-const MARKED: usize = 2000;
+const MARKED: usize = 1000;
 /// Count again once typing pauses for this long.
 const PAUSE: Duration = Duration::from_millis(150);
+/// The text of a file with more characters is fetched in steps, and each takes about so long.
+const LARGE: i32 = 100_000;
+const STEP: Duration = Duration::from_millis(6);
 
 #[derive(Default)]
 pub(crate) struct Find {
@@ -20,6 +23,36 @@ pub(crate) struct Find {
     /// What was searched for last. GTK empties the entry when the bar closes.
     last: RefCell<String>,
     timer: RefCell<Option<glib::SourceId>>,
+    copy: RefCell<Option<Copy>>,
+    fetching: RefCell<Option<glib::SourceId>>,
+}
+/// The text of a file in lower case, for searching. GTK takes longer than a picture to give away the
+/// text of a large file, so while the find bar is open it is fetched once for all letters of a query.
+struct Copy {
+    tab: Weak<EditorTab>,
+    revision: (u64, i32),
+    text: String,
+    /// So many characters are in it.
+    chars: i32,
+}
+impl Copy {
+    /// Fetch more of the text: for some time, or all of it. True if it is complete.
+    fn fetch(&mut self, buffer: &gtk::TextBuffer, time: Option<Duration>) -> bool {
+        let started = Instant::now();
+        while self.chars < self.revision.1 {
+            if time.is_some_and(|time| started.elapsed() >= time) {
+                return false;
+            }
+            let start = buffer.iter_at_offset(self.chars);
+            let mut end = start;
+            end.forward_lines(500);
+            // With the places of pictures and check boxes, which count as characters.
+            let part = buffer.slice(&start, &end, true).unwrap_or_default();
+            self.text.push_str(&folded(&part));
+            self.chars = end.offset();
+        }
+        true
+    }
 }
 struct Hits {
     tab: Weak<EditorTab>,
@@ -42,24 +75,27 @@ fn fold(c: char) -> char {
         _ => c,
     }
 }
-/// Where `query` is in `text`, upper or lower case: start and end in characters.
-fn search(text: &str, query: &str) -> Vec<(i32, i32)> {
-    let query: Vec<char> = query.chars().map(fold).collect();
-    let Some(&first) = query.first() else {
-        return Vec::new();
-    };
-    let text: Vec<char> = text.chars().map(fold).collect();
-    let mut hits = Vec::new();
-    let mut at = 0;
-    while at + query.len() <= text.len() {
-        if text[at] == first && text[at..at + query.len()] == query[..] {
-            hits.push((at as i32, (at + query.len()) as i32));
-            at += query.len();
-        } else {
-            at += 1;
-        }
+/// `text` in lower case, with as many characters.
+fn folded(text: &str) -> String {
+    if text.is_ascii() {
+        text.to_ascii_lowercase()
+    } else {
+        text.chars().map(fold).collect()
     }
-    hits
+}
+/// Where `query` is in `text`, both of them folded: start and end in characters.
+fn search(text: &str, query: &str) -> Vec<(i32, i32)> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let length = query.chars().count() as i32;
+    let (mut byte, mut char) = (0, 0);
+    let hits = text.match_indices(query).map(|(at, _)| {
+        char += text[byte..at].chars().count() as i32;
+        byte = at;
+        (char, char + length)
+    });
+    hits.collect()
 }
 /// The hit to go to from `origin`, around the end of the file if there is none before that.
 fn pick(hits: &[(i32, i32)], origin: i32, backwards: bool) -> Option<usize> {
@@ -174,6 +210,17 @@ impl EditorPanel {
             self.clear_find();
             return;
         };
+        if t.buffer.char_count() > LARGE && !self.fetch(&t, Some(Duration::ZERO)) {
+            let here = Rc::downgrade(&t);
+            let hits = find.hits.borrow().as_ref().map(|hits| hits.tab.clone());
+            if hits.is_some_and(|tab| !tab.ptr_eq(&here)) {
+                self.unmark();
+                find.hits.take();
+                self.say("", false);
+            }
+            self.fetch_in_steps();
+            return;
+        }
         if self.look(&t) {
             let caret = t.cursor();
             let at = {
@@ -211,9 +258,52 @@ impl EditorPanel {
         if let Some(id) = find.timer.take() {
             id.remove();
         }
+        if !self.search_bar().is_search_mode() {
+            find.copy.take();
+            if let Some(id) = find.fetching.take() {
+                id.remove();
+            }
+        }
         self.unmark();
         find.hits.take();
         self.say("", false);
+    }
+    /// Bring the copy of the text up to date, see [`Copy::fetch`].
+    fn fetch(&self, t: &Rc<EditorTab>, time: Option<Duration>) -> bool {
+        let (tab, revision) = (Rc::downgrade(t), t.find_revision());
+        let mut copy = self.imp().find.copy.borrow_mut();
+        let copy = match &mut *copy {
+            Some(copy) if copy.tab.ptr_eq(&tab) && copy.revision == revision => copy,
+            other => other.insert(Copy {
+                tab,
+                revision,
+                text: String::new(),
+                chars: 0,
+            }),
+        };
+        copy.fetch(&t.buffer, time)
+    }
+    /// Fetch the text of the current file step by step, and mark its hits then.
+    fn fetch_in_steps(&self) {
+        let find = &self.imp().find;
+        if find.fetching.borrow().is_some() {
+            return;
+        }
+        let weak = self.downgrade();
+        // As urgent as the lines that GTK measures: that goes on for seconds in a new large file.
+        let id = glib::idle_add_local_full(glib::Priority::from(125), move || {
+            let Some(panel) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            let tab = panel.current_tab();
+            if tab.is_some_and(|t| !panel.fetch(&t, Some(STEP))) {
+                return glib::ControlFlow::Continue;
+            }
+            panel.imp().find.fetching.take();
+            panel.refresh_find();
+            glib::ControlFlow::Break
+        });
+        find.fetching.replace(Some(id));
     }
     /// What to look for: without the bar the last query again.
     fn find_query(&self) -> String {
@@ -232,20 +322,26 @@ impl EditorPanel {
             return false;
         }
         self.imp().find.last.replace(query.clone());
-        let revision = (t.revision.get(), t.buffer.char_count());
+        let revision = t.find_revision();
         let find = &self.imp().find;
         let known = find.hits.borrow().as_ref().is_some_and(|hits| {
             hits.tab.ptr_eq(&Rc::downgrade(t)) && hits.revision == revision && hits.query == query
         });
         if !known {
             self.unmark();
-            let (start, end) = t.buffer.bounds();
-            // With the places of pictures and check boxes, which count as characters.
-            let text = t.buffer.slice(&start, &end, true).unwrap_or_default();
+            self.fetch(t, None);
+            let list = {
+                let copy = find.copy.borrow();
+                let text = copy.as_ref().map_or("", |copy| copy.text.as_str());
+                search(text, &folded(&query))
+            };
+            if !self.search_bar().is_search_mode() {
+                find.copy.take();
+            }
             find.hits.replace(Some(Hits {
                 tab: Rc::downgrade(t),
                 revision,
-                list: search(&text, &query),
+                list,
                 query,
                 marked: 0..0,
             }));
@@ -353,6 +449,9 @@ fn find_tag(buffer: &gtk::TextBuffer) -> gtk::TextTag {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn search(text: &str, query: &str) -> Vec<(i32, i32)> {
+        super::search(&folded(text), &folded(query))
+    }
     #[test]
     fn hits_are_found_in_any_case_and_counted_in_characters() {
         assert_eq!(search("One one ONE", "one"), [(0, 3), (4, 7), (8, 11)]);
@@ -361,6 +460,8 @@ mod tests {
         assert_eq!(search("a\nb", "\n"), [(1, 2)]);
         assert!(search("text", "").is_empty());
         assert!(search("te", "text").is_empty());
+        // A letter whose lower case has two characters or more bytes.
+        assert_eq!(search("\u{130}x\u{23a}X", "X"), [(1, 2), (3, 4)]);
     }
     #[test]
     fn the_next_hit_goes_around_the_ends() {
@@ -376,7 +477,7 @@ mod tests {
     fn a_limited_number_of_hits_is_marked_around_the_current_one() {
         assert_eq!(window(3, 1), 0..3);
         assert_eq!(window(10_000, 0), 0..MARKED);
-        assert_eq!(window(10_000, 5_000), 4_000..6_000);
-        assert_eq!(window(10_000, 9_999), 8_000..10_000);
+        assert_eq!(window(10_000, 5_000), 4_500..5_500);
+        assert_eq!(window(10_000, 9_999), 9_000..10_000);
     }
 }

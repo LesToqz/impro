@@ -3,7 +3,56 @@
 Tested on 24 December 2026 by Claude, with the installed release build and with real-sized projects. Bugs
 have their own report: [bug-report.md](bug-report.md).
 
-## In short
+## What has changed since then
+
+**Update of 30 December 2026:** all problems below are fixed, except some of the small things in number
+17. Numbers 1 and 13 were fixed in 1.0.0, the others in 1.0.1.
+
+I measured the version without the fixes and the new one on the same computer, in turns, with the
+measuring program of the project (`perf_qa`, see [ARCHITECTURE.md](../docs/ARCHITECTURE.md#qa-helpers)). It
+works in another way than my observer of 24 December, and other bugs were fixed in between. So the old
+numbers here are not those of the sections below. Compare only within this table.
+
+| What | 1.0.0 with the bug fixes | Now |
+| --- | --- | --- |
+| **Source file**, turning the wheel | 25 pictures a second | 61 |
+| Source file, one notch now and then | 5 (it jumps) | 57 (it glides) |
+| Source file, touchpad | 49 | 62 |
+| Source file, holding the Down key | 31 | 40 |
+| **Markdown note**, turning the wheel | 24 | 60 |
+| Markdown note, touchpad | 39 | 62 |
+| Markdown note, holding the Down key | 13 | 24 |
+| Note with a table of 200 rows and 6 columns | ready after 7.0 s, then 24 pictures a second | 0.4 s, 60 |
+| Note with a table of 1,000 rows and 8 columns | not ready after 40 s | 1.3 s, 61 |
+| Explorer with 1,000 files, results of Search in Files | 25 | 62 |
+| Click out of a file with 38,000 lines | 1.3 s of work | 0.02 s |
+| Arrow key in a coloured line of 5,000 characters | the window stops for 1.1 s | 0.001 s |
+| Typing past the right edge | 93 ms of work for a letter | 8 ms |
+| Switching between ten tabs | the new text is there after 50 ms | 17 ms |
+| Find in 1.45 MB | the window stops for 86 to 107 ms | 19 to 22 ms |
+| Typing in 1.4 MB with the project graph open | a letter is visible after 53 ms | 2 ms |
+| Zoom with 40 tabs | visible after 170 ms, 1.4 s of work | 18 ms, 0.12 s |
+| Another theme with 40 tabs | visible after 260 ms, 1.2 s of work | 104 ms, 0.24 s |
+| Pulling the edge of the window | 20 pictures a second | 29 |
+| Pulling the divider of the explorer | 31 | 44 |
+| Opening a commit with 250 files | 10 to 16 s | 1.0 s |
+| Search in Files, 800 files, first time and later | 6.4 s, 0.22 s | 1.3 to 2.1 s, 0.04 to 0.07 s |
+| Starting Impro, until the first picture | 0.51 to 0.55 s | 0.38 to 0.42 s |
+
+"Pictures" are those in which the content moved. The screen shows 60 a second, so 60 is the most there can
+be. While something plays sound, the sound service of Windows makes this virtual machine stutter, and the
+new version falls to about 45. Runs with such a load were repeated.
+
+What you will notice besides the speed:
+
+- A notch of the wheel moves the text by three lines (or what you have set in Windows), in one gliding
+  movement. *Reduce motion* turns that off.
+- Lines with more than 2,000 characters have no colours any more. The other lines of the file keep theirs.
+- The Git colours in the explorer are read again at a tab switch only if they are older than 30 seconds.
+- A commit with more than 40 files or 4,000 lines shows the list of files at first. A file gets its lines
+  when you open it.
+
+## In short (24 December 2026)
 
 Impro is quick where most of the daily work happens: typing in normal source files, terminals, the explorer
 with 10,000 entries, the palettes and the project graph. When you do nothing, it uses almost no processor
@@ -13,14 +62,14 @@ It is **not** smooth with large files, and long lines are a problem in every fil
 
 - **Number 1 (fixed in 1.0.0):** while a file loads you cannot type. That takes about
   half a second for every 1,000 lines.
-- **Number 2:** every click between editor and terminal, and every tab switch, makes GTK measure the whole
-  file again. With a 1.4 MB file that is 10 to 15 seconds of full load each time. The cause is one repeated
-  call that changes nothing, so this is the best fix for the least work.
-- **Number 3:** one coloured line with 20,000 characters makes the window stand still for 1.3 seconds at
-  every key.
-- **Number 4:** typing past the right edge of the editor is slow in every file. Everybody meets it.
+- **Number 2 (fixed):** every click between editor and terminal, and every tab switch, makes GTK measure
+  the whole file again. With a 1.4 MB file that is 10 to 15 seconds of full load each time. The cause is one
+  repeated call that changes nothing, so this is the best fix for the least work.
+- **Number 3 (fixed):** one coloured line with 20,000 characters makes the window stand still for 1.3
+  seconds at every key.
+- **Number 4 (fixed):** typing past the right edge of the editor is slow in every file. Everybody meets it.
 
-Rare, but bad: a note with a table of 1,000 rows was still not ready after 18 minutes (number 9).
+Rare, but bad: a note with a table of 1,000 rows was still not ready after 18 minutes (number 9, fixed).
 
 I found no memory leak that matters, and Impro did not freeze for good in any test.
 
@@ -42,22 +91,22 @@ Sorted by how long you wait and how often you meet it.
 | # | Where | What it feels like | Measured | How bad |
 | --- | --- | --- | --- | --- |
 | 1 | Opening files of 0.5 MB and more **(fixed)** | You see the text but cannot type, and letters get lost | 1 MB: 9 to 13 s, 3.3 MB: 29 s, 4.9 MB: 43 s | Blocked |
-| 2 | Click between editor and terminal, or switch tabs, with a large file open | The computer works hard for seconds, and letters come late | 1.4 MB file: 10 s of full load after a click, 15 s after a tab switch | Heavy load |
-| 3 | A coloured line with 5,000 to 20,000 characters | The window stands still at every key | 1.3 s for each key, 3.3 s to open the file | Freeze |
-| 4 | Typing past the right edge of the editor | Letters come late, the text jerks | 58 ms for a letter, worst 161 ms. When the line fits: 18 ms | Uneven, at times lag |
-| 5 | Switching tabs | A short wait each time | 129 to 216 ms, worst 387 ms | Lag |
-| 6 | Find in a large file | The window stops at every search | 0.38 s with 1.4 MB, 0.66 s with 4.9 MB | Freeze |
-| 7 | Typing in a large file after the project graph was opened | Every letter comes late, even when the graph is hidden | 110 ms, worst 245 ms. Without a graph: 8 ms | Lag |
-| 8 | Search in Files | Slow the first time, and it looks finished while it still works | 801 files: 13 s the first time, 0.6 s later | Slow, but you can go on working |
-| 9 | Markdown notes | Scrolling is uneven, large tables take very long | 21 pictures a second. Table with 200 rows: 12 s until calm, with 1,000 rows: not ready after 18 minutes | Uneven. Blocked with very large tables |
-| 10 | Resizing the window, moving or hiding the explorer | Jerky | 8 to 12 pictures a second | Lag |
-| 11 | Opening a commit with very many files | "Loading commit..." stays for a long time | 250 files: 11 s | Slow, but you can go on working |
-| 12 | Zoom or theme change with many tabs | The change comes late, then the window hangs again and again | 40 tabs: 0.3 to 2.5 s, and 3 to 9 s of work | Freeze |
-| 13 | Pasting 1 MB | One long stop | 2.1 s | Freeze, but rare |
-| 14 | Starting Impro | The window comes later than needed | 1.3 to 1.5 s, of which 0.3 s or more are needless | Small |
-| 15 | Folder picker | Nothing happens for a moment | First time: usable after 1.7 s | Small, mostly Windows |
-| 16 | Switching tabs in a large Git project | Nothing to see, only load | 6 `git` programs, 2.2 s of work | Small |
-| 17 | Smaller things | | See the list | Small |
+| 2 | Click between editor and terminal, or switch tabs, with a large file open **(fixed)** | The computer works hard for seconds, and letters come late | 1.4 MB file: 10 s of full load after a click, 15 s after a tab switch | Heavy load |
+| 3 | A coloured line with 5,000 to 20,000 characters **(fixed)** | The window stands still at every key | 1.3 s for each key, 3.3 s to open the file | Freeze |
+| 4 | Typing past the right edge of the editor **(fixed)** | Letters come late, the text jerks | 58 ms for a letter, worst 161 ms. When the line fits: 18 ms | Uneven, at times lag |
+| 5 | Switching tabs **(fixed)** | A short wait each time | 129 to 216 ms, worst 387 ms | Lag |
+| 6 | Find in a large file **(fixed)** | The window stops at every search | 0.38 s with 1.4 MB, 0.66 s with 4.9 MB | Freeze |
+| 7 | Typing in a large file after the project graph was opened **(fixed)** | Every letter comes late, even when the graph is hidden | 110 ms, worst 245 ms. Without a graph: 8 ms | Lag |
+| 8 | Search in Files **(fixed)** | Slow the first time, and it looks finished while it still works | 801 files: 13 s the first time, 0.6 s later | Slow, but you can go on working |
+| 9 | Markdown notes **(fixed)** | Scrolling is uneven, large tables take very long | 21 pictures a second. Table with 200 rows: 12 s until calm, with 1,000 rows: not ready after 18 minutes | Uneven. Blocked with very large tables |
+| 10 | Resizing the window, moving or hiding the explorer **(fixed)** | Jerky | 8 to 12 pictures a second | Lag |
+| 11 | Opening a commit with very many files **(fixed)** | "Loading commit..." stays for a long time | 250 files: 11 s | Slow, but you can go on working |
+| 12 | Zoom or theme change with many tabs **(fixed)** | The change comes late, then the window hangs again and again | 40 tabs: 0.3 to 2.5 s, and 3 to 9 s of work | Freeze |
+| 13 | Pasting 1 MB **(fixed)** | One long stop | 2.1 s | Freeze, but rare |
+| 14 | Starting Impro **(fixed)** | The window comes later than needed | 1.3 to 1.5 s, of which 0.3 s or more are needless | Small |
+| 15 | Folder picker **(fixed)** | Nothing happens for a moment | First time: usable after 1.7 s | Small, mostly Windows |
+| 16 | Switching tabs in a large Git project **(fixed)** | Nothing to see, only load | 6 `git` programs, 2.2 s of work | Small |
+| 17 | Smaller things **(partly fixed)** | | See the list | Small |
 
 ---
 
@@ -102,6 +151,9 @@ tried this in the running program: 1 MB was in after 0.05 s and 4.9 MB after 0.2
 
 ### 2. Every change of the keyboard focus measures the whole file again
 
+**Fixed.** The tab width is set only when it is another one. A click between editor and terminal costs next
+to nothing now, in a file of any size.
+
 **Do this:** open a large source file and click into the terminal. Look at the processor load. Or go to
 another tab with Ctrl+Page Down.
 
@@ -136,6 +188,10 @@ old and for the new tab.
 
 ### 3. Coloured lines with thousands of characters freeze the window
 
+**Fixed.** Only lines with up to 2,000 characters have colours, and a longer one no longer switches off
+the colours of the whole file. After a letter only the colours that are different change. The arrow keys
+no longer make GTK lay out a long line for every step.
+
 **Do this:** open a JavaScript or JSON file that has one line of 5,000 to 20,000 characters. Type a letter
 in that line.
 
@@ -165,6 +221,9 @@ one line over the limit switches off the colours of the whole file.
 
 ### 4. Typing past the right edge of the editor
 
+**Fixed.** At the edge the text goes on by six letters at once, without animation. The next letters need no
+scrolling then.
+
 **Do this:** write a line that is longer than the editor is wide. That is about 155 characters in a
 maximised window and about 98 in the default window, with the explorer open.
 
@@ -192,6 +251,8 @@ animation. Then most letters need no scrolling at all.
 
 ### 5. Switching tabs
 
+**Fixed** together with number 2.
+
 **Do this:** press Ctrl+Page Down or click another tab in a maximised window.
 
 **Measured:** with 5 open tabs the new text is there after 129 ms (worst 172 ms, 6 runs). With 40 open tabs
@@ -209,6 +270,10 @@ after 104 to 120 ms, and the work after it was gone.
 
 ### 6. Find stops the window in large files
 
+**Fixed.** The search runs on a copy of the text that is fetched in small steps, and marks only the matches
+around the caret. While I was at it I found a bug: a file that was opened just before was searched only in
+its first 4 KB. That is fixed, too.
+
 **Do this:** open a large file, press Ctrl+F and type a word that is not in the file.
 
 **Measured:** 5 runs of 4 letters, one letter every 0.7 s. The window stands still at each letter for 0.38 s
@@ -225,6 +290,9 @@ text and then once more from the start ([find.rs:111](../crates/impro-editor/src
 to the caret.
 
 ### 7. After opening the project graph, typing in large files gets slow
+
+**Fixed** as in the idea below: the graph hears only that the file has changed, and copies the text once,
+when you have stopped typing.
 
 **Do this:** open the graph (Ctrl+Alt+G), go back to a large file and type. Hiding the dock with the graph
 does not help.
@@ -249,6 +317,11 @@ copies are thrown away.
 **Fix idea:** tell the graph only that the file has changed. Copy the text once, when the 0.4 s are over.
 
 ### 8. Search in Files is slow the first time, and does not show that it is still working
+
+**Fixed.** Up to 8 threads read the files, each file is opened only once, and the search ends at the limit
+of 1,000 results. The line says "searching…" until the last file is read. (What `.gitignore` names has been
+skipped since the fix of bug 12.) File names are searched first now, so their hits no longer wait for the
+end.
 
 **Do this:** open a project, press Ctrl+Shift+F and type a word.
 
@@ -282,6 +355,10 @@ the bug report). "Searching…" is shown only as long as there is no result
 searching" in the line until the last file is read.
 
 ### 9. Markdown notes: uneven scrolling, and large tables
+
+**Fixed.** The parts of a note lie on the text itself now, so GTK moves them together with it, and Impro
+remembers their places. A table with more than 600 cells has real cells only near the visible part. The
+heights of the other rows are measured without showing them, so nothing jumps.
 
 **Do this:** open a note in `.impro/Notes` and turn the mouse wheel. Then open a note with a large table.
 
@@ -323,6 +400,11 @@ width changes. Build a table completely before showing it.
 
 ### 10. Changing the width: window edge, explorer, divider
 
+**Fixed.** I did it in another way than the idea below. Most of the time was not GTK measuring lines, it was
+painting that came too late: while the edge moves, the next size is always waiting, and GTK paints only when
+nothing waits. Now Impro paints right after each new size. After a change of the width GTK still measures a
+large file again in the background, for about a second with 1.4 MB.
+
 **Do this:** resize the window, drag the divider next to the explorer, or press Ctrl+B.
 
 **Measured:** 5 runs each.
@@ -346,6 +428,9 @@ wrapped.
 **Fix idea:** while somebody drags, give the editor its new width only every 0.1 s and once at the end.
 
 ### 11. Large commits: a long wait for the page
+
+**Fixed.** The list of files comes first. A file gets its lines and colours when you open it. For small
+commits, which show everything at once, several threads do the colouring.
 
 **Do this:** open the Git graph and open a commit that changes many files.
 
@@ -373,6 +458,8 @@ them the wait is gone.
 
 ### 12. Zoom and theme changes with many open tabs
 
+**Fixed** as in the idea below: only the visible tab changes at once, the others when they are shown.
+
 **Do this:** open 40 files, then press Ctrl+Plus or Ctrl+Alt+T.
 
 **Measured:** 6 runs each. The first time is when you see the change, the second when the work behind it
@@ -399,6 +486,8 @@ file again.
 
 ### 13. Pasting a very large text
 
+**Fixed** together with number 1. Pasting 1 MB stops the window for less than 0.05 s now.
+
 **Do this:** paste 1 MB of text into the editor.
 
 **Measured:** the text is in after 0.09 s (worst 0.12 s). Then the window freezes for 2.1 s (worst 2.3 s),
@@ -412,6 +501,10 @@ and lays out thousands of them for it.
 freeze (0.06 s at most, 5 runs). So the freeze comes from jumping to the end of the new text.
 
 ### 14. The start could be 0.3 s shorter
+
+**Fixed.** Impro checks the dates of both files at the start and renews them if they are too old. This helps
+at the first start already, and for the portable version, too. Where only an administrator may write, the
+installer does it. I could not try that part of the installer: Inno Setup is not on this computer.
 
 **Do this:** start Impro.
 
@@ -438,6 +531,9 @@ which looks for installed programs. The project knows this already ([perf-fix.md
 
 ### 15. The folder picker opens late
 
+**Fixed** with the small bugs of the bug report: after 0.2 s a notice says that the picker is on its way.
+The picker itself is as slow as Windows makes it.
+
 **Do this:** choose File, Open Folder… for the first time after the start.
 
 **Measured:**
@@ -456,6 +552,8 @@ find out where.
 
 ### 16. Git runs after every tab switch
 
+**Fixed.** At a tab switch the colours are read again only if the last time is more than 30 seconds ago.
+
 **Do this:** switch tabs in a large Git project.
 
 **Measured:** in a project with 30,000 files every tab switch starts 6 `git` programs. Together they work
@@ -467,6 +565,9 @@ for 2.2 s and end after 1.1 s (5 runs). The window does not wait for them, so yo
 **Fix idea:** read them after saving, after a Git command and when the window gets the focus.
 
 ### 17. Smaller things
+
+**Fixed:** scrolling source files and the results of Search in Files. The explorer, the notes list and the
+settings glide in the same way. The other things in this list are as they were.
 
 | Where | Measured | Note |
 | --- | --- | --- |
@@ -524,16 +625,17 @@ memory levels off every time, so I see no leak:
 - **The visible desktop.** My copy of Impro ran on a hidden desktop and got its keys and mouse steps as
   messages. So I cannot say what the Windows desktop, a real screen, keyboard and mouse add. Real delays are
   probably a little longer.
-- **A real computer.** Everything ran in a virtual machine without a real graphics card. There, copying a
-  finished picture to the window sometimes waits 10 to 25 ms. A small test program without GTK waits just as
-  long, so this is not Impro. On a real computer, scrolling and dragging are probably better than here.
+- **A real computer.** Everything ran in a virtual machine without a real graphics card, on 30 December
+  too. There, copying a finished picture to the window sometimes waits 10 to 25 ms. A small test program
+  without GTK waits just as long, so this is not Impro. On a real computer, scrolling and dragging are probably better than here.
 - **Pasting from the clipboard.** The clipboard is shared with the desktop in use, so I put the text in
   through GTK.
 - **Scrolling inside the Git pages.** They run in a browser process that I could not watch picture by
   picture.
 - **Dragging the window edge with the mouse.** I changed the size in steps from outside.
 - **The first start after a reboot,** with nothing in the file cache of Windows.
-- **Linux.** This is Windows only.
+- **Linux.** This is Windows only. The fixes of 30 December change shared code as well. I could only check
+  that the scrolling code for Linux compiles, not how it runs.
 - **Keys while a Git page has the focus.** My measuring tool cannot send them: it passes keys to Impro's own
   window loop, but such a page belongs to another process. Impro ended when I tried (5 of 5 times). That was
   my tool and not Impro: the address where it ended belongs to the browser process, and the installed

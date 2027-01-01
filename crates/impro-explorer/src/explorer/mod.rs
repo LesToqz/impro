@@ -31,6 +31,7 @@ use clip::TopClip;
 use glib::subclass::Signal;
 use gtk::{prelude::*, subclass::prelude::*};
 use impro_core::fsops::FsOpError;
+use impro_ui::glide::Glide;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -101,6 +102,7 @@ pub(crate) struct Widgets {
     pub tree: gtk::TreeView,
     pub text_cell: gtk::CellRendererText,
     pub scroll: gtk::ScrolledWindow,
+    pub glide: Glide,
     /// Holds `scroll` one row higher than its box, hiding the root row (see clip.rs).
     pub clip: TopClip,
     /// Pinned folders over the top of the tree (see sticky.rs).
@@ -150,6 +152,8 @@ mod imp {
         pub(crate) git_generation: Cell<u64>,
         pub(crate) git_timeout: RefCell<Option<glib::SourceId>>,
         pub(crate) git_running: Cell<bool>,
+        /// When the last scan began.
+        pub(crate) git_scanned: Cell<Option<std::time::Instant>>,
         pub(crate) git_closed: Cell<bool>,
         pub(crate) git_cancel: RefCell<crate::pool::CancelToken>,
         pub(crate) git_monitor: RefCell<Option<gio::FileMonitor>>,
@@ -234,6 +238,7 @@ mod imp {
                 git_generation: Cell::new(0),
                 git_timeout: RefCell::new(None),
                 git_running: Cell::new(false),
+                git_scanned: Cell::new(None),
                 git_closed: Cell::new(false),
                 git_cancel: RefCell::default(),
                 git_monitor: RefCell::new(None),
@@ -462,7 +467,7 @@ impl ExplorerPanel {
             .vscrollbar_policy(gtk::PolicyType::Automatic)
             .build();
         impro_ui::widgets::hide_scrollbars(&scroll);
-        scroll.add(&tree);
+        let glide = Glide::add(&scroll, &tree, util::row_height(&tree));
         let clip = TopClip::new(&scroll);
         // Pinned folders float over the top of the tree.
         let sticky = self.build_sticky();
@@ -491,6 +496,7 @@ impl ExplorerPanel {
             tree,
             text_cell,
             scroll,
+            glide,
             clip,
             sticky,
             search,

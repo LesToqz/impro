@@ -133,6 +133,18 @@ fn graph_ready(graph: &GitGraphView) {
     );
 }
 
+/// Colours every digit.
+struct Numbers;
+impl impro_gitviews::diff::Highlighter for Numbers {
+    fn language(&self, _: &str) -> Option<String> {
+        Some("Python".into())
+    }
+    fn classify(&self, _: &str, text: &str) -> Result<Vec<(usize, usize, String)>, String> {
+        let digits = text.chars().enumerate().filter(|(_, c)| c.is_ascii_digit());
+        Ok(digits.map(|(i, _)| (i, i + 1, "number".into())).collect())
+    }
+}
+
 // One test keeps all GTK/COM work on the same thread and serialises environment changes.
 #[test]
 fn graph_and_commit_use_the_real_windows_engine() {
@@ -268,6 +280,58 @@ fn graph_and_commit_use_the_real_windows_engine() {
     commit.set_font_size(16);
     commit.set_reduce_motion(true);
     eprintln!("WebView2 commit ready, rendered, and open-file roundtrip passed");
+
+    // A commit with many files comes without their lines. A file gets them, with colours, when it
+    // is opened, and so do all of them after another.
+    let names: Vec<_> = (0..45).map(|n| format!("many/{n:02}.py")).collect();
+    let files: Vec<(&str, Option<&[u8]>)> = names
+        .iter()
+        .map(|name| (name.as_str(), Some(b"value = 1\nother = 2\n".as_slice())))
+        .collect();
+    let many = repo.commit(&files, "many files");
+    let large = CommitView::new(&repo.path, &many, Some(std::sync::Arc::new(Numbers)));
+    let host = large.webview().clone();
+    track("large commit", move || host.diagnostics());
+    layout.pack_start(large.widget(), true, true, 0);
+    large.widget().show_all();
+    let out = errors.clone();
+    large.connect_error(move |error| out.borrow_mut().push(error.to_owned()));
+    wait_for("large commit data and first paint", READY_SECONDS, || {
+        assert_no_notice("large commit", large.webview().fallback_reason());
+        large.last_data().is_some() && large.timings().open_to_first_paint.is_some()
+    });
+    let count = |what: &str| {
+        commit_js(
+            &large,
+            &format!("document.querySelectorAll('{what}').length"),
+        )
+    };
+    assert_eq!(count(".file.collapsed"), 45);
+    assert_eq!(count(".diff-row"), 0);
+    commit_js(
+        &large,
+        "document.querySelectorAll('.file-header')[1].click();true",
+    );
+    wait("the lines of an opened file", || {
+        count(".diff-row.added") == 2
+    });
+    assert_eq!(count(".file:nth-child(2) .syntax[data-kind=number]"), 2);
+    commit_js(
+        &large,
+        "document.querySelectorAll('.segment button')[1].click();true",
+    );
+    assert_eq!(count(".split-pair"), 2);
+    commit_js(&large, "document.getElementById('toggle-all').click();true");
+    assert_eq!(count(".file.collapsed"), 45);
+    commit_js(&large, "document.getElementById('toggle-all').click();true");
+    wait("the lines of all files in view", || {
+        let inside = "[...document.querySelectorAll('.file')].filter(n=>{const r=n.getBoundingClientRect();return r.bottom>0&&r.top<innerHeight}).every(n=>n.dataset.rendered)";
+        commit_js(&large, inside) == true
+    });
+    large.shutdown();
+    unsafe { large.widget().destroy() };
+    drop(large);
+    eprintln!("WebView2 large commit fetches the lines of opened files");
 
     // Invalid payloads, navigation attempts and new windows cannot replace the document.
     // The document's own location (about:blank origin or the data: URL, depending on the

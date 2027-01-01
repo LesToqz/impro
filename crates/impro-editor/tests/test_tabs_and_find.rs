@@ -344,3 +344,53 @@ fn preview_and_code_show_the_same_place() {
         assert!((height() - before).abs() <= 2, "{} for {before}", height());
     });
 }
+/// The text of a large file is fetched in steps. What the find bar says is right all the same.
+#[test]
+fn find_in_large_files() {
+    run(|| {
+        let h = Harness::new();
+        let line = "value = f(1, \"\u{e9}\u{1f600}\")  # Note\n";
+        let a = h.open("a.py", &line.repeat(8000));
+        h.settled();
+        a.buffer.place_cursor(&a.buffer.start_iter());
+        h.panel.focus_find();
+        // The first letters come before the text is there.
+        let entry = h.panel.search_entry();
+        entry.set_text("note");
+        h.panel.find(false, true);
+        assert_eq!(h.panel.find_status(), "1 of 8000");
+        assert_eq!(selection(&a), Some((22, 26)));
+        assert_eq!(marked(&a)[0], "Note");
+        // Another change comes while the text is fetched once more.
+        let last = |t: &EditorTab, text: &str| {
+            t.buffer.insert(&mut t.buffer.end_iter(), text);
+        };
+        last(&a, "note ");
+        pump(160);
+        last(&a, "NOTE");
+        poll(|| h.panel.find_status().contains("8002"));
+        h.panel.find(true, false);
+        assert_eq!(h.panel.find_status(), "8002 of 8002");
+        let end = a.buffer.char_count();
+        assert_eq!(selection(&a), Some((end - 4, end)));
+
+        // The hits of one file are never those of another one.
+        let b = h.open("b.py", &line.repeat(4000));
+        assert_ne!(h.panel.find_status(), "8002 of 8002");
+        assert!(marked(&a).is_empty());
+        poll(|| h.panel.find_status() == "4000 results");
+        assert!(!marked(&b).is_empty());
+        // The bar closes while the text is fetched.
+        last(&b, " note");
+        pump(155);
+        h.panel.search_bar().set_search_mode(false);
+        pump(100);
+        assert_eq!(h.panel.find_status(), "");
+        assert!(marked(&b).is_empty());
+        // Without the bar F3 goes to the next hit.
+        b.buffer.place_cursor(&b.buffer.end_iter());
+        assert!(key(&h.panel, k::F3, false, true));
+        let end = b.buffer.char_count();
+        assert_eq!(selection(&b), Some((end - 4, end)));
+    });
+}

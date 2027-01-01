@@ -2,12 +2,16 @@
 use crate::log::{
     clean, read_refs, run, timezone_minutes, valid_hash, GitError, MAX_OUTPUT, TIMEOUT,
 };
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Instant;
 /// Unchanged lines around a change.
 const CONTEXT: usize = 3;
+/// With more files or lines than this the page shows only the list of files at first.
+const OPEN_FILES: usize = 40;
+const OPEN_LINES: usize = 4000;
 /// Room for the paths of one command: Windows allows 32,767 characters for all of it.
 const MAX_PATHS: usize = 16_000;
 const METADATA: &str =
@@ -31,8 +35,9 @@ const OPTIONS: &[&str] = &[
 ];
 /// Optional syntax adapter. Offsets are Unicode character indices, not UTF-8 bytes.
 /// The default (`None`) produces null language and empty token runs. Return `Err`
-/// to discard all runs for that side; adapters need no GTK dependencies here.
-pub trait Highlighter {
+/// to discard all runs for that side; adapters need no GTK dependencies here. Several threads
+/// call it at the same time.
+pub trait Highlighter: Sync {
     fn language(&self, path: &str) -> Option<String>;
     fn classify(&self, path: &str, text: &str) -> Result<Vec<(usize, usize, String)>, String>;
 }
@@ -110,6 +115,54 @@ pub fn highlight_hunks(file: &mut Value, highlighter: Option<&dyn Highlighter>) 
             }
         }
     }
+}
+/// Colour the changes of several files, each with its own thread as far as there are processors.
+pub fn highlight_files(files: &mut [Value], highlighter: Option<&dyn Highlighter>) {
+    let processors = std::thread::available_parallelism().map_or(1, |n| n.get());
+    // One stays free for the window.
+    let threads = processors.saturating_sub(1).clamp(1, 8).min(files.len());
+    let files = Mutex::new(files.iter_mut());
+    let next = || files.lock().unwrap_or_else(|e| e.into_inner()).next();
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(file) = next() {
+                    highlight_hunks(file, highlighter);
+                }
+            });
+        }
+    });
+}
+fn lines_of(file: &Value) -> impl Iterator<Item = &Value> {
+    let hunks = file["hunks"].as_array().into_iter().flatten();
+    hunks.filter_map(|hunk| hunk["lines"].as_array()).flatten()
+}
+/// What the page gets first of a commit with many changes: the files without their lines, which it
+/// asks for when a file is opened. None if there are so few that it shows all of them at once.
+pub fn overview(detail: &Value) -> Option<Value> {
+    let files = detail["files"].as_array()?;
+    let lines: usize = files.iter().map(|file| lines_of(file).count()).sum();
+    if files.len() <= OPEN_FILES && lines <= OPEN_LINES {
+        return None;
+    }
+    let without = |value: &Value, left_out: &str| -> Map<String, Value> {
+        let entries = value.as_object().into_iter().flatten();
+        let entries = entries.filter(|(key, _)| *key != left_out);
+        entries.map(|(k, v)| (k.clone(), v.clone())).collect()
+    };
+    let brief = |file: &Value| {
+        let mut brief = without(file, "hunks");
+        // The name of a file leads to its first change.
+        let first = lines_of(file).find(|line| line["t"] == "+" || line["t"] == "-");
+        let line = first.and_then(|line| line["n"].as_i64().or(line["o"].as_i64()));
+        brief.insert("line".into(), json!(line.unwrap_or(1)));
+        brief.insert("later".into(), json!(lines_of(file).next().is_some()));
+        Value::Object(brief)
+    };
+    let mut page = without(detail, "files");
+    page.insert("files".into(), files.iter().map(brief).collect());
+    page.insert("closed".into(), json!(true));
+    Some(Value::Object(page))
 }
 fn text(b: &[u8]) -> String {
     String::from_utf8_lossy(b).into_owned()
@@ -358,10 +411,24 @@ pub fn commit_detail(
     limits: Limits,
     highlighter: Option<&dyn Highlighter>,
 ) -> Value {
+    let mut detail = commit_changes(root, rev, limits);
+    if let Some(files) = detail["files"].as_array_mut() {
+        highlight_files(files, highlighter);
+    }
+    detail
+}
+/// The same without any colours.
+pub fn commit_changes(root: &Path, rev: &str, limits: Limits) -> Value {
     let deadline = Instant::now() + TIMEOUT;
     let work = || -> Result<Value, GitError> {
-        check_repo(root, deadline)?;
-        let sha = resolve(root, rev, deadline)?;
+        // Only if something is wrong it matters what.
+        let sha = match resolve(root, rev, deadline) {
+            Ok(sha) => sha,
+            Err(error) => {
+                check_repo(root, deadline)?;
+                return Err(error);
+            }
+        };
         let (data, _) = run(
             root,
             &[
@@ -382,38 +449,39 @@ pub fn commit_detail(
             return Err(GitError("git-failed"));
         }
         let parents: Vec<_> = text(f[2]).split_whitespace().map(str::to_owned).collect();
-        let (refs, _) = read_refs(root, deadline, None)?;
+        let tree = |options: &[&str], most: usize, clip: bool| {
+            let mut args = vec!["diff-tree"];
+            args.extend_from_slice(OPTIONS);
+            args.extend_from_slice(options);
+            args.extend(parents.first().map(String::as_str));
+            args.extend([sha.as_str(), "--"]);
+            run(root, &args, deadline, most, clip)
+        };
+        let context = format!("-U{CONTEXT}");
+        let most = limits.max_bytes.clamp(0, MAX_OUTPUT as i64) as usize;
+        // None of them needs what another one says.
+        let (refs, raw, patch) = std::thread::scope(|scope| {
+            let refs = scope.spawn(|| read_refs(root, deadline, None));
+            let raw = scope.spawn(|| tree(&["--raw", "--numstat", "-z"], MAX_OUTPUT, false));
+            let patch = tree(&["-p", &context, "-z"], most, true);
+            let failed = |_| GitError("git-failed");
+            (
+                refs.join().map_err(failed),
+                raw.join().map_err(failed),
+                patch,
+            )
+        });
+        let (refs, _) = refs??;
         let identity = |i: usize| json!({"name":clean(f[i],Some(120),false,false),"email":clean(f[i+1],Some(120),false,false),"ts":number(f[i+2]),"tz":timezone_minutes(&text(f[i+3]))});
         let mut result = json!({"ok":true,"error":null,"hash":text(f[0]),"short":text(f[1]),"parents":parents,"subject":clean(f[3],Some(300),false,false),"body":clean(f[4],None,true,false).trim(),"author":identity(5),"committer":identity(9),"refs":refs.get(&sha).cloned().unwrap_or_default(),"merge":parents.len()>=2,"diff_base":parents.first(),"stats":{},"truncated":false,"files":[]});
-        let mut args = vec!["diff-tree"];
-        args.extend_from_slice(OPTIONS);
-        args.extend(["--raw", "--numstat", "-z"]);
-        if let Some(p) = parents.first() {
-            args.push(p);
-        }
-        args.extend([&sha, "--"]);
-        let (raw, _) = run(root, &args, deadline, MAX_OUTPUT, false)?;
+        let (raw, _) = raw??;
         let mut files = parse_changes(&raw);
         result["stats"] = json!({"files":files.len(),"additions":files.iter().map(|f|f["additions"].as_i64().unwrap_or(0)).sum::<i64>(),"deletions":files.iter().map(|f|f["deletions"].as_i64().unwrap_or(0)).sum::<i64>()});
         let max_files = limits.max_files.clamp(0, 10000) as usize;
         let mut truncated = files.len() > max_files;
         files.truncate(max_files);
         if !files.is_empty() {
-            let mut args = vec!["diff-tree"];
-            args.extend_from_slice(OPTIONS);
-            let context = format!("-U{CONTEXT}");
-            args.extend(["-p", &context, "-z"]);
-            if let Some(p) = parents.first() {
-                args.push(p);
-            }
-            args.extend([&sha, "--"]);
-            let (patch, clipped) = run(
-                root,
-                &args,
-                deadline,
-                limits.max_bytes.clamp(0, MAX_OUTPUT as i64) as usize,
-                true,
-            )?;
+            let (patch, clipped) = patch?;
             let mut starts = Vec::new();
             let mut offset = 0;
             for row in patch.split_inclusive(|b| *b == b'\n') {
@@ -443,7 +511,6 @@ pub fn commit_detail(
                     }
                 }
                 truncated |= file["too_large"] == true;
-                highlight_hunks(file, highlighter);
                 index = end;
             }
             truncated |= clipped;

@@ -257,15 +257,8 @@ impl Inner {
     }
 
     fn paint_table(&self, out: &mut Out, id: u64, text: &str, a: i32, b: i32, lead: i32) {
-        let estimate = livetable::Table::new(text).map_or(livetable::ROW_ESTIMATE, |t| {
-            t.rows.len() as i32 * livetable::ROW_ESTIMATE
-                + 2
-                + if self.view.is_editable() {
-                    livetable::REACH
-                } else {
-                    0
-                }
-        });
+        // The line below the first one says how the columns are aligned.
+        let estimate = self.tables().estimate(text.lines().count().max(2) - 1);
         self.replacement(out, a, b, text, estimate, lead, true);
         out.table = Some(livetable::TableBlock::new(id, &self.buffer, a, b, text));
         out.wants.push((0, Want::Table));
@@ -485,7 +478,7 @@ impl Inner {
             self.hot.set(self.hot.get() - 1);
         }
         for slot in widgets {
-            self.release_widget(&slot.widget);
+            self.release_slot(&slot);
         }
         if let Some(tables) = self.tables.borrow().clone() {
             tables.remove(id);
@@ -510,7 +503,7 @@ impl Inner {
             self.hot.set(self.hot.get() - 1);
         }
         for slot in &deco.widgets {
-            self.release_widget(&slot.widget);
+            self.release_slot(slot);
         }
         if deco.kind == Kind::Table {
             if let Some(tables) = self.tables.borrow().clone() {
@@ -536,11 +529,11 @@ impl Inner {
         }
     }
 
-    pub(super) fn release_widget(&self, widget: &gtk::Widget) {
+    pub(super) fn release_slot(&self, slot: &super::Slot) {
         let hover = self.hover_tools.borrow().clone();
-        if hover.as_ref() == Some(widget) {
+        if hover.as_ref() == Some(&slot.widget) {
             self.hover_tools.replace(None);
         }
-        unsafe { widget.destroy() };
+        self.let_go(&slot.holder);
     }
 }

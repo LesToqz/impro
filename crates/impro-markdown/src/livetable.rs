@@ -22,6 +22,10 @@ pub const BURST_MS: u64 = 900;
 pub const REACH: i32 = 18;
 pub const GUTTER: i32 = 18;
 pub const ROW_ESTIMATE: i32 = 38;
+/// A table with more cells than this has widgets only for the rows near the viewport, see
+/// [`TableView::fill_between`]. GTK measures all of them each time one is added, and each time the
+/// column gets another width.
+const WHOLE: usize = 600;
 /// HTML line breaks accepted in cell source.
 pub static BREAK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)<br\s*/?>").expect("break pattern"));
@@ -361,6 +365,8 @@ pub trait TableHost {
     fn replacement(&self, block: &TableBlock, widget: &gtk::Widget, height: i32);
     fn retag(&self, block: &TableBlock);
     fn queue_layout(&self);
+    /// A large table got other widths: it has to be filled and measured again.
+    fn queue_fill(&self) {}
     fn provide(&self, _widget: &gtk::Widget) {}
     fn activate_link(&self, _target: &str) {}
     /// Forward the editor's undo/redo shortcut; return whether it was handled.
@@ -524,8 +530,83 @@ struct TablesInner {
     burst: RefCell<Option<glib::SourceId>>,
     bursting: Flag<bool>,
     pending: RefCell<Option<(i32, Focus, Instant)>>,
+    meter: RefCell<Option<Rc<Meter>>>,
+}
+/// Tells how high rows are that have no widgets. Its cells are never shown.
+struct Meter {
+    header: Probe,
+    body: Probe,
+}
+struct Probe {
+    cell: gtk::EventBox,
+    label: gtk::Label,
+    /// The height of a cell with one line, the width of the widest letter, and what a cell needs
+    /// beside its text.
+    line: i32,
+    letter: i32,
+    around: i32,
+}
+impl Probe {
+    fn new(host: &dyn TableHost, header: bool) -> Self {
+        let (cell, _, label) = cell_widgets();
+        host.provide(cell.upcast_ref());
+        if header {
+            cell.style_context().add_class("live-table-header");
+        }
+        label.set_text("");
+        let line = cell.preferred_height().1;
+        let around = cell.preferred_width().1 - label.preferred_width().1;
+        let letter = label
+            .create_pango_layout(Some("W"))
+            .pixel_size()
+            .0
+            .max(label.create_pango_layout(Some("@")).pixel_size().0);
+        Self {
+            cell,
+            label,
+            line,
+            letter,
+            around,
+        }
+    }
+    /// The height of a cell with this source.
+    fn height(&self, source: &str, width: i32) -> i32 {
+        // Most cells hold a few plain letters, which GTK need not measure.
+        let plain = |b: u8| b.is_ascii_alphanumeric() || b" .,;:+-%/()".contains(&b);
+        let widest = source.len() as i32 * self.letter + self.around;
+        if widest <= width && source.bytes().all(plain) {
+            return self.line;
+        }
+        self.label.set_markup(&markup(source));
+        self.cell.preferred_height_for_width(width).1
+    }
 }
 impl Tables {
+    /// The height of a table with so many rows, if each has one line.
+    pub fn estimate(&self, rows: usize) -> i32 {
+        let meter = self.meter();
+        let others = (rows as i32 - 1).max(0) * (meter.body.line + 1);
+        let editable = self.0.host.view().is_editable();
+        meter.header.line + others + 2 + if editable { REACH } else { 0 }
+    }
+    fn meter(&self) -> Rc<Meter> {
+        let mut meter = self.0.meter.borrow_mut();
+        meter
+            .get_or_insert_with(|| {
+                Rc::new(Meter {
+                    header: Probe::new(&*self.0.host, true),
+                    body: Probe::new(&*self.0.host, false),
+                })
+            })
+            .clone()
+    }
+    /// The cells look different now.
+    pub fn restyled(&self) {
+        self.0.meter.borrow_mut().take();
+        for view in self.views() {
+            view.0.heights.borrow_mut().forget();
+        }
+    }
     pub fn new(host: Rc<dyn TableHost>) -> Self {
         Self(Rc::new(TablesInner {
             host,
@@ -534,6 +615,7 @@ impl Tables {
             burst: RefCell::new(None),
             bursting: Flag::new(false),
             pending: RefCell::new(None),
+            meter: RefCell::new(None),
         }))
     }
     pub fn views(&self) -> Vec<TableView> {
@@ -728,6 +810,9 @@ struct ViewInner {
     pub frame: gtk::Grid,
     model: RefCell<Table>,
     cells: RefCell<Vec<Option<Vec<Cell>>>>,
+    heights: RefCell<Heights>,
+    /// One for each run of rows that have no widgets.
+    spacers: RefCell<Vec<gtk::Box>>,
     editor: Option<CellEditor>,
     current: Flag<Option<(usize, usize)>>,
     loading: Flag<bool>,
@@ -746,6 +831,22 @@ struct ViewInner {
     sync_pending: Flag<bool>,
     pill_at: Flag<[(i32, i32); 2]>,
     shown: Flag<[bool; 4]>,
+}
+/// How high the rows without widgets are.
+struct Heights {
+    rows: Vec<i32>,
+    /// False for a guess.
+    known: bool,
+    /// The first ones as measured for columns of these widths. They count when all are there.
+    measured: Vec<i32>,
+    widths: Vec<i32>,
+}
+impl Heights {
+    /// They have to be measured again.
+    fn forget(&mut self) {
+        self.known = false;
+        self.measured.clear();
+    }
 }
 impl TableView {
     fn tables(&self) -> Option<Tables> {
@@ -776,6 +877,14 @@ impl TableView {
         let add_row = make_bar("Add row");
         let add_column = make_bar("Add column");
         let len = model.rows.len();
+        let meter = tables.meter();
+        let line = |row| if row == 0 { &meter.header } else { &meter.body }.line;
+        let heights = Heights {
+            rows: (0..len).map(line).collect(),
+            known: false,
+            measured: Vec::new(),
+            widths: Vec::new(),
+        };
         let this = Self(Rc::new(ViewInner {
             tables: Rc::downgrade(&tables.0),
             block,
@@ -783,6 +892,8 @@ impl TableView {
             frame,
             model: RefCell::new(model),
             cells: RefCell::new(vec![None; len]),
+            heights: RefCell::new(heights),
+            spacers: RefCell::new(Vec::new()),
             editor,
             current: Flag::new(None),
             loading: Flag::new(false),
@@ -802,14 +913,19 @@ impl TableView {
             pill_at: Flag::new([(i32::MIN, i32::MIN); 2]),
             shown: Flag::new([false; 4]),
         }));
-        // Empty spacers preserve document geometry before offscreen rows exist.
-        for row in 0..len {
-            let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            spacer.set_size_request(1, ROW_ESTIMATE - 1);
-            this.0
-                .frame
-                .attach(&spacer, 0, row as i32, this.column_count() as i32, 1);
-        }
+        this.respace();
+        let weak = Rc::downgrade(&this.0);
+        this.0.frame.connect_size_allocate(move |_, _| {
+            let view = weak.upgrade().map(TableView);
+            if let Some(view) = view.filter(|view| view.large()) {
+                let widths = view.widths();
+                if widths.is_some_and(|widths| widths != view.0.heights.borrow().widths) {
+                    if let Some(tables) = view.tables() {
+                        tables.0.host.queue_fill();
+                    }
+                }
+            }
+        });
         if editable {
             this.connect_editing();
         }
@@ -854,7 +970,14 @@ impl TableView {
         self.0.model.borrow().count
     }
     pub fn estimate(&self) -> i32 {
-        self.row_count() as i32 * ROW_ESTIMATE + 2 + if self.editable() { REACH } else { 0 }
+        let heights = self.0.heights.borrow();
+        let rows = heights.rows.iter().map(|height| height + 1).sum::<i32>();
+        // One pixel between two rows, and one at the top and at the bottom.
+        rows + 1 + if self.editable() { REACH } else { 0 }
+    }
+    /// Whether only the rows near the viewport have widgets.
+    pub fn large(&self) -> bool {
+        self.row_count() * self.column_count() > WHOLE
     }
     pub fn cell(&self, row: usize, column: usize) -> Option<Cell> {
         self.0
@@ -912,15 +1035,213 @@ impl TableView {
         if column >= self.column_count() {
             return;
         }
-        if column == 0 {
-            if let Some(spacer) = self.0.frame.child_at(0, row as i32) {
-                self.0.frame.remove(&spacer);
-            }
-        }
         let cell = self.make_cell(row, column);
         self.0.cells.borrow_mut()[row]
             .get_or_insert_with(Vec::new)
             .push(cell);
+        if column == 0 {
+            self.respace();
+        }
+    }
+    /// Keep the room of the rows that have no widgets.
+    fn respace(&self) {
+        impro_ui::glide::quietly(|| self.set_spacers());
+    }
+    fn set_spacers(&self) {
+        let mut runs: Vec<(usize, usize)> = Vec::new();
+        for (row, cells) in self.0.cells.borrow().iter().enumerate() {
+            match runs.last_mut() {
+                _ if cells.is_some() => {}
+                Some((first, count)) if *first + *count == row => *count += 1,
+                _ => runs.push((row, 1)),
+            }
+        }
+        let heights = self.0.heights.borrow();
+        let mut spacers = self.0.spacers.borrow_mut();
+        let frame = &self.0.frame;
+        while spacers.len() > runs.len() {
+            if let Some(spacer) = spacers.pop() {
+                frame.remove(&spacer);
+            }
+        }
+        let columns = self.column_count() as i32;
+        for (index, (first, count)) in runs.into_iter().enumerate() {
+            let height = heights.rows[first..first + count].iter().sum::<i32>() + count as i32 - 1;
+            let (first, count) = (first as i32, count as i32);
+            if let Some(spacer) = spacers.get(index) {
+                if frame.cell_top_attach(spacer) != first {
+                    frame.set_cell_top_attach(spacer, first);
+                }
+                if frame.cell_height(spacer) != count {
+                    frame.set_cell_height(spacer, count);
+                }
+                spacer.set_size_request(1, height);
+            } else {
+                let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                spacer.set_size_request(1, height);
+                spacer.show();
+                frame.attach(&spacer, 0, first, columns, count);
+                spacers.push(spacer);
+            }
+        }
+    }
+    /// The widths of the columns, once GTK has shared out that of the table. The first row always
+    /// has its widgets.
+    fn widths(&self) -> Option<Vec<i32>> {
+        let cells = self.0.cells.borrow();
+        let first = cells.first()?.as_ref()?;
+        let widths: Vec<_> = first.iter().map(|c| c.widget.allocated_width()).collect();
+        (widths.len() == self.column_count() && widths.iter().all(|w| *w > 1)).then_some(widths)
+    }
+    /// Measure the rows of a large table until it is `late`. None while there are more to measure.
+    /// Then, how far the row at `seen` in the grid moved.
+    pub fn measure(&self, seen: i32, late: &dyn Fn() -> bool) -> Option<i32> {
+        let (Some(widths), Some(tables)) = (self.widths(), self.tables()) else {
+            return Some(0);
+        };
+        if self.0.dead.get() || !self.large() {
+            return Some(0);
+        }
+        let mut heights = self.0.heights.borrow_mut();
+        if heights.widths != widths {
+            heights.forget();
+            heights.widths = widths;
+        }
+        if heights.known {
+            return Some(0);
+        }
+        let count = heights.rows.len();
+        let meter = tables.meter();
+        let model = self.0.model.borrow();
+        while heights.measured.len() < count {
+            let row = heights.measured.len();
+            let probe = if row == 0 { &meter.header } else { &meter.body };
+            let cells = model.rows[row].cells.iter().zip(&heights.widths);
+            let highest = cells
+                .map(|(source, width)| probe.height(source, *width))
+                .max();
+            let highest = highest.unwrap_or(probe.line);
+            heights.measured.push(highest);
+            if late() {
+                return None;
+            }
+        }
+        drop((heights, model));
+        // All at once: what is seen of the table stays where it is.
+        let row = self.rows_between(seen, seen + 1).start;
+        let before = self.row_place(row).0;
+        let mut heights = self.0.heights.borrow_mut();
+        heights.rows = std::mem::take(&mut heights.measured);
+        heights.known = true;
+        drop(heights);
+        self.respace();
+        Some(self.row_place(row).0 - before)
+    }
+    /// The height that a row gets without its widgets, once it was measured.
+    pub fn measured_height(&self, row: usize) -> Option<i32> {
+        let heights = self.0.heights.borrow();
+        heights.known.then(|| heights.rows[row])
+    }
+    /// Where a row begins in the grid, and how high it is.
+    fn row_place(&self, row: usize) -> (i32, i32) {
+        let mut top = 0;
+        let mut place = (0, 0);
+        self.each_row(|index, height| {
+            place = (top, height);
+            top += height + 1;
+            index < row
+        });
+        place
+    }
+    /// The rows that are between these places in the grid.
+    fn rows_between(&self, from: i32, to: i32) -> std::ops::Range<usize> {
+        let (mut top, mut first, mut last) = (0, 0, 0);
+        self.each_row(|index, height| {
+            if top >= to {
+                return false;
+            }
+            top += height + 1;
+            last = index + 1;
+            if top <= from {
+                first = last;
+            }
+            true
+        });
+        first..last
+    }
+    /// Go through the rows with their heights, until `next` says that it is enough.
+    fn each_row(&self, mut next: impl FnMut(usize, i32) -> bool) {
+        let cells = self.0.cells.borrow();
+        for (row, height) in self.0.heights.borrow().rows.iter().enumerate() {
+            let own = cells[row].as_ref().and_then(|cells| cells.first());
+            let own = own.map(|cell| cell.widget.allocated_height());
+            if !next(row, own.filter(|own| *own > 1).unwrap_or(*height)) {
+                break;
+            }
+        }
+    }
+    /// The rows between these places in the grid that do not have all their widgets.
+    fn missing(&self, from: i32, to: i32) -> Vec<usize> {
+        let rows = self.rows_between(from, to);
+        let cells = self.0.cells.borrow();
+        let count = self.column_count();
+        let built = |row: &usize| cells[*row].as_ref().is_some_and(|r| r.len() == count);
+        rows.filter(|row| !built(row)).collect()
+    }
+    /// Whether nothing is missing there.
+    pub fn filled(&self, from: i32, to: i32) -> bool {
+        self.0.dead.get() || self.missing(from, to).is_empty()
+    }
+    /// Build the rows between these places in the grid until it is `late`. True while some of them
+    /// are missing.
+    pub fn fill_between(&self, from: i32, to: i32, late: &dyn Fn() -> bool) -> bool {
+        if self.0.dead.get() {
+            return false;
+        }
+        let missing = self.missing(from, to);
+        for (index, row) in missing.iter().enumerate() {
+            self.ensure_rows(*row..row + 1);
+            if late() && index + 1 < missing.len() {
+                return true;
+            }
+        }
+        false
+    }
+    /// Drop the widgets of the rows of a large table that are not between these places in the grid,
+    /// until it is `late`. True while there are more.
+    pub fn drop_outside(&self, from: i32, to: i32, late: &dyn Fn() -> bool) -> bool {
+        if self.0.dead.get() || !self.large() {
+            return false;
+        }
+        let near = self.rows_between(from, to);
+        // The one that is being edited, and the one with the grips.
+        let kept = [&self.0.current, &self.0.grip, &self.0.hover].map(|of| of.get().map(|at| at.0));
+        let far: Vec<_> = {
+            let cells = self.0.cells.borrow();
+            let far = |row: &usize| !near.contains(row) && !kept.contains(&Some(*row));
+            (1..cells.len())
+                .filter(|row| cells[*row].is_some() && far(row))
+                .collect()
+        };
+        let mut more = false;
+        for (index, row) in far.iter().enumerate() {
+            let height = self.row_place(*row).1;
+            self.0.heights.borrow_mut().rows[*row] = height;
+            let cells = self.0.cells.borrow_mut()[*row].take();
+            impro_ui::glide::quietly(|| {
+                for cell in cells.into_iter().flatten() {
+                    self.0.frame.remove(&cell.widget);
+                }
+            });
+            if late() && index + 1 < far.len() {
+                more = true;
+                break;
+            }
+        }
+        if !far.is_empty() {
+            self.respace();
+        }
+        more
     }
     /// Materialize a small row range synchronously (for caret entry). Bulk
     /// painting should use `fill_visible_slice` / `fill_slice` between yields.
@@ -936,20 +1257,10 @@ impl TableView {
         }
     }
     fn make_cell(&self, row: usize, column: usize) -> Cell {
-        let widget = gtk::EventBox::new();
-        widget.style_context().add_class("live-table-cell");
-        let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        inner.style_context().add_class("live-table-inner");
-        let label = gtk::Label::new(None);
-        label.set_xalign(0.);
-        label.set_yalign(0.);
-        label.set_line_wrap(true);
-        label.set_line_wrap_mode(pango::WrapMode::WordChar);
-        label.set_width_chars(1);
-        label.set_max_width_chars(1);
-        label.style_context().add_class("live-table-label");
-        inner.pack_start(&label, true, true, 0);
-        widget.add(&inner);
+        let (widget, inner, label) = cell_widgets();
+        if let Some(t) = self.tables() {
+            t.0.host.provide(widget.upcast_ref());
+        }
         let cell = Cell {
             widget,
             inner,
@@ -1016,13 +1327,10 @@ impl TableView {
                 }
             });
         }
-        self.0
-            .frame
-            .attach(&cell.widget, column as i32, row as i32, 1, 1);
-        cell.widget.show_all();
-        if let Some(t) = self.tables() {
-            t.0.host.provide(cell.widget.upcast_ref());
-        }
+        let frame = &self.0.frame;
+        impro_ui::glide::quietly(|| {
+            frame.attach(&cell.widget, column as i32, row as i32, 1, 1);
+        });
         cell
     }
     fn style_cell(&self, cell: &Cell) {
@@ -1388,8 +1696,13 @@ impl TableView {
                 }
             }
         }
+        for spacer in self.0.spacers.take() {
+            self.0.frame.remove(&spacer);
+        }
         self.resize_cells(rows, action, target, index);
         self.restyle();
+        self.0.heights.borrow_mut().forget();
+        self.respace();
         let buffer = t.0.host.view().buffer().expect("view buffer");
         buffer.begin_user_action();
         let new = self.0.model.borrow().text();
@@ -1412,14 +1725,20 @@ impl TableView {
             None,
         );
         self.0.widget.queue_resize();
+        t.0.host.queue_fill();
     }
     fn resize_cells(&self, rows: bool, action: &str, target: usize, index: usize) {
         if rows {
             if ["before", "after"].contains(&action) {
                 self.0.frame.insert_row(target as i32);
                 self.0.cells.borrow_mut().insert(target, None);
+                let mut heights = self.0.heights.borrow_mut();
+                let near = heights.rows[target.min(heights.rows.len() - 1)];
+                heights.rows.insert(target, near);
+                drop(heights);
                 self.ensure_rows(target..target + 1);
             } else if action == "delete" {
+                self.0.heights.borrow_mut().rows.remove(index);
                 let old = self.0.cells.borrow_mut().remove(index);
                 if let Some(cells) = old {
                     for cell in cells {
@@ -1614,17 +1933,21 @@ impl TableView {
         if !cell.widget.is_realized() {
             return;
         }
-        let a = cell.widget.allocation();
-        let (_, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, a.x(), a.y());
+        let Some((x, y)) = self.0.frame.translate_coordinates(&view, 0, 0) else {
+            return;
+        };
+        let (_, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x, y);
+        // Not from the cell: GTK may still have to place it.
+        let (top, height) = self.row_place(cell.row.get());
+        let y = y + top;
         let visible = view.visible_rect();
         if let Some(adjustment) = view.vadjustment() {
             let value = adjustment.value();
             if y < visible.y() + 8 {
                 adjustment.set_value((value - (visible.y() + 8 - y) as f64).max(0.));
-            } else if y + a.height() > visible.y() + visible.height() - 8 {
-                adjustment.set_value(
-                    value + (y + a.height() - visible.y() - visible.height() + 8) as f64,
-                );
+            } else if y + height > visible.y() + visible.height() - 8 {
+                adjustment
+                    .set_value(value + (y + height - visible.y() - visible.height() + 8) as f64);
             }
         }
     }
@@ -2147,6 +2470,25 @@ impl TableView {
         popover.popup();
         popover
     }
+}
+/// The parts of a cell, all of them shown.
+fn cell_widgets() -> (gtk::EventBox, gtk::Box, gtk::Label) {
+    let widget = gtk::EventBox::new();
+    widget.style_context().add_class("live-table-cell");
+    let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    inner.style_context().add_class("live-table-inner");
+    let label = gtk::Label::new(None);
+    label.set_xalign(0.);
+    label.set_yalign(0.);
+    label.set_line_wrap(true);
+    label.set_line_wrap_mode(pango::WrapMode::WordChar);
+    label.set_width_chars(1);
+    label.set_max_width_chars(1);
+    label.style_context().add_class("live-table-label");
+    inner.pack_start(&label, true, true, 0);
+    widget.add(&inner);
+    widget.show_all();
+    (widget, inner, label)
 }
 fn justification(align: Option<&str>) -> gtk::Justification {
     match align {

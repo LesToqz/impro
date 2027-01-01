@@ -88,6 +88,9 @@ Ctrl+B). The explorer sidebar starts 300 px wide.
 Only the editor shows scrollbars: square lanes beside the text and along its bottom edge.
 The explorer, terminals and every other pane scroll with the wheel, the touchpad and the
 keyboard, without a scrollbar.
+In the editor, the explorer, search results and the settings the wheel glides: a notch moves as many
+lines as in other programs (three, unless you changed that in Windows), and a turning wheel makes one
+even movement. *Reduce motion* turns the gliding off.
 
 The explorer's header names the project folder (in its Git colour) and ends with a search
 button that puts the search box in the header's place. The explorer has a collapsible Notes
@@ -119,7 +122,8 @@ File explorer can move deleted items to the system trash instead.
 Git colours in the explorer mark untracked and staged new files green, modified
 and renamed files orange, and conflicts red. Folders inherit their strongest
 descendant status, including while collapsed.
-Decorations follow the theme and refresh after saves, file operations and window focus.
+Decorations follow the theme and refresh after saves, file operations and window focus. After a
+change of tabs they do so only if they are more than half a minute old.
 
 The editor has tabs, line numbers, current-line and matching-bracket highlights,
 undo/redo, indentation, comments and zoom via Ctrl+Plus/Minus or Ctrl+wheel;
@@ -157,7 +161,7 @@ at its top right, and both show the same place of the file.
 Syntax highlighting detects filenames and shebangs: examples include Python,
 JavaScript/TypeScript/JSX/TSX, HTML/XML, CSS, JSON, YAML, TOML, shell, C/C++, Rust,
 Go, Java, SQL, Markdown, Dockerfile and Makefile through syntect.
-Highlighting is skipped above 1.5 MB or for lines longer than 20,000 characters.
+Highlighting is skipped above 1.5 MB and for lines longer than 2,000 characters.
 
 **Encodings and line ends:** the editor opens text files up to 5 MB. It knows UTF-8, UTF-16 with a
 byte order mark and, for files that are neither, Windows-1252 (the usual one of older Western
@@ -246,7 +250,8 @@ between commits and lanes, **Home/End** go to the oldest commit/HEAD, **Enter**
 opens the focused commit, and **Esc** dismisses its tooltip. The palette also
 provides **Git graph: Refresh**, **Git graph: Jump to HEAD**, and
 **Git graph: Close commit tabs**. Commit tabs have file collapse/expand, unified
-and split diff controls, syntax colours, and expandable hidden context.
+and split diff controls, syntax colours, and expandable hidden context. A commit with more than 40
+files or 4,000 lines shows the list of its files at first, and the lines of a file when you open it.
 
 Repository monitors refresh history after Git changes; returning focus to the
 window also refreshes it. Refresh preserves open commit tabs. Open Folder closes
@@ -285,8 +290,9 @@ from the box to the results.
   expressions (an invalid pattern shows its error; empty matches are ignored). File
   name matching is always a plain, case-insensitive substring. Look-around and
   back-references are unsupported; use `\z` for end-of-input.
-- **Limits.** At most 200 matches per file and 1000 in total (the summary then reads
-  "Showing the first N results"). The text of files up to 5 MB is searched, in the
+- **Limits.** At most 200 matches per file and 1000 in total (the search ends there, and the
+  summary reads "Showing the first N results"). While files are still being read, the summary says
+  "searching…". The text of files up to 5 MB is searched, in the
   encodings that the editor opens; the summary says how many larger ones were left out.
   Binary files (a NUL byte in the first 8 KB) are found by their name only, and symlinks
   are skipped. Previews of very long lines are cut to 200 characters around the match.
@@ -397,7 +403,8 @@ says so. Zooming with Ctrl+Plus/Minus/wheel is temporary: the saved size is what
 Ctrl+0 returns to and what new sessions start with.
 
 **Reduce motion** (or `IMPRO_REDUCE_MOTION=1`, or GTK's *enable animations* turned
-off) makes toggles, notices and terminal pane changes instant.
+off) makes toggles, notices and terminal pane changes instant, and the wheel jumps instead of
+gliding.
 
 ## Updates
 

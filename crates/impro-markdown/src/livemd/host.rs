@@ -84,6 +84,11 @@ impl TableHost for Host {
             s.queue_layout();
         }
     }
+    fn queue_fill(&self) {
+        if let Some(s) = self.inner.upgrade() {
+            s.queue_fill();
+        }
+    }
     fn provide(&self, widget: &gtk::Widget) {
         if let Some(s) = self.inner.upgrade() {
             s.provide(widget);

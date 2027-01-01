@@ -137,7 +137,6 @@ pub(super) fn create(root: &Path, options: ViewOptions) -> GraphView {
             save_timer: RefCell::new(None),
             scale_timer: RefCell::new(None),
             buffer_timers: RefCell::new(HashMap::new()),
-            buffer_texts: RefCell::new(HashMap::new()),
             handlers: Handlers::default(),
             closed: Cell::new(false),
             stats: Cell::new(FrameStats::default()),

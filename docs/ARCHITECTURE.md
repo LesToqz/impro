@@ -159,8 +159,37 @@ for saving, find, copy, undo and cursor reporting. Find (`impro-editor/src/find.
 matches but marks only those around the caret, and the tab strip (`strip.rs`) is impro's own around
 a GTK notebook, whose arrows would change the open tab. Source mode is available through
 Ctrl+Shift+M. Table grids are built lazily through `TableHost`, retain stable block
-marks, forward history to the editor and fill visible cells between loop yields.
+marks, forward history to the editor and fill visible cells between loop yields. GTK measures all
+cells of a grid whenever one is added, so a table with more than 600 cells has widgets only for the
+rows near the viewport. The others are measured with a cell that is never shown, exactly, so that
+nothing moves when their widgets come.
 Slash commands and the selection toolbar share pure note-edit commands from core.
+
+## Scrolling
+
+The wheel glides in the editor and in the long lists (`impro-ui/src/glide.rs`): it moves a goal, and
+the view follows, one step for each refresh of the screen. `refresh.rs` tells of the refreshes. On
+Linux that is GTK's frame clock. On Windows this clock is a timer of its own, so a thread waits for
+the compositor instead, and the picture is painted right after the step.
+
+GTK 3 paints with the processor. For a scrolled text that means the whole view each time, which
+takes longer than a refresh on a large screen. On Windows the picture of a text therefore lies on a
+sheet in front of the window while it moves (`layer.rs`, DirectComposition). The graphics card moves
+the sheet, and only what came into view or changed is painted. The invalidate handlers of GDK tell
+what changed. When the text rests, GTK paints it in the window as usual, and the sheet goes away.
+Without such a compositor all of this stays away, and GTK scrolls as before.
+
+To keep that fast:
+
+- What makes GTK invalidate a whole view during a scroll costs a full picture. `show`, `hide`, and
+  adding or removing a child of a container do. Use `set_child_visible`, and wrap the rest in
+  `glide::quietly` where nothing else changes.
+- Widgets on the text of a note lie in its text window, each in a holder with a window of its own
+  (`livemd/layout.rs`). GTK moves them together with the text. Their place on the line is remembered
+  and looked up again only when the line, the width or the style changes.
+- `gtk_text_view_set_tabs`, another font and another width make GTK measure the whole text again.
+  A tab that is not seen takes over a new font or theme when it is shown
+  (`EditorTab::update_look`).
 
 ## Updates
 
@@ -192,7 +221,12 @@ piece (a fraction of a second for the largest file), because GTK measures and pa
 piece, which made large files read-only for up to a minute.
 
 Search in Files and the quick switcher leave out what Git ignores (`impro-core/src/walk.rs`).
-The walk reads the rules itself, folder by folder, and starts no `git` program.
+The walk reads the rules itself, folder by folder, and starts no `git` program. The search reads the
+files with several threads, because a virus scanner looks into each file when it is opened for the
+first time. Their results are put into the order of the list.
+
+The commit page gets the lines of its files with their colours at once only for a small commit. For
+a large one it gets the list (`diff::overview`) and asks for the lines of a file when that is opened.
 
 The native graph currently advances allocation-free layout steps in bounded
 frame-clock callbacks on GTK's thread; indexing/building and preference writes
@@ -302,6 +336,7 @@ milestones. Run it under Xvfb/D-Bus, with `--runs 10 --output .ceo/qa/map.json`.
 | Feature | QA examples (Cargo package / example) |
 | --- | --- |
 | Graph | `impro-graph` / `graph_demo`, `graph_bench` |
+| Whole window: speed of typing, scrolling, resizing, tabs, large files | `impro` / `perf_qa` |
 | Chrome | `impro-chrome` / `chrome_demo` |
 | Markdown tables | `impro-markdown` / `table_demo` |
 | Editor and Markdown host | `impro-editor` / `editor_demo`, `editor_perf` |

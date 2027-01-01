@@ -507,7 +507,7 @@ impl MainWindow {
         self.editor.connect_tab_closed(move |_, path| {
             if let Some(this) = weak.upgrade().map(Self) {
                 for view in this.graph_views() {
-                    view.buffer_changed(path, None);
+                    view.buffer_changed(path, || None);
                     view.file_saved(path);
                 }
                 this.sync_note_toolbars();
@@ -573,7 +573,8 @@ impl MainWindow {
 
     fn current_file_changed(&self, path: Option<PathBuf>) {
         self.explorer.set_current_file(path.as_deref());
-        self.explorer.refresh_git();
+        // Another tab changes no file, but a command in the terminal may have done so.
+        self.explorer.refresh_git_after(Duration::from_secs(30));
         for view in self.graph_views() {
             view.set_active_file(path.as_deref());
         }
@@ -586,7 +587,7 @@ impl MainWindow {
                     if let (Some(this), Some(tab)) = (weak.upgrade().map(Self), t.upgrade()) {
                         if !tab.deleted() && !tab.is_closed() {
                             for view in this.graph_views() {
-                                view.buffer_changed(&tab.path(), Some(tab.text()));
+                                view.buffer_changed(&tab.path(), crate::views::unsaved(&tab));
                             }
                         }
                     }

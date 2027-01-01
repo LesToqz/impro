@@ -4,6 +4,7 @@
 //! pre-20H1 attribute number); caption, text and border colours and the square-corner request
 //! need Windows 11 (build 22000). Anything the running Windows does not know is skipped silently.
 use super::{policy, sys};
+use glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 use std::{cell::Cell, rc::Rc, sync::OnceLock};
 
@@ -29,6 +30,32 @@ pub fn install(window: &gtk::Window) {
             apply(window);
             fit_to_monitor(window);
         }
+    });
+    paint_each_size(window);
+}
+
+/// Paint as soon as the window has another size. GTK's frame clock paints when nothing else is
+/// waiting, and while somebody drags an edge of the window, the next size always is.
+fn paint_each_size(window: &gtk::Window) {
+    let size = Cell::new((0, 0));
+    let due = Rc::new(Cell::new(false));
+    window.connect_configure_event(move |window, event| {
+        if size.replace(event.size()) == event.size() || due.replace(true) {
+            return false;
+        }
+        let (window, due) = (window.downgrade(), due.clone());
+        // Right after GTK has heard of the size, too.
+        glib::idle_add_local_full(glib::Priority::HIGH, move || {
+            due.set(false);
+            let window = window.upgrade().filter(|window| window.is_mapped());
+            if let Some((window, native)) = window.and_then(|w| w.window().map(|n| (w, n))) {
+                window.check_resize();
+                // SAFETY: a live window, on the GTK thread and not while it is being painted.
+                unsafe { gdk::ffi::gdk_window_process_updates(native.to_glib_none().0, 1) };
+            }
+            glib::ControlFlow::Break
+        });
+        false
     });
 }
 

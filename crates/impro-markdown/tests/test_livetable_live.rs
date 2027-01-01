@@ -686,3 +686,128 @@ fn test_two_hundred_rows_build_in_bounded_slices_and_type_fast() {
         assert!(line.contains("r99") && line.contains("v99"), "{line}");
     });
 }
+
+/// A table of so many rows. Some of its cells need more than one line, and some are not plain.
+fn large(rows: usize) -> String {
+    let mut text = String::from("| A | B | C | D |\n| --- | :---: | ---: | --- |\n");
+    for row in 0..rows {
+        let long = "some more words, so that the cell gets a second line or a third ";
+        let cells = [
+            format!("cell {row}"),
+            format!("**bold** `code` {row}"),
+            if row % 5 == 2 {
+                long.repeat(row % 3 + 1)
+            } else {
+                String::new()
+            },
+            if row % 7 == 3 {
+                format!("[[note {row}]] https://example.org/{row} é 日本 😀")
+            } else {
+                "@W".into()
+            },
+        ];
+        text += &format!("| {} |\n", cells.join(" | "));
+    }
+    text
+}
+fn built(view: &TableView) -> Vec<usize> {
+    let rows = 0..view.row_count();
+    rows.filter(|row| view.cell(*row, 0).is_some()).collect()
+}
+/// Where a row is in the view, by its first cell.
+fn seen_at(fx: &Fx, view: &TableView, row: usize) -> Option<i32> {
+    let cell = view.cell(row, 0)?;
+    let at = cell.widget.translate_coordinates(&fx.tab.view, 0, 0)?;
+    Some(at.1)
+}
+
+#[test]
+fn test_a_large_table_has_widgets_near_the_viewport_only() {
+    run(|| {
+        let fx = Fx::open(&format!("{}\nend\n", large(400)));
+        let view = fx.view();
+        poll(|| view.measured_height(1).is_some() && !fx.live.pending());
+        assert!(built(&view).len() < 80, "{:?}", built(&view));
+        let height = fx.tab.view.allocated_height();
+        let bar = fx.tab.source_scroll.vadjustment();
+        let whole = view.widget().allocated_height();
+        let mut places = std::collections::BTreeMap::new();
+        for part in [0.0, 0.31, 0.32, 0.7, 1.0, 0.5, 0.1] {
+            bar.set_value(part * (bar.upper() - bar.page_size()));
+            pump(20);
+            poll(|| !fx.live.pending());
+            // All that is seen is there, and little else.
+            let rows = built(&view);
+            assert!(rows.len() < 80, "{rows:?}");
+            let top = view
+                .widget()
+                .translate_coordinates(&fx.tab.view, 0, 0)
+                .unwrap()
+                .1;
+            let (mut y, mut seen) = (top + 1, 0);
+            for row in 0..view.row_count() {
+                let expected = view.measured_height(row).unwrap();
+                if let Some(cell) = view.cell(row, 0) {
+                    assert_eq!(cell.widget.allocated_height(), expected, "row {row}");
+                    assert_eq!(seen_at(&fx, &view, row), Some(y), "row {row}");
+                }
+                if y + expected > 0 && y < height {
+                    assert!(rows.contains(&row), "row {row} at {y} is missing");
+                    seen += 1;
+                }
+                // The place in the note never changes.
+                let at = *places.entry(row).or_insert(y + bar.value() as i32);
+                assert_eq!(at, y + bar.value() as i32, "row {row}");
+                y += expected + 1;
+            }
+            assert!(seen > 3);
+            assert_eq!(view.widget().allocated_height(), whole);
+        }
+    });
+}
+
+#[test]
+fn test_cells_far_away_in_a_large_table_can_be_edited() {
+    run(|| {
+        let fx = Fx::open(&format!("{}\nend\n", large(400)));
+        let view = fx.view();
+        poll(|| view.measured_height(1).is_some() && !fx.live.pending());
+        assert!(view.cell(350, 0).is_none());
+        fx.focus(350, 0);
+        pump(50);
+        poll(|| !fx.live.pending());
+        let y = seen_at(&fx, &view, 350).unwrap();
+        assert!((0..fx.tab.view.allocated_height()).contains(&y), "{y}");
+        fx.type_text("!");
+        assert!(fx.text().contains("| cell 349! |"));
+        // It stays while it is edited, however far it is.
+        fx.tab.source_scroll.vadjustment().set_value(0.0);
+        pump(50);
+        poll(|| !fx.live.pending());
+        assert!(view.focused());
+        assert!(view.cell(350, 0).is_some());
+        assert!(view.cell(300, 0).is_none());
+        fx.type_text("?");
+        assert!(fx.text().contains("| cell 349!? |"));
+        // Rows and columns can come and go anywhere.
+        view.act("row", "delete", 200);
+        view.act("row", "after", 100);
+        view.act("column", "before", 0);
+        pump(50);
+        poll(|| !fx.live.pending());
+        assert_eq!((view.row_count(), view.column_count()), (401, 5));
+        let text = fx.text();
+        assert!(!text.contains("cell 199 "), "the row is gone");
+        assert!(
+            text.contains("|  | cell 99 |") && text.contains("|  | cell 349!? |"),
+            "{text}"
+        );
+        for row in 0..view.row_count() {
+            if let Some(cell) = view.cell(row, 1) {
+                let (height, expected) =
+                    (cell.widget.allocated_height(), view.measured_height(row));
+                assert_eq!(Some(height), expected, "row {row}");
+            }
+        }
+    });
+}

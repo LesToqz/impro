@@ -2,7 +2,7 @@
 //! the sliced work loop and the enable/disable lifecycle.
 use super::{
     model::{Scanner, Step},
-    Aim, Blocks, Deco, Inner, Work, BAND, SLICE,
+    Aim, Blocks, Deco, Inner, Work, SLICE,
 };
 use gtk::prelude::*;
 use std::time::Instant;
@@ -15,25 +15,6 @@ const BACKGROUND: i32 = 200;
 const INTERACTIVE_BUDGET: std::time::Duration = std::time::Duration::from_millis(30);
 pub(super) const BACKGROUND_PRIORITY: i32 = BACKGROUND;
 
-/// Let wheel and touchpad scrolling over the widgets placed on the text reach the scrolled
-/// window around the view.
-///
-/// Tables, code cards, task boxes and the other widgets live in child windows of the view's own
-/// window, and those child windows do not select scroll events. GDK hands such an event to the
-/// nearest ancestor window that selects it. `GtkTextView` creates its own window with nothing
-/// but the visibility mask (its text area window is the one that scrolls), so the nearest one
-/// was the toplevel, which dropped the event: the page did not move while the pointer was over
-/// a table. With the masks on the view's window the event goes to the view and on to its
-/// scrolled window, as it does over plain text.
-pub(super) fn pass_scroll_through(view: &gtk::TextView) {
-    if let Some(window) = gtk::prelude::WidgetExt::window(view) {
-        let wanted = gdk::EventMask::SCROLL_MASK | gdk::EventMask::SMOOTH_SCROLL_MASK;
-        let events = gdk::Window::events(&window);
-        if !events.contains(wanted) {
-            gdk::Window::set_events(&window, events | wanted);
-        }
-    }
-}
 const CHUNK: i32 = 32 * 1024;
 
 impl Inner {
@@ -73,9 +54,20 @@ impl Inner {
         let id = view.connect_size_allocate(move |_, _| {
             if let Some(s) = w.upgrade() {
                 s.resize();
+                s.allocating.set(true);
+                s.follow();
+                s.allocating.set(false);
             }
         });
         self.track(view, id);
+        let w = weak.clone();
+        let id = view.connect_vadjustment_notify(move |_| {
+            if let Some(s) = w.upgrade() {
+                s.hear_of_scrolls();
+            }
+        });
+        self.track(view, id);
+        self.hear_of_scrolls();
         let w = weak.clone();
         let id = view.connect_style_updated(move |_| {
             if let Some(s) = w.upgrade() {
@@ -167,17 +159,37 @@ impl Inner {
 
     pub(super) fn on_realize(&self) {
         self.on_unrealize();
-        pass_scroll_through(&self.view);
         let Some(clock) = self.view.frame_clock() else {
             return;
         };
         let weak = self.weak.clone();
-        let id = clock.connect_after_paint(move |_| {
+        // GTK measures lines when there is time. Those above the view push the text down.
+        let id = clock.connect_before_paint(move |_| {
             if let Some(s) = weak.upgrade() {
-                s.position();
+                s.follow();
             }
         });
         *self.frame.borrow_mut() = Some((clock, id));
+    }
+    /// The view scrolls with the scrolled window that it is in.
+    fn hear_of_scrolls(&self) {
+        self.stop_hearing();
+        let Some(adjustment) = self.view.vadjustment() else {
+            return;
+        };
+        let weak = self.weak.clone();
+        let id = adjustment.connect_value_changed(move |_| {
+            if let Some(s) = weak.upgrade().filter(|s| !s.allocating.get()) {
+                s.follow();
+            }
+        });
+        *self.scrolling.borrow_mut() = Some((adjustment, id));
+    }
+    fn stop_hearing(&self) {
+        let scrolling = self.scrolling.borrow_mut().take();
+        if let Some((adjustment, id)) = scrolling {
+            adjustment.disconnect(id);
+        }
     }
     pub(super) fn on_unrealize(&self) {
         let frame = self.frame.borrow_mut().take();
@@ -301,6 +313,10 @@ impl Inner {
         if let Some(id) = id {
             id.remove();
         }
+        let id = self.position_idle.borrow_mut().take();
+        if let Some(id) = id {
+            id.remove();
+        }
         let id = self.fill_idle.borrow_mut().take();
         if let Some(id) = id {
             id.remove();
@@ -336,7 +352,7 @@ impl Inner {
                 marks.delete_marks(&self.buffer);
             }
             for slot in &block.widgets {
-                unsafe { slot.widget.destroy() };
+                self.let_go(&slot.holder);
             }
         }
         self.hot.set(0);
@@ -345,8 +361,11 @@ impl Inner {
         self.hover_tools.replace(None);
         self.aim.replace(Aim::default());
         let placeholder = self.placeholder.borrow_mut().take();
-        if let Some(placeholder) = placeholder {
-            unsafe { placeholder.destroy() };
+        if let Some(holder) = placeholder.and_then(|p| p.parent()) {
+            unsafe { holder.destroy() };
+        }
+        for holder in self.holders.take() {
+            unsafe { holder.destroy() };
         }
         for id in std::mem::take(&mut *self.feedback.borrow_mut()) {
             id.remove();
@@ -362,6 +381,7 @@ impl Inner {
         self.set_enabled(false);
         self.cancel();
         self.on_unrealize();
+        self.stop_hearing();
         let handlers = std::mem::take(&mut *self.handlers.borrow_mut());
         for (object, id) in handlers {
             object.disconnect(id);
@@ -847,10 +867,6 @@ impl Inner {
         let (last, _) = self.view.line_at_y(visible.y() + visible.height());
         let blocks = self.blocks.borrow();
         (blocks.len() > 0).then(|| (blocks.index(first.offset()), blocks.index(last.offset())))
-    }
-
-    pub(super) fn band_bounds(&self, first: usize, last: usize) -> (usize, usize) {
-        (first.saturating_sub(BAND), last + BAND)
     }
 }
 

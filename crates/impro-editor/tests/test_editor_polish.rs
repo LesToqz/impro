@@ -667,3 +667,182 @@ fn test_undo_takes_words_and_shows_the_place() {
         poll(|| scroll.value() < 100.0);
     });
 }
+/// The style of the view changes with the keyboard focus. GTK measures the whole text again whenever
+/// it is given the width of a tab, which takes seconds of work in a large file.
+#[test]
+fn test_the_focus_does_not_set_the_width_of_tabs_again() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.txt", "a\tb\n");
+        h.settled();
+        t.view.grab_focus();
+        pump(50);
+        let sets = std::rc::Rc::new(std::cell::Cell::new(0));
+        let styles = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = sets.clone();
+        t.view
+            .connect_tabs_notify(move |_| count.set(count.get() + 1));
+        let count = styles.clone();
+        t.view
+            .connect_style_updated(move |_| count.set(count.get() + 1));
+        h.window.set_focus(None::<&gtk::Widget>);
+        t.view.reset_style();
+        pump(50);
+        t.view.grab_focus();
+        t.view.reset_style();
+        pump(50);
+        assert!(styles.get() > 0);
+        assert_eq!(sets.get(), 0);
+        // Larger letters need wider tabs.
+        let width = |view: &gtk::TextView| view.tabs().unwrap().tab(0).1;
+        let before = width(&t.view);
+        t.set_font_size(30);
+        pump(50);
+        assert!(sets.get() > 0 && width(&t.view) > before);
+    });
+}
+/// GTK needs seconds for a step in a very long line. Impro's own step leads to the same places.
+#[test]
+fn test_steps_in_long_lines_are_quick_and_go_to_the_same_places() {
+    run(|| {
+        let h = Harness::new();
+        let step = gtk::MovementStep::VisualPositions;
+        let place = |t: &impro_editor::EditorTab, line: i32, at: i32| {
+            t.buffer
+                .place_cursor(&t.buffer.iter_at_line_offset(line, at));
+        };
+        // The same line, with and without what makes it long. An emoji with a skin tone, a letter
+        // with an accent of its own and a tab are one step each.
+        let text = "a👍🏽e\u{301}\tz";
+        let long = format!("{text}{}", "x".repeat(300));
+        let t = h.open("a.txt", &format!("{text}\n{long}\n{text}\n"));
+        h.settled();
+        let walk = |line: i32, from: i32, count: i32, select: bool| {
+            place(&t, line, from);
+            let mut places = Vec::new();
+            for _ in 0..7 {
+                t.view
+                    .emit_by_name::<()>("move-cursor", &[&step, &count, &select]);
+                let at = t.buffer.iter_at_offset(t.cursor());
+                places.push((at.line() - line, at.line_offset()));
+            }
+            (places, selected(&t).chars().count())
+        };
+        let end = text.chars().count() as i32;
+        let (short, one) = (walk(0, 0, 1, false), walk(1, 0, 1, false));
+        assert_eq!(short.0[..5], one.0[..5]);
+        assert_eq!(short.0[4], (0, end));
+        assert_eq!(walk(0, end, -1, true).0[..5], walk(1, end, -1, true).0[..5]);
+        assert_eq!(walk(1, end, -1, true).1, end as usize + 2);
+        // From the end of the line to the next one, and back.
+        let last = long.chars().count() as i32;
+        place(&t, 1, last);
+        t.view
+            .emit_by_name::<()>("move-cursor", &[&step, &1i32, &false]);
+        assert_eq!(t.buffer.iter_at_offset(t.cursor()).line(), 2);
+        t.view
+            .emit_by_name::<()>("move-cursor", &[&step, &-1i32, &false]);
+        let at = t.buffer.iter_at_offset(t.cursor());
+        assert_eq!((at.line(), at.line_offset()), (1, last));
+        // With a selection a step goes to its end.
+        let ends = [3, 9].map(|at| t.buffer.iter_at_line_offset(1, at));
+        t.buffer.select_range(&ends[0], &ends[1]);
+        t.view
+            .emit_by_name::<()>("move-cursor", &[&step, &1i32, &false]);
+        assert_eq!(t.buffer.iter_at_offset(t.cursor()).line_offset(), 9);
+
+        // Letters that go from right to left: there only GTK knows where left and right are.
+        let hebrew = "abc \u{5d0}\u{5d1}\u{5d2} x";
+        let t = h.open("b.txt", &format!("{hebrew}\n{hebrew}{}\n", "x".repeat(300)));
+        h.settled();
+        let [short, long] = [0, 1].map(|line| {
+            place(&t, line, 5);
+            t.view
+                .emit_by_name::<()>("move-cursor", &[&step, &1i32, &false]);
+            t.buffer.iter_at_offset(t.cursor()).line_offset()
+        });
+        assert_eq!(short, long);
+        assert_ne!(long, 6);
+
+        let t = h.open("c.txt", &"n".repeat(20_000));
+        h.settled();
+        place(&t, 0, 10);
+        let started = Instant::now();
+        for _ in 0..20 {
+            t.view
+                .emit_by_name::<()>("move-cursor", &[&step, &1i32, &false]);
+        }
+        assert_eq!(t.cursor(), 30);
+        let took = started.elapsed();
+        assert!(took.as_millis() < 1000, "{took:?}");
+    });
+}
+/// At the right and left edge the view goes on by some letters at once. GTK alone would glide for
+/// each letter, with eight pictures of the whole view.
+#[test]
+fn test_keys_at_the_edge_move_the_view_seldom() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.txt", "short\n\nshort\n");
+        h.settled();
+        t.view.grab_focus();
+        t.buffer.place_cursor(&t.buffer.iter_at_line(1));
+        pump(50);
+        let bar = t.source_scroll.hadjustment();
+        assert_eq!(bar.value(), 0.0);
+        let moves = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = moves.clone();
+        bar.connect_value_changed(move |_| count.set(count.get() + 1));
+        let caret = t.buffer.get_insert().unwrap();
+        // How far the caret is from the left and right edge.
+        let away = |after: &str| {
+            let caret = t.view.iter_location(&t.buffer.iter_at_mark(&caret));
+            let seen = t.view.visible_rect();
+            let left = caret.x() - seen.x();
+            let right = seen.x() + seen.width() - caret.x() - caret.width();
+            assert!(left >= 0 && right >= 0, "{after}: {left}, {right}");
+            (left, right)
+        };
+        let mut letters = 0;
+        while bar.value() < 600.0 {
+            // What GTK does with a letter from the keyboard.
+            t.view.emit_by_name::<()>("insert-at-cursor", &[&"n"]);
+            t.view.scroll_mark_onscreen(&caret);
+            pump(5);
+            letters += 1;
+            away("typed");
+        }
+        let width = t.view.iter_location(&t.buffer.iter_at_mark(&caret)).x() / letters;
+        let past = (bar.value() / f64::from(width)) as i32;
+        assert!(past > 30, "{past} letters past the edge");
+        assert!(moves.get() <= past / 5 + 1, "{} for {past}", moves.get());
+        // It has come to rest: no glide goes on.
+        let (there, before) = (bar.value(), moves.get());
+        pump(300);
+        assert_eq!((bar.value(), moves.get()), (there, before));
+
+        moves.set(0);
+        let step = gtk::MovementStep::VisualPositions;
+        for _ in 0..letters {
+            t.view
+                .emit_by_name::<()>("move-cursor", &[&step, &-1i32, &false]);
+            pump(5);
+            away("moved to the left");
+        }
+        assert_eq!(bar.value(), 0.0);
+        assert!(moves.get() <= past / 5 + 1, "{} for {past}", moves.get());
+        // A long way glides, so that the eye can follow.
+        moves.set(0);
+        let step = gtk::MovementStep::DisplayLineEnds;
+        t.view
+            .emit_by_name::<()>("move-cursor", &[&step, &1i32, &false]);
+        pump(500);
+        away("at the end");
+        assert!(moves.get() > 2, "{}", moves.get());
+        // A person who scrolls away from the caret is left there.
+        t.buffer.place_cursor(&t.buffer.iter_at_line(1));
+        bar.set_value(100.0);
+        pump(300);
+        assert_eq!(bar.value(), 100.0);
+    });
+}

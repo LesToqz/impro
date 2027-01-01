@@ -50,11 +50,16 @@ struct Update {
     watches: Vec<(PathBuf, bool)>,
     context: bool,
 }
-struct ContextRequest {
-    rev: String,
-    path: String,
-    start: i64,
-    end: i64,
+enum ContextRequest {
+    /// Unchanged lines around a change.
+    Lines {
+        rev: String,
+        path: String,
+        start: i64,
+        end: i64,
+    },
+    /// The changes of a file that the page has only in its list (see [`diff::overview`]).
+    Changes { index: usize },
 }
 struct Inner {
     widget: gtk::Box,
@@ -550,6 +555,15 @@ impl Inner {
             }
             "open-file" if self.kind == Kind::Commit => self.file_request(v),
             "expand" if self.kind == Kind::Commit => self.expand(v),
+            "changes" if self.kind == Kind::Commit => {
+                if let Some(index) = v["index"].as_u64() {
+                    let index = index as usize;
+                    self.contexts
+                        .borrow_mut()
+                        .push_back(ContextRequest::Changes { index });
+                    self.expand_next();
+                }
+            }
             _ => {}
         }
     }
@@ -589,6 +603,7 @@ impl Inner {
         let cancelled = self.cancelled.clone();
         std::thread::spawn(move || {
             let mut watches = Vec::new();
+            let mut page = None;
             let data = if kind == Kind::Graph {
                 let data = log::collect_graph(&root, Some(limit));
                 if !cancelled.load(Ordering::Relaxed) {
@@ -596,19 +611,21 @@ impl Inner {
                 }
                 data
             } else {
-                diff::commit_detail(
-                    &root,
-                    &rev,
-                    diff::Limits::default(),
-                    highlighter.as_deref().map(|h| h as &dyn diff::Highlighter),
-                )
+                let mut data = diff::commit_changes(&root, &rev, diff::Limits::default());
+                page = diff::overview(&data);
+                if let Some(files) = data["files"].as_array_mut().filter(|_| page.is_none()) {
+                    let highlighter = highlighter.as_deref().map(|h| h as &dyn diff::Highlighter);
+                    diff::highlight_files(files, highlighter);
+                }
+                data
             };
             if cancelled.load(Ordering::Relaxed) {
                 return;
             }
             let script = if data["ok"] == true {
+                let page = page.as_ref().unwrap_or(&data);
                 format!(
-                    "window.{}.{}({data});",
+                    "window.{}.{}({page});",
                     if kind == Kind::Graph {
                         "ImproGit"
                     } else {
@@ -821,7 +838,7 @@ impl Inner {
             .and_then(|d| d["hash"].as_str())
             .map(str::to_owned);
         if let Some(rev) = hash {
-            self.contexts.borrow_mut().push_back(ContextRequest {
+            self.contexts.borrow_mut().push_back(ContextRequest::Lines {
                 rev,
                 path: path.into(),
                 start,
@@ -835,7 +852,7 @@ impl Inner {
             return;
         }
         let request = self.contexts.borrow_mut().pop_front();
-        let Some(r) = request else {
+        let (Some(request), data) = (request, self.last.borrow().clone()) else {
             return;
         };
         self.context_running.set(true);
@@ -845,25 +862,30 @@ impl Inner {
         let tx = self.sender.clone();
         let cancelled = self.cancelled.clone();
         std::thread::spawn(move || {
-            let data = diff::file_context(
-                &root,
-                &r.rev,
-                &r.path,
-                r.start,
-                r.end,
-                h.as_deref().map(|h| h as &dyn diff::Highlighter),
-            );
+            let h = h.as_deref().map(|h| h as &dyn diff::Highlighter);
+            let script = match request {
+                ContextRequest::Lines {
+                    rev,
+                    path,
+                    start,
+                    end,
+                } => {
+                    let data = diff::file_context(&root, &rev, &path, start, end, h);
+                    let (path, lines) = (json!(path), &data["lines"]);
+                    format!("window.ImproCommit.provideContext({path},{start},{end},{lines});")
+                }
+                ContextRequest::Changes { index } => {
+                    let mut file = data.map_or(Value::Null, |data| data["files"][index].clone());
+                    if file.is_object() {
+                        diff::highlight_hunks(&mut file, h);
+                    }
+                    format!("window.ImproCommit.provideChanges({index},{file});")
+                }
+            };
             if !cancelled.load(Ordering::Relaxed) {
-                let script = format!(
-                    "window.ImproCommit.provideContext({},{},{},{});",
-                    json!(r.path),
-                    r.start,
-                    r.end,
-                    data["lines"]
-                );
                 let _ = tx.send(Update {
                     generation,
-                    data: Arc::new(data),
+                    data: Arc::default(),
                     script,
                     watches: Vec::new(),
                     context: true,

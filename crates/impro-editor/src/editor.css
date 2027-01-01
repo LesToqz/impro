@@ -1,5 +1,7 @@
+/* The window behind these has the editor's colour. Painting it again for each of them took most of
+   the time that a picture of the text takes. */
 .impro-editor, .impro-editor stack, .impro-editor notebook,
-.impro-editor notebook > stack { background: {ui['bg']}; color: {ui['foreground']}; border: 0; }
+.impro-editor notebook > stack { background: none; color: {ui['foreground']}; border: 0; }
 /* Tab strip, as Zed draws it: a 32 px bar with a line along its bottom; square tabs sized to
    their title; the active tab in the editor colour, edged left and right and open towards the
    editor; tabs left of it edged on the left, tabs right of it on the right (TabHeader).
@@ -27,8 +29,9 @@
 .impro-tab-inner.hover .impro-tab-close,
 .impro-tab-close:focus { opacity: 1; }
 .impro-editor .impro-tab-close:hover { background: alpha({ui['overlay']}, .1); color: {ui['foreground']}; }
-.impro-editor textview, .impro-editor textview text { background-color: {ui['bg']};
+.impro-editor textview, .impro-editor textview text { background: none;
     color: {ui['editor_fg']}; caret-color: {ui['cursor']}; font-family: monospace; font-size: 11pt; }
+.impro-editor textview text { background-color: {ui['bg']}; }
 .impro-editor textview text selection { background-color: {ui['editor_selection']}; color: {ui['selection_fg']}; }
 /* The Markdown toggle: a square in the editor's top-right corner, ruled off on its left and
    bottom; the tab strip and the scrollbar lane close its other two sides. */

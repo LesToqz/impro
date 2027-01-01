@@ -505,7 +505,7 @@ fn test_find_selection_and_cursor_survive_highlighting() {
     });
 }
 #[test]
-fn test_size_limits_skip_but_keep_the_language() {
+fn test_the_size_limit_skips_but_keeps_the_language() {
     run(|| {
         let h = Harness::new();
         let t = h.open("big.py", &"x = 1\n".repeat(260000));
@@ -513,16 +513,74 @@ fn test_size_limits_skip_but_keep_the_language() {
         assert!(t.highlighter.skipped());
         assert_eq!(tag(&t, 0), None);
         assert_eq!(t.language(), "Python");
-        let wide = h.open(
-            "wide.py",
-            &format!("y = \"{}\"\n", "a".repeat(MAX_LINE + 1)),
+        replace(&t, "def g(): pass\n");
+        h.settled();
+        assert!(!t.highlighter.skipped());
+        assert_eq!(tag(&t, 0), Some("hl-keyword".into()));
+    });
+}
+#[test]
+fn test_only_a_long_line_has_no_colours() {
+    run(|| {
+        let h = Harness::new();
+        let text = format!(
+            "def f(): pass\ny = \"{}\"\ndef g(): pass\n",
+            "a".repeat(MAX_LINE)
         );
+        let t = h.open("wide.py", &text);
         h.settled();
-        assert!(wide.highlighter.skipped());
-        replace(&wide, "def g(): pass\n");
+        assert!(!t.highlighter.skipped());
+        let wide = t.buffer.iter_at_line(1);
+        assert_eq!(tag(&t, 0), Some("hl-keyword".into()));
+        assert_eq!(tag(&t, wide.offset() + 10), None);
+        assert_eq!(
+            tag(&t, t.buffer.iter_at_line(2).offset()),
+            Some("hl-keyword".into())
+        );
+        // With a few characters less it has them.
+        let mut end = wide;
+        end.forward_chars(20);
+        t.buffer.delete(&mut wide.clone(), &mut end);
         h.settled();
-        assert!(!wide.highlighter.skipped());
-        assert_eq!(tag(&wide, 0), Some("hl-keyword".into()));
+        let start = t.buffer.iter_at_line(1).offset();
+        assert_eq!(tag(&t, start + 10), Some("hl-variable".into()));
+    });
+}
+#[test]
+fn test_typing_changes_no_tags_that_are_right() {
+    run(|| {
+        let h = Harness::new();
+        let t = h.open("a.py", "name = \"some text\"  # a comment\n");
+        h.settled();
+        let changes = std::rc::Rc::new(std::cell::Cell::new(0));
+        let table = t.buffer.tag_table().unwrap();
+        for signal in ["apply-tag", "remove-tag"] {
+            let changes = changes.clone();
+            t.buffer.connect_local(signal, false, move |values| {
+                let tag = values[1].get::<gtk::TextTag>().unwrap();
+                if tag.name().is_some_and(|name| name.starts_with("hl-")) {
+                    changes.set(changes.get() + 1);
+                }
+                None
+            });
+        }
+        let kinds = |text: &str| {
+            let first = text.chars().count() as i32;
+            (0..first).map(|i| tag(&t, i)).collect::<Vec<_>>()
+        };
+        for (offset, typed, wanted) in [(12, "x", 0), (24, "words ", 0), (4, " ", 0)] {
+            changes.set(0);
+            t.buffer.insert(&mut t.buffer.iter_at_offset(offset), typed);
+            h.settled();
+            assert_eq!(changes.get(), wanted, "{typed:?} at {offset}");
+            let fresh = h.open(&format!("fresh{offset}.py"), &t.text());
+            h.settled();
+            let there: Vec<_> = (0..t.buffer.char_count()).map(|i| tag(&fresh, i)).collect();
+            assert_eq!(kinds(&t.text()), there);
+            h.panel.open_file(&t.path());
+            h.settled();
+        }
+        assert!(table.lookup("hl-comment").is_some());
     });
 }
 #[test]

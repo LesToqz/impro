@@ -17,7 +17,12 @@ use syntect::{
     util::LinesWithEndings,
 };
 pub const MAX_BYTES: usize = 1_500_000;
-pub const MAX_LINE: usize = 20_000;
+/// A line with more characters has no colours. Every coloured part of a line has a tag, and GTK lays
+/// out all of these parts again whenever the line changes: with 20,000 characters each key took over
+/// a second.
+pub const MAX_LINE: usize = 2_000;
+/// The parser reads a line with up to so many characters, for what it means for the lines after it.
+const MAX_PARSED: usize = 20_000;
 pub type Run = (usize, usize, &'static str);
 static SYNTAXES: OnceLock<SyntaxSet> = OnceLock::new();
 /// Cheap language detection: does not load the syntax set or touch the filesystem.
@@ -149,7 +154,7 @@ fn syntaxes() -> &'static SyntaxSet {
 /// Pure, thread-safe classification into the 26 theme roles; offsets count characters.
 /// This blocking API loads syntax data lazily. UI callers must use a worker.
 pub fn tokenize(path_or_language: &str, text: &str) -> Vec<Run> {
-    if over_limits(text) {
+    if text.len() > MAX_BYTES {
         return Vec::new();
     }
     let Some((language, syntax)) = resolve(path_or_language, text.lines().next().unwrap_or(""))
@@ -166,12 +171,9 @@ pub fn tokenize(path_or_language: &str, text: &str) -> Vec<Run> {
     }
     out
 }
-/// Whether `text` is over the limits above which nothing is highlighted.
-fn over_limits(text: &str) -> bool {
-    text.len() > MAX_BYTES || text.split('\n').any(too_long)
-}
-fn too_long(line: &str) -> bool {
-    line.len() > MAX_LINE && line.chars().count() > MAX_LINE
+/// Whether `line` has more than `limit` characters. Its line ending does not count.
+fn longer_than(limit: usize, line: &str) -> bool {
+    line.len() > limit && line.trim_end_matches(['\r', '\n']).chars().count() > limit
 }
 
 /// Parser state at the start of a line, including an open Markdown code fence.
@@ -215,6 +217,16 @@ fn resolve(path: &str, first_line: &str) -> Option<(&'static str, &'static Synta
 /// Classifies one line, given with its line ending, and advances `state` past it. Runs are
 /// character offsets within the line.
 fn lex_line(language: &str, line: &str, state: &mut LineState) -> Vec<Run> {
+    if longer_than(MAX_PARSED, line) {
+        return Vec::new();
+    }
+    let mut runs = parse_line(language, line, state);
+    if longer_than(MAX_LINE, line) {
+        runs.clear();
+    }
+    runs
+}
+fn parse_line(language: &str, line: &str, state: &mut LineState) -> Vec<Run> {
     let set = syntaxes();
     let mut out = Vec::new();
     if language == "Markdown" && line.trim_start().starts_with("```") {
@@ -270,6 +282,20 @@ fn line_runs(runs: Vec<Run>) -> Vec<LineRun> {
             })
         })
         .collect()
+}
+/// The stretch outside of which the runs of two lists are the same.
+fn difference(a: &[LineRun], b: &[LineRun]) -> Option<(u32, u32)> {
+    let same = |pairs: &mut dyn Iterator<Item = (&LineRun, &LineRun)>| {
+        pairs.take_while(|(a, b)| a == b).count()
+    };
+    let before = same(&mut a.iter().zip(b));
+    let (a, b) = (&a[before..], &b[before..]);
+    let after = same(&mut a.iter().rev().zip(b.iter().rev()));
+    let different = a[..a.len() - after].iter().chain(&b[..b.len() - after]);
+    different.fold(None, |stretch, run| {
+        let (from, to) = stretch.unwrap_or((run.start, run.end));
+        Some((from.min(run.start), to.max(run.end)))
+    })
 }
 /// The tag kinds `runs` use, a bit per `KINDS` index.
 fn kinds_of(runs: &[LineRun]) -> u32 {
@@ -370,7 +396,7 @@ struct Batch {
     runs: Vec<Vec<LineRun>>,
     /// No more results follow for `revision`.
     done: bool,
-    /// The document is over the size limits: it shows no highlighting.
+    /// The document is over the size limit: it shows no highlighting.
     skipped: bool,
 }
 
@@ -494,7 +520,6 @@ struct Doc {
     reported: Option<u64>,
     active: bool,
     bytes: usize,
-    long_lines: usize,
     skipped: bool,
     dirty: Option<Dirty>,
     pass: Option<Pass>,
@@ -538,7 +563,6 @@ impl Doc {
             reported: None,
             active: false,
             bytes: 0,
-            long_lines: 0,
             skipped: false,
             dirty: None,
             pass: None,
@@ -555,7 +579,6 @@ impl Doc {
             lines
         };
         self.bytes = lines.iter().map(|l| l.len() + 1).sum();
-        self.long_lines = lines.iter().filter(|l| too_long(l)).count();
         self.states = (0..lines.len()).map(|_| None).collect();
         self.lines = lines;
     }
@@ -580,7 +603,7 @@ impl Doc {
             until: self.lines.len(),
             resume: None,
         });
-        self.skipped = self.bytes > MAX_BYTES || self.long_lines > 0;
+        self.skipped = self.bytes > MAX_BYTES;
     }
     fn lexable(&self) -> bool {
         self.syntax.is_some() && !self.skipped
@@ -617,11 +640,9 @@ impl Doc {
         let inserted = lines.len();
         for line in &self.lines[first..first + removed] {
             self.bytes -= line.len() + 1;
-            self.long_lines -= usize::from(too_long(line));
         }
         for line in &lines {
             self.bytes += line.len() + 1;
-            self.long_lines += usize::from(too_long(line));
         }
         // The state at the start of the first edited line does not depend on the edit.
         let kept = self.states.get_mut(first).and_then(Option::take);
@@ -635,7 +656,7 @@ impl Doc {
             self.lines.push(String::new());
             self.states.push(None);
         }
-        let skipped = self.bytes > MAX_BYTES || self.long_lines > 0;
+        let skipped = self.bytes > MAX_BYTES;
         if skipped != self.skipped {
             if skipped {
                 self.skipped = true;
@@ -1727,7 +1748,7 @@ impl Highlighter {
         self.schedule_apply(true);
         self.update_pending();
     }
-    /// Removes every syntax tag, for plain text and files over the size limits.
+    /// Removes every syntax tag, for plain text and files over the size limit.
     fn clear_tags(&self) {
         if let Some(buffer) = self.0.buffer.upgrade() {
             let (start, end) = buffer.bounds();
@@ -1848,7 +1869,43 @@ impl Highlighter {
         self.0.cursor.set(line + 1);
         Some(line)
     }
-    /// Replaces the tags of `line`: removes the kinds it may carry, applies its runs.
+    /// The runs whose tags the text from `start` to `end` carries, of the kinds that it may carry.
+    fn carried(&self, start: &gtk::TextIter, end: &gtk::TextIter, kinds: u32) -> Vec<LineRun> {
+        let (first, length) = (start.offset(), (end.offset() - start.offset()) as u32);
+        let mut found = Vec::new();
+        for (index, tag) in self.0.tags.iter().enumerate() {
+            if kinds & (1 << index) == 0 {
+                continue;
+            }
+            let mut from = start.has_tag(tag).then_some(0);
+            let mut at = *start;
+            while at.forward_to_tag_toggle(Some(tag)) && at < *end {
+                let here = (at.offset() - first) as u32;
+                from = match from {
+                    Some(start) => {
+                        found.push(LineRun {
+                            start,
+                            end: here,
+                            kind: index as u8,
+                        });
+                        None
+                    }
+                    None => Some(here),
+                };
+            }
+            if let Some(start) = from.filter(|start| *start < length) {
+                found.push(LineRun {
+                    start,
+                    end: length,
+                    kind: index as u8,
+                });
+            }
+        }
+        found.sort_by_key(|run| run.start);
+        found
+    }
+    /// Gives `line` the tags of its runs. After most keys it has them already, because tags move with
+    /// the text: GTK lays out the line again after each change of a tag, and paints it again.
     fn apply_line(&self, buffer: &gtk::TextBuffer, line: usize) {
         let (runs, kinds) = match self.0.lines.borrow().get(line) {
             Some(Slot {
@@ -1867,24 +1924,27 @@ impl Highlighter {
         if !end.forward_line() {
             end = buffer.end_iter();
         }
-        for (index, tag) in self.0.tags.iter().enumerate() {
-            if kinds & (1 << index) != 0 {
-                buffer.remove_tag(tag, &start, &end);
+        let length = (end.offset() - start.offset()) as u32;
+        let wanted: Vec<LineRun> = runs
+            .iter()
+            .map(|run| LineRun {
+                end: run.end.min(length),
+                ..*run
+            })
+            .filter(|run| run.start < run.end)
+            .collect();
+        if let Some((from, to)) = difference(&self.carried(&start, &end, kinds), &wanted) {
+            let at = |offset: u32| buffer.iter_at_offset(start.offset() + offset as i32);
+            let (first, last) = (at(from), at(to));
+            for (index, tag) in self.0.tags.iter().enumerate() {
+                if kinds & (1 << index) != 0 {
+                    buffer.remove_tag(tag, &first, &last);
+                }
             }
-        }
-        let (mut at, mut offset) = (start, 0);
-        for run in runs.iter() {
-            at.forward_chars(run.start.saturating_sub(offset) as i32);
-            offset = run.start;
-            if at >= end {
-                break;
+            for run in wanted.iter().filter(|run| run.start < to && run.end > from) {
+                let (first, last) = (at(run.start.max(from)), at(run.end.min(to)));
+                buffer.apply_tag(&self.0.tags[usize::from(run.kind)], &first, &last);
             }
-            let mut stop = at;
-            stop.forward_chars((run.end - run.start) as i32);
-            if stop > end {
-                stop = end;
-            }
-            buffer.apply_tag(&self.0.tags[usize::from(run.kind)], &at, &stop);
         }
         let mut slots = self.0.lines.borrow_mut();
         if let Some(slot) = slots.get_mut(line) {
@@ -2068,17 +2128,56 @@ mod worker_tests {
         }
     }
     #[test]
-    fn size_limits_skip_and_resume() {
+    fn the_size_limit_skips_and_resumes() {
         let mut doc = Doc::new("Python", lines("x = 1"));
         let mut out = vec![None; 1];
         finish(&mut doc, &mut out);
-        doc.edit(0, 1, vec![format!("y = \"{}\"", "a".repeat(MAX_LINE + 1))]);
+        doc.edit(0, 1, vec![format!("y = \"{}\"", "a".repeat(MAX_BYTES))]);
         assert!(doc.skipped && !doc.busy());
         doc.edit(0, 1, vec!["def g(): pass".into()]);
         assert!(!doc.skipped && doc.busy());
         out[0] = None;
         finish(&mut doc, &mut out);
         check(&doc, &out, "Python");
+    }
+    #[test]
+    fn only_what_is_different_is_tagged_again() {
+        let run = |start, end, kind| LineRun { start, end, kind };
+        let old = [run(0, 3, 1), run(4, 9, 2), run(12, 20, 1)];
+        assert_eq!(difference(&old, &old), None);
+        assert_eq!(difference(&old, &[]), Some((0, 20)));
+        assert_eq!(difference(&[], &old), Some((0, 20)));
+        let longer = [run(0, 3, 1), run(4, 10, 2), run(12, 20, 1)];
+        assert_eq!(difference(&old, &longer), Some((4, 10)));
+        let one_more = [run(0, 3, 1), run(4, 9, 2), run(10, 11, 3), run(12, 20, 1)];
+        assert_eq!(difference(&old, &one_more), Some((10, 11)));
+        assert_eq!(difference(&one_more, &old), Some((10, 11)));
+        let other_kind = [run(0, 3, 1), run(4, 9, 3), run(12, 20, 1)];
+        assert_eq!(difference(&old, &other_kind), Some((4, 9)));
+    }
+    /// A long line has no colours, but the lines after it do. They know what it opened, unless it is
+    /// extremely long.
+    #[test]
+    fn a_long_line_has_no_colours() {
+        let long = |n: usize| format!("/* {}\nlet a = 1;\n*/ let b = 2;", "x".repeat(n - 3));
+        let kinds = |text: &str| -> Vec<u32> {
+            let runs = fresh("Rust", text);
+            runs.iter().map(|runs| kinds_of(runs)).collect()
+        };
+        let comment = 1 << KINDS.iter().position(|k| *k == "comment").unwrap();
+        let short = kinds(&long(MAX_LINE));
+        assert_eq!(short[..2], [comment, comment]);
+        assert_eq!(kinds(&long(MAX_LINE + 1)), [0, short[1], short[2]]);
+        let unread = kinds(&long(MAX_PARSED + 1));
+        assert_eq!(unread[0], 0);
+        assert_eq!(unread[1] & comment, 0);
+        for n in [MAX_LINE, MAX_LINE + 1, MAX_PARSED + 1] {
+            let mut doc = Doc::new("Rust", lines(&long(n)));
+            let mut out = vec![None; doc.lines.len()];
+            finish(&mut doc, &mut out);
+            assert!(!doc.skipped);
+            check(&doc, &out, "Rust");
+        }
     }
     #[test]
     fn remap_follows_replaced_lines() {

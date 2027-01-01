@@ -1,11 +1,13 @@
 use crate::MainWindow;
 use gtk::prelude::*;
 use impro_core::themes;
+use impro_editor::EditorTab;
 use impro_gitviews::{CommitView, GitGraphView};
 use impro_graph::{GraphType, GraphView};
 use impro_terminal::TerminalPanel;
 use std::{
     path::Path,
+    rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -22,6 +24,16 @@ impl impro_gitviews::diff::Highlighter for DiffHighlighter {
             .into_iter()
             .map(|(start, end, kind)| (start, end, kind.into()))
             .collect())
+    }
+}
+
+/// How the graph gets the unsaved text of `tab`. Copying a large file takes longer than a picture may
+/// take, so that happens only once typing pauses.
+pub(crate) fn unsaved(tab: &Rc<EditorTab>) -> impl FnOnce() -> Option<String> {
+    let tab = Rc::downgrade(tab);
+    move || {
+        let tab = tab.upgrade().filter(|tab| !tab.is_closed());
+        tab.map(|tab| tab.text())
     }
 }
 
@@ -129,7 +141,7 @@ impl MainWindow {
         view.set_reduce_motion(values["reduce_motion"] == true);
         for tab in self.editor.tabs() {
             if tab.buffer.is_modified() && !tab.deleted() {
-                view.buffer_changed(&tab.path(), Some(tab.text()));
+                view.buffer_changed(&tab.path(), unsaved(&tab));
             }
         }
         let weak = self.weak();

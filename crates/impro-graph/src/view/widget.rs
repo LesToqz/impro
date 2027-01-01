@@ -164,7 +164,6 @@ pub(super) struct Inner {
     pub save_timer: RefCell<Option<glib::SourceId>>,
     pub scale_timer: RefCell<Option<glib::SourceId>>,
     pub buffer_timers: RefCell<HashMap<PathBuf, glib::SourceId>>,
-    pub buffer_texts: RefCell<HashMap<PathBuf, Option<String>>>,
     // misc
     pub handlers: Handlers,
     pub closed: Cell<bool>,
@@ -316,9 +315,9 @@ impl GraphView {
         self.inner.file_saved(path);
     }
 
-    /// An editor buffer changed. `Some(text)` is the unsaved content, `None`
-    /// returns to the file on disk. Applied 400 ms after the last change.
-    pub fn buffer_changed(&self, path: &Path, text: Option<String>) {
+    /// An editor buffer changed. `text` is called 400 ms after the last change:
+    /// `Some` is the unsaved content, `None` returns to the file on disk.
+    pub fn buffer_changed(&self, path: &Path, text: impl FnOnce() -> Option<String> + 'static) {
         self.inner.buffer_changed(path, text);
     }
 

@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "impro"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "embed-resource",
  "gdk",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "impro-chrome"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gdk",
  "gio",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "impro-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "ignore",
  "libc",
@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "impro-editor"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cairo-rs",
  "gdk",
@@ -737,11 +737,12 @@ dependencies = [
  "serde_json",
  "syntect",
  "tempfile",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "impro-explorer"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "atk",
  "gdk",
@@ -761,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "impro-gitviews"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gdk",
  "gio",
@@ -778,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "impro-graph"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "atk",
  "cairo-rs",
@@ -799,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "impro-markdown"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "fancy-regex",
  "gdk",
@@ -819,7 +820,7 @@ dependencies = [
 
 [[package]]
 name = "impro-settings-ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "atk",
  "gdk",
@@ -837,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "impro-terminal"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gdk",
  "gdk-pixbuf",
@@ -856,7 +857,7 @@ dependencies = [
 
 [[package]]
 name = "impro-ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "atk",
  "gdk",
@@ -868,11 +869,13 @@ dependencies = [
  "pango",
  "pangocairo",
  "serde_json",
+ "windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "impro-update"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gio",
  "glib",
@@ -888,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "impro-vte"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "alacritty_terminal",
  "bitflags 2.13.2",
@@ -907,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "impro-vte-sys"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "gdk-sys",
  "gio-sys",

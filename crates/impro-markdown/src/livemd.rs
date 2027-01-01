@@ -104,14 +104,24 @@ impl Role {
             Role::Tools => "tools",
         }
     }
+    /// The card, its sides and its footer, which are as high as the code or lie at its end.
+    fn is_code(self) -> bool {
+        matches!(
+            self,
+            Role::CodeCard | Role::CodeSideLeft | Role::CodeSideRight | Role::CodeFooter
+        )
+    }
 }
 /// A realized widget: where it sits (block-relative offset) and why.
 #[derive(Clone)]
 pub(crate) struct Slot {
     pub widget: gtk::Widget,
+    /// What puts it on the text.
+    pub holder: gtk::EventBox,
     pub rel: i32,
     pub role: Role,
     pub data: i32,
+    pub place: Rc<layout::Place>,
 }
 /// Facts about fenced code a card needs after painting.
 #[derive(Clone, Debug, Default)]
@@ -344,6 +354,7 @@ pub(crate) struct Inner {
     pub idle: RefCell<Idle>,
     pub caret_idle: RefCell<Option<glib::SourceId>>,
     pub layout_idle: RefCell<Option<glib::SourceId>>,
+    pub position_idle: RefCell<Option<glib::SourceId>>,
     pub fill_idle: RefCell<Option<glib::SourceId>>,
     pub toolbar: RefCell<Option<crate::seltoolbar::SelectionToolbar>>,
     pub active: RefCell<BTreeSet<u64>>,
@@ -359,9 +370,18 @@ pub(crate) struct Inner {
     pub feedback: RefCell<Vec<glib::SourceId>>,
     pub handlers: RefCell<Vec<(glib::Object, glib::SignalHandlerId)>>,
     pub frame: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
+    /// The adjustment that scrolls the view, and the handler that hears of it.
+    pub scrolling: RefCell<Option<(gtk::Adjustment, glib::SignalHandlerId)>>,
     pub view_gaps: Cell<(i32, i32)>,
     pub tables: RefCell<Option<Tables>>,
-    pub band: Cell<(usize, usize)>,
+    /// Those that hold nothing just now.
+    pub holders: RefCell<Vec<gtk::EventBox>>,
+    /// The part of the text whose widgets are shown.
+    pub shown: Cell<(i32, i32)>,
+    /// GTK is placing the view.
+    pub allocating: Cell<bool>,
+    /// How often the style was set.
+    pub styled: Cell<u32>,
     pub hint: Cell<Option<i32>>,
     pub margin: Cell<i32>,
     pub uri_opener: RefCell<Option<UriOpener>>,
@@ -511,6 +531,7 @@ impl LiveMarkdown {
             idle: RefCell::new(None),
             caret_idle: RefCell::new(None),
             layout_idle: RefCell::new(None),
+            position_idle: RefCell::new(None),
             fill_idle: RefCell::new(None),
             toolbar: RefCell::new(None),
             active: RefCell::new(BTreeSet::new()),
@@ -529,9 +550,13 @@ impl LiveMarkdown {
             feedback: RefCell::new(Vec::new()),
             handlers: RefCell::new(Vec::new()),
             frame: RefCell::new(None),
+            scrolling: RefCell::new(None),
             view_gaps: Cell::new((view.pixels_above_lines(), view.pixels_below_lines())),
             tables: RefCell::new(None),
-            band: Cell::new((0, 0)),
+            holders: RefCell::new(Vec::new()),
+            shown: Cell::new((0, 0)),
+            allocating: Cell::new(false),
+            styled: Cell::new(0),
             hint: Cell::new(None),
             margin: Cell::new(0),
             uri_opener: RefCell::new(None),
@@ -769,6 +794,7 @@ impl Inner {
         self.idle.borrow().is_some()
             || self.caret_idle.borrow().is_some()
             || self.layout_idle.borrow().is_some()
+            || self.position_idle.borrow().is_some()
             || self.fill_idle.borrow().is_some()
     }
     pub fn track(&self, object: &impl IsA<glib::Object>, id: glib::SignalHandlerId) {

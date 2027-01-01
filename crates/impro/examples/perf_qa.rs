@@ -4,13 +4,35 @@
 //!
 //! ```text
 //! perf_qa switch   [rounds=3]                     Ctrl+PageDown over ten open tabs
-//! perf_qa typing   [lines=11000] [chars=300] [ms=6] type into a generated Rust file
+//! perf_qa typing   [lines=11000] [chars=300] [ms=6] [long=0] [graph=0]
+//!                                                 type into a generated Rust file. 1 types past the
+//!                                                 right edge, or with the project graph open
+//! perf_qa wide     [chars=1990] [plain=0]         press keys in one long line
 //! perf_qa big      [bytes=1450000]                open, highlight and edit a large file
 //!                                                 (one edit, then open and close a block comment)
+//! perf_qa find     [bytes=1450000]                type two words into the find bar of a large file
+//! perf_qa paste    [bytes=1000000]                paste a long text
+//! perf_qa focus    [lines=11000]                  the keyboard leaves a file and comes back
+//! perf_qa look     [tabs=40] [visited=0]          zoom steps and other themes with many tabs
 //! perf_qa terminal [chars=80] [ms=6]              type into the bottom terminal dock
 //! perf_qa flood    [lines=6000] [columns=110]     print a file through the terminal
 //! perf_qa idle     [seconds=10]                   CPU while the window sits idle
+//! perf_qa scroll   [lines=3000] [markdown=0]      turn the wheel over a source file, slide on a
+//!                                                 touchpad and hold the Down key, maximised.
+//!                                                 1 takes the source of a Markdown file, 2 its preview
+//! perf_qa table    [rows=200] [columns=6]         open a note with a large table in the preview,
+//!                                                 then scroll as above
+//! perf_qa lists    [files=1000]                   turn the wheel over the explorer (`wheel_fast`)
+//!                                                 and over search results (`wheel_slow`)
+//! perf_qa resize   [lines=2000] [maximised=0]     pull the edge of the window, the divider of the
+//!                                                 explorer and the one above the terminal
+//! perf_qa commit   [files=250] [lines=238]        open the page of a commit that adds many files
 //! ```
+//!
+//! `IMPRO_PERF_SET=key=json,…` overrides settings. `IMPRO_PERF_ONLY=fast,held` (or `edge`, …) runs
+//! only these parts of `scroll`, `table` and `resize`. `IMPRO_PERF_FRAMES` lists every picture of a
+//! scroll and every change of tabs. Further down: `IMPRO_PERF_SAMPLE`, `IMPRO_PERF_WIDGETS` and
+//! `IMPRO_PERF_INVALIDATE`.
 //!
 //! Main-loop stalls come from a probe thread that posts a default-priority idle
 //! to the GTK main context, waits until it runs and records the delay. Input
@@ -246,14 +268,30 @@ impl Draws {
                 };
                 log.pixels.set(log.pixels.get() + area);
             }
-            let now = Instant::now();
-            let mut latency = log.latency.borrow_mut();
-            for sent in log.waiting.borrow_mut().drain(..) {
-                latency.push(ms(now - sent));
-            }
+            log.seen();
             Some(false.to_value())
         });
         draws
+    }
+    /// After a scroll the text may be painted without the window around it.
+    fn watch_text(self: &Rc<Self>, view: &gtk::TextView) {
+        let log = self.clone();
+        view.connect_draw(move |_, _| {
+            let log = log.clone();
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                log.seen();
+                glib::ControlFlow::Break
+            });
+            glib::Propagation::Proceed
+        });
+    }
+    /// All keys so far are in the picture.
+    fn seen(&self) {
+        let now = Instant::now();
+        let mut latency = self.latency.borrow_mut();
+        for sent in self.waiting.borrow_mut().drain(..) {
+            latency.push(ms(now - sent));
+        }
     }
     fn take(&self) -> Vec<f64> {
         self.waiting.borrow_mut().clear();
@@ -618,8 +656,18 @@ impl Qa {
             widget_draws::watch(self.w.window.upcast_ref());
         }
         #[cfg(windows)]
-        if std::env::var_os("IMPRO_PERF_INVALIDATE").is_some() {
-            if let Some(window) = self.w.window.window() {
+        if let Some(what) = std::env::var_os("IMPRO_PERF_INVALIDATE") {
+            // The window that the text lies in is inside that of its part of the view.
+            let text = || {
+                let view = self.w.editor.current_tab()?.view.clone();
+                TextViewExt::window(&view, gtk::TextWindowType::Text)?.parent()
+            };
+            let window = if what == "text" {
+                text()
+            } else {
+                self.w.window.window()
+            };
+            if let Some(window) = window {
                 invalidations::watch(&window);
             }
         }
@@ -675,6 +723,411 @@ fn line_highlighted(buffer: &gtk::TextBuffer, line: i32) -> bool {
     false
 }
 
+// ----------------------------------------------------------------- scrolling
+/// One picture of the window.
+#[derive(Clone, Copy)]
+struct Picture {
+    /// When it was in the window.
+    at: Instant,
+    /// Its scroll position.
+    value: f64,
+    /// How long drawing it and copying it to the window took, and the GTK thread's own work in that.
+    wall: f64,
+    cpu: f64,
+}
+/// Writes down every picture of the window together with the scroll position it shows.
+struct Film {
+    pictures: Rc<RefCell<Vec<Picture>>>,
+}
+impl Film {
+    fn watch(qa: &Qa, view: &impl IsA<gtk::Widget>, scrolled: &gtk::Adjustment) -> Self {
+        let pictures = Rc::new(RefCell::new(Vec::new()));
+        let started = Rc::new(Cell::new(None));
+        let (log, scrolled) = (pictures.clone(), scrolled.clone());
+        let begin = Rc::new(move || {
+            if started.get().is_some() {
+                return glib::Propagation::Proceed;
+            }
+            started.set(Some((Instant::now(), perf::thread_cpu())));
+            let (log, scrolled, started) = (log.clone(), scrolled.clone(), started.clone());
+            // Whoever paints, GTK's frame clock or Impro: this is the next thing after it.
+            glib::idle_add_local_full(glib::Priority::HIGH, move || {
+                if let Some((from, cpu)) = started.take() {
+                    log.borrow_mut().push(Picture {
+                        at: Instant::now(),
+                        value: scrolled.value().trunc(),
+                        wall: ms(from.elapsed()),
+                        cpu: ms(perf::thread_cpu().saturating_sub(cpu)),
+                    });
+                }
+                glib::ControlFlow::Break
+            });
+            glib::Propagation::Proceed
+        });
+        // While it scrolls, the text may be painted without the window around it.
+        let text = begin.clone();
+        view.connect_draw(move |_, _| text());
+        qa.w.window.connect_draw(move |_, _| begin());
+        Self { pictures }
+    }
+    fn take(&self) -> Vec<Picture> {
+        std::mem::take(&mut *self.pictures.borrow_mut())
+    }
+}
+/// Writes down when the compositor made its pictures, as long as it exists.
+struct Compositions {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<Vec<Instant>>,
+}
+impl Compositions {
+    fn watch() -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("perf-screen".into())
+            .spawn(move || Self::record(&flag))
+            .unwrap();
+        Self { stop, thread }
+    }
+    fn finish(self) -> Vec<Instant> {
+        self.stop.store(true, Ordering::Relaxed);
+        self.thread.join().unwrap()
+    }
+    /// This thread hears of a composition late, and by a varying time. The compositor's own times
+    /// are regular, but are those of the refresh that shows the picture. The two are as far apart
+    /// as when this thread hears of it soonest.
+    #[cfg(windows)]
+    fn record(stop: &AtomicBool) -> Vec<Instant> {
+        use windows_sys::Win32::{
+            Graphics::Dwm::{DwmFlush, DwmGetCompositionTimingInfo, DWM_TIMING_INFO},
+            System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency},
+        };
+        let (mut ticks, mut from) = (0, 0);
+        unsafe {
+            QueryPerformanceFrequency(&mut ticks);
+            QueryPerformanceCounter(&mut from);
+        }
+        let start = Instant::now();
+        let (mut shown, mut ahead) = (Vec::new(), Vec::new());
+        while !stop.load(Ordering::Relaxed) {
+            let mut info = DWM_TIMING_INFO {
+                cbSize: std::mem::size_of::<DWM_TIMING_INFO>() as u32,
+                ..Default::default()
+            };
+            unsafe {
+                DwmFlush();
+                let known = DwmGetCompositionTimingInfo(std::ptr::null_mut(), &mut info);
+                assert!(known >= 0, "no times from the compositor");
+            }
+            let refresh = (info.qpcVBlank as i64 - from) as f64 / ticks as f64;
+            shown.push(refresh);
+            ahead.push(refresh - start.elapsed().as_secs_f64());
+        }
+        ahead.sort_by(f64::total_cmp);
+        let ahead = ahead[(ahead.len() - 1) * 9 / 10];
+        let mut times: Vec<f64> = shown.iter().map(|t| (t - ahead).max(0.0)).collect();
+        times.sort_by(f64::total_cmp);
+        times.dedup_by(|b, a| *b - *a < 0.002);
+        times
+            .iter()
+            .map(|t| start + Duration::from_secs_f64(*t))
+            .collect()
+    }
+    #[cfg(not(windows))]
+    fn record(stop: &AtomicBool) -> Vec<Instant> {
+        let mut times = vec![Instant::now()];
+        while !stop.load(Ordering::Relaxed) {
+            times.push(times[times.len() - 1] + Duration::from_micros(16_667));
+            std::thread::sleep(times[times.len() - 1].saturating_duration_since(Instant::now()));
+        }
+        times
+    }
+}
+/// What the eye gets from `pictures`: how far the text moves from one refresh of the screen to the
+/// next. `uneven` is the mean change of that distance, as a share of the mean distance: 0 is steady
+/// motion, 1 and more are jumps and pauses. `uneven_anyhow` is the mean for eight moments spread
+/// over the refresh, in case the compositor takes the pictures at another one than it seems.
+fn motion(pictures: &[Picture], first: f64, refreshes: &[Instant]) -> Value {
+    let moved: Vec<&Picture> = pictures
+        .iter()
+        .scan(first, |last, p| {
+            Some((std::mem::replace(last, p.value) != p.value, p))
+        })
+        .filter_map(|(moved, p)| moved.then_some(p))
+        .collect();
+    let (Some(start), Some(end)) = (moved.first(), moved.last()) else {
+        return json!({"moved": 0});
+    };
+    let period = (refreshes[refreshes.len() - 1] - refreshes[0]) / (refreshes.len() - 1) as u32;
+    let seen = |delay: Duration| {
+        let (mut steps, mut last, mut next) = (Vec::new(), first, 0);
+        for refresh in refreshes {
+            let now = *refresh + delay;
+            while next < pictures.len() && pictures[next].at <= now {
+                next += 1;
+            }
+            let value = next.checked_sub(1).map_or(first, |i| pictures[i].value);
+            if now >= start.at && now < end.at + 2 * period {
+                steps.push((value - last).abs());
+            }
+            last = value;
+        }
+        let mean = steps.iter().sum::<f64>() / steps.len().max(1) as f64;
+        let change = steps.windows(2).map(|s| (s[1] - s[0]).abs()).sum::<f64>()
+            / steps.len().saturating_sub(1).max(1) as f64;
+        (change / mean.max(1e-9), steps)
+    };
+    let (uneven, steps) = seen(Duration::ZERO);
+    let anyhow = (0..8).map(|i| seen(period * i / 8).0).sum::<f64>() / 8.0;
+    if std::env::var_os("IMPRO_PERF_FRAMES").is_some() {
+        eprintln!("steps from refresh to refresh: {steps:?}");
+    }
+    let gaps: Vec<f64> = moved.windows(2).map(|p| ms(p[1].at - p[0].at)).collect();
+    let seconds = (end.at - start.at).as_secs_f64();
+    let still = steps.iter().filter(|s| **s == 0.0).count() as f64 / steps.len().max(1) as f64;
+    json!({
+        "refresh_ms": round(ms(period)),
+        "moved": moved.len(),
+        "per_s": round((moved.len() - 1) as f64 / seconds.max(1e-9)),
+        "gap_ms": stats(&gaps),
+        "travel_px": round(end.value - first),
+        "largest_step_px": round(steps.iter().fold(0.0, |a: f64, b| a.max(*b))),
+        "still_refreshes": round(still),
+        "uneven": round(uneven),
+        "uneven_anyhow": round(anyhow),
+    })
+}
+/// A wheel step over the text, as GDK delivers it there: the view asks for smooth events, so it
+/// gets the distance (1 is one notch) and not the emulated step up or down.
+fn wheel(view: &impl IsA<gtk::Widget>, notches: f64) {
+    use glib::translate::*;
+    let view = view.upcast_ref::<gtk::Widget>();
+    let window = match view.downcast_ref::<gtk::TextView>() {
+        Some(text) => gtk::prelude::TextViewExt::window(text, gtk::TextWindowType::Text),
+        None => view
+            .downcast_ref::<gtk::TreeView>()
+            .and_then(|list| list.bin_window()),
+    };
+    let window = window.expect("a list or a text");
+    let smooth = window.events().contains(gdk::EventMask::SMOOTH_SCROLL_MASK);
+    assert!(smooth, "no smooth scroll events there");
+    let mut event = gdk::Event::new(gdk::EventType::Scroll);
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+        (*raw).scroll.window = window.to_glib_full();
+        (*raw).scroll.time = (glib::monotonic_time() / 1000) as u32;
+        (*raw).scroll.x = 200.0;
+        (*raw).scroll.y = 200.0;
+        (*raw).scroll.direction = gdk::ffi::GDK_SCROLL_SMOOTH;
+        (*raw).scroll.delta_y = notches;
+    }
+    let pointer = view.display().default_seat().and_then(|s| s.pointer());
+    event.set_device(pointer.as_ref());
+    gtk::main_do_event(&mut event);
+}
+/// The pointer moves over the text.
+fn point(view: &gtk::TextView) {
+    use glib::translate::*;
+    let window = gtk::prelude::TextViewExt::window(view, gtk::TextWindowType::Text).unwrap();
+    let mut event = gdk::Event::new(gdk::EventType::MotionNotify);
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+        (*raw).motion.window = window.to_glib_full();
+        (*raw).motion.time = (glib::monotonic_time() / 1000) as u32;
+        (*raw).motion.x = 200.0;
+        (*raw).motion.y = 200.0;
+    }
+    let pointer = view.display().default_seat().and_then(|s| s.pointer());
+    event.set_device(pointer.as_ref());
+    gtk::main_do_event(&mut event);
+}
+thread_local! {
+    static HAND: RefCell<Option<Box<dyn Fn()>>> = const { RefCell::new(None) };
+}
+/// Calls `step` `count` times, one every `gap`. A thread keeps the time: GLib's timers are only as
+/// good as the timer of Windows, 15.6 ms.
+fn steadily(count: usize, gap: Duration, step: impl Fn() + 'static) {
+    HAND.with(|h| h.replace(Some(Box::new(step))));
+    let thread = std::thread::spawn(move || {
+        let start = Instant::now();
+        for i in 0..count {
+            let due = start + gap * i as u32;
+            std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            glib::idle_add_full(glib::Priority::DEFAULT, || {
+                HAND.with(|h| {
+                    if let Some(step) = &*h.borrow() {
+                        step();
+                    }
+                });
+                glib::ControlFlow::Break
+            });
+        }
+    });
+    let limit = gap * count as u32 + Duration::from_secs(60);
+    wait(limit, "the scrolling hand", || thread.is_finished());
+    thread.join().unwrap();
+}
+fn scroll(lines: usize, markdown: usize) -> Value {
+    let qa = Qa::launch(false);
+    let path = match markdown {
+        0 => qa.write("scroll.rs", &repeat_lines(RUST, lines)),
+        _ => qa.write("scroll.md", &repeat_lines(MARKDOWN, lines)),
+    };
+    let tab = qa.open(&path);
+    if markdown > 0 {
+        tab.set_markdown_mode(if markdown == 1 { "source" } else { "preview" });
+    }
+    qa.w.window.maximize();
+    qa.settle();
+    let mut result = glide(&qa, &tab);
+    result["mode"] = "scroll".into();
+    result["lines"] = tab.buffer.line_count().into();
+    result
+}
+/// The wheel, a touchpad and the Down key over the text of a tab.
+fn glide(qa: &Qa, tab: &Rc<impro_editor::EditorTab>) -> Value {
+    tab.view.grab_focus();
+    focus_in(&qa.w.window);
+    pause(Duration::from_millis(500));
+    qa.quiet();
+    // The pointer comes over the text first.
+    for _ in 0..3 {
+        point(&tab.view);
+        pause(Duration::from_millis(300));
+    }
+    let bar = tab.source_scroll.vadjustment();
+    let film = Film::watch(qa, &tab.view, &bar);
+    // IMPRO_PERF_ONLY=fast,held leaves out the other parts.
+    let only = std::env::var("IMPRO_PERF_ONLY").unwrap_or_default();
+    let run = |name: &str, count: usize, gap: Duration, step: Box<dyn Fn()>| -> Value {
+        if !only.is_empty() && !only.split(',').any(|part| part == name) {
+            return Value::Null;
+        }
+        let first = bar.value().trunc();
+        qa.reset();
+        film.take();
+        let screen = Compositions::watch();
+        let start = qa.mark();
+        steadily(count, gap, step);
+        // Until the last movement has come to rest.
+        pause(Duration::from_millis(500));
+        let end = qa.mark();
+        #[cfg(windows)]
+        sampler::report();
+        let refreshes = screen.finish();
+        let pictures = film.take();
+        if std::env::var_os("IMPRO_PERF_FRAMES").is_some() {
+            let mut last = start.at;
+            for p in &pictures {
+                eprintln!(
+                    "{name}: +{:6.1} ms at {:8.1}, {:5.1} ms, {:5.1} ms of work",
+                    ms(p.at - last),
+                    p.value,
+                    p.wall,
+                    p.cpu
+                );
+                last = p.at;
+            }
+        }
+        json!({
+            "steps": count,
+            "interval_ms": ms(gap),
+            "motion": motion(&pictures, first, &refreshes),
+            "pictures": pictures.len(),
+            "picture_ms": stats(&pictures.iter().map(|p| p.wall).collect::<Vec<_>>()),
+            "picture_cpu_ms": stats(&pictures.iter().map(|p| p.cpu).collect::<Vec<_>>()),
+            "per_step": Span::new(start, end).per(count),
+            "stall_ms": stats(&qa.probe.take()),
+        })
+    };
+    let turn = |notches: f64| -> Box<dyn Fn()> {
+        let view = tab.view.clone();
+        Box::new(move || wheel(&view, notches))
+    };
+    let fast = run("fast", 50, Duration::from_millis(40), turn(1.0));
+    let slow = run("slow", 10, Duration::from_millis(200), turn(1.0));
+    let touchpad = run("touchpad", 180, Duration::from_millis(8), turn(-0.12));
+    let window = qa.w.window.clone();
+    let down = *gdk::keys::constants::Down;
+    // The caret starts at the bottom of the view, so that each step scrolls.
+    let seen = tab.view.visible_rect();
+    let (last, _) = tab
+        .view
+        .line_at_y(seen.y() + seen.height() - 2 * seen.height() / 40);
+    tab.buffer.place_cursor(&last);
+    pause(Duration::from_millis(400));
+    let key = Box::new(move || send_key(&window, down, gdk::ModifierType::empty()));
+    let held = run("held", 60, Duration::from_millis(33), key);
+    let (width, height) = qa.w.window.size();
+    json!({
+        "window": [width, height],
+        "text": [seen.width(), seen.height()],
+        "wheel_fast": fast,
+        "wheel_slow": slow,
+        "touchpad": touchpad,
+        "down_held": held,
+    })
+}
+
+/// A note with one large table, in the preview: how long until all is there, and scrolling it.
+fn table(rows: usize, columns: usize) -> Value {
+    let qa = Qa::launch(false);
+    qa.w.window.maximize();
+    pause(Duration::from_millis(500));
+    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
+    let mut text = String::from("# A table\n\n");
+    text += &line((0..columns).map(|c| format!("Column {c}")).collect());
+    text += &line(vec!["---".into(); columns]);
+    for row in 0..rows {
+        let cell = |column: usize| match (row + 3 * column) % 11 {
+            0 => format!("**bold** {row}"),
+            4 => format!("`code_{row}` and more words, so that this cell needs a second line"),
+            _ => format!("cell {row} {column}"),
+        };
+        text += &line((0..columns).map(cell).collect());
+    }
+    text += "\nThe end.\n";
+    let path = qa.write("table.md", &text);
+    qa.quiet();
+    qa.reset();
+    let start = qa.mark();
+    let tab = qa.open(&path);
+    tab.set_markdown_mode("preview");
+    let live = impro_markdown::livemd::for_view(&tab.view).expect("a live view");
+    let built = || -> usize {
+        let views = live.tables().map(|t| t.views()).unwrap_or_default();
+        views.iter().map(|view| view.built_rows()).sum()
+    };
+    // Ready since then, if nothing comes any more.
+    let ready = Cell::new(None);
+    let limit = Instant::now() + Duration::from_secs(40);
+    wait(Duration::from_secs(60), "the table", || {
+        if live.pending() || built() == 0 {
+            ready.set(None);
+        } else if ready.get().is_none() {
+            ready.set(Some(Instant::now()));
+        }
+        let quiet = |since: Instant| since.elapsed() > Duration::from_millis(400);
+        ready.get().is_some_and(quiet) || Instant::now() > limit
+    });
+    let end = qa.mark();
+    let opening = json!({
+        "ready_ms": ready.get().map(|at| round(ms(at - start.at))),
+        "span": Span::new(start, end).json(),
+        "stall_ms": stats(&qa.probe.take()),
+        "built_rows": built(),
+    });
+    if ready.get().is_none() {
+        return json!({"mode": "table", "rows": rows, "columns": columns, "opening": opening});
+    }
+    let mut result = glide(&qa, &tab);
+    result["mode"] = "table".into();
+    result["rows"] = rows.into();
+    result["columns"] = columns.into();
+    result["opening"] = opening;
+    result
+}
+
 // --------------------------------------------------------------------- modes
 fn switch(rounds: usize) -> Value {
     let qa = Qa::launch(false);
@@ -706,6 +1159,10 @@ fn switch(rounds: usize) -> Value {
             wait(Duration::from_secs(30), "the switched tab", || {
                 notebook.current_page() != before && qa.draws.count.get() > draws
             });
+            if std::env::var_os("IMPRO_PERF_FRAMES").is_some() {
+                let shown = qa.w.editor.current_path().unwrap_or_default();
+                eprintln!("{} after {:.1} ms", shown.display(), ms(sent.elapsed()));
+            }
             let rest = SWITCH_GAP.saturating_sub(sent.elapsed());
             if !rest.is_zero() {
                 pause(rest);
@@ -746,7 +1203,116 @@ fn switch(rounds: usize) -> Value {
     })
 }
 
-fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
+/// Turns the main loop until the GTK thread has had next to nothing to do for a while. The answer is
+/// how much it did before.
+fn calm(limit: Duration) -> Duration {
+    let (begin, started) = (perf::thread_cpu(), Instant::now());
+    let mut last = begin;
+    loop {
+        pause(Duration::from_millis(250));
+        let now = perf::thread_cpu();
+        if now - last < Duration::from_millis(8) || started.elapsed() > limit {
+            return last - begin;
+        }
+        last = now;
+    }
+}
+/// The keyboard focus leaves the text of a file and comes back.
+fn focus(lines: usize) -> Value {
+    let qa = Qa::launch(false);
+    let tab = qa.open(&qa.write("large.rs", &repeat_lines(RUST, lines)));
+    qa.settle();
+    tab.view.grab_focus();
+    focus_in(&qa.w.window);
+    let opening = calm(Duration::from_secs(60));
+    let (mut away, mut back) = (Vec::new(), Vec::new());
+    for _ in 0..2 {
+        qa.w.window.set_focus(None::<&gtk::Widget>);
+        away.push(ms(calm(Duration::from_secs(30))));
+        tab.view.grab_focus();
+        back.push(ms(calm(Duration::from_secs(30))));
+    }
+    json!({
+        "mode": "focus",
+        "lines": tab.buffer.line_count(),
+        "opening_work_ms": round(ms(opening)),
+        "work_away_ms": stats(&away),
+        "work_back_ms": stats(&back),
+    })
+}
+
+/// Zoom steps and other themes with many open tabs: how long until they are seen, and the work after
+/// that. With `visited`, all the tabs were shown before.
+fn look(tabs: usize, visited: bool) -> Value {
+    let qa = Qa::launch(false);
+    for i in 0..tabs {
+        qa.open(&qa.write(&format!("file{i}.rs"), &repeat_lines(RUST, 2_000)));
+    }
+    qa.settle();
+    let notebook = qa.w.editor.notebook();
+    for page in (0..tabs as u32).filter(|_| visited) {
+        notebook.set_current_page(Some(page));
+        painted(&qa.w.window, &qa.draws);
+    }
+    calm(Duration::from_secs(60));
+    let change = |change: &dyn Fn(usize), count: usize| -> Value {
+        let (mut seen, mut work) = (Vec::new(), Vec::new());
+        for i in 0..count {
+            let (draws, start) = (qa.draws.count.get(), Instant::now());
+            let begin = perf::thread_cpu();
+            change(i);
+            wait(Duration::from_secs(60), "a frame", || {
+                qa.draws.count.get() > draws
+            });
+            seen.push(ms(start.elapsed()));
+            calm(Duration::from_secs(60));
+            work.push(ms(perf::thread_cpu() - begin));
+        }
+        json!({"seen_ms": stats(&seen), "work_ms": stats(&work)})
+    };
+    let zoom = change(&|i| qa.w.editor.zoom(if i % 2 == 0 { 1 } else { -1 }), 4);
+    let theme = change(&|_| qa.w.next_theme(), 4);
+    // The next tab has to catch up.
+    let next = change(
+        &|i| notebook.set_current_page(Some(i as u32 % tabs as u32)),
+        if tabs > 1 { 4.min(tabs) } else { 0 },
+    );
+    json!({"mode": "look", "tabs": tabs, "zoom": zoom, "theme": theme, "next_tab": next})
+}
+
+/// Types a word into the find bar that is not in the file, and one that is there often.
+fn find(bytes: usize) -> Value {
+    let qa = Qa::launch(false);
+    let tab = qa.open(&qa.write("big.rs", &repeat_bytes(RUST, bytes)));
+    qa.settle();
+    tab.view.grab_focus();
+    focus_in(&qa.w.window);
+    calm(Duration::from_secs(60));
+    qa.w.editor.focus_find();
+    pause(Duration::from_millis(500));
+    let entry = qa.w.editor.search_entry();
+    qa.reset();
+    let search = |word: &str, wait: u64| -> Value {
+        let mut stops = Vec::new();
+        for end in 1..=word.len() {
+            qa.probe.take();
+            entry.set_text(&word[..end]);
+            pause(Duration::from_millis(wait));
+            stops.push(qa.probe.take().into_iter().fold(0.0, f64::max));
+        }
+        json!({"longest_stop_ms": stats(&stops), "status": qa.w.editor.find_status()})
+    };
+    json!({
+        "mode": "find",
+        "bytes": tab.buffer.char_count(),
+        "absent": search("zqxj", 700),
+        "frequent": search("self", 700),
+    })
+}
+
+/// With `long` the text goes to the end of a line that is as long as the view is wide already, with
+/// `graph` the project graph is open.
+fn typing(lines: usize, chars: usize, interval: Duration, long: bool, graph: bool) -> Value {
     let qa = Qa::launch(false);
     let path = qa.write("large.rs", &repeat_lines(RUST, lines));
     let tab = qa.open(&path);
@@ -768,13 +1334,44 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
     focus_in(&qa.w.window);
     painted(&qa.w.window, &qa.draws);
     pause(Duration::from_millis(300));
+    if graph {
+        assert!(qa.w.open_graph().is_some(), "the graph");
+        pause(Duration::from_millis(1500));
+        tab.view.grab_focus();
+        focus_in(&qa.w.window);
+        pause(Duration::from_millis(500));
+    }
+    qa.draws.watch_text(&tab.view);
+    let sideways = Rc::new(Cell::new(0u32));
+    let count = sideways.clone();
+    tab.view
+        .hadjustment()
+        .unwrap()
+        .connect_value_changed(move |_| count.set(count.get() + 1));
+    if long {
+        // Line 3, a line of code.
+        let mut at = buffer.iter_at_line(2);
+        at.forward_to_line_end();
+        buffer.place_cursor(&at);
+        let bar = tab.view.hadjustment().unwrap();
+        while bar.value() == bar.lower() {
+            type_keys(&qa, text_keys("wide = 1 + "), Duration::from_millis(1));
+            pause(Duration::from_millis(300));
+        }
+    }
     let phase = |count: usize, gap: Duration| -> Value {
         let before = buffer.char_count();
         qa.reset();
         let start = qa.mark();
         let (frames, pixels) = (qa.draws.count.get(), qa.draws.pixels.get());
         scrolled.set((0, 0));
-        type_keys(&qa, typing_keys(count), gap);
+        sideways.set(0);
+        let keys = if long {
+            text_keys(&typing_text(count))
+        } else {
+            typing_keys(count)
+        };
+        type_keys(&qa, keys, gap);
         let typed = qa.mark();
         let frames = qa.draws.count.get() - frames;
         let pixels = qa.draws.pixels.get() - pixels;
@@ -795,6 +1392,7 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
             "frames_per_char": round(frames as f64 / count as f64),
             "painted_kpx_per_frame": round(pixels / 1000.0 / frames.max(1) as f64),
             "scroll_changes": scrolled.get().0,
+            "sideways": sideways.get(),
             "extent_changes": scrolled.get().1,
             "burst": burst.json(),
             "settle_ms": round(settle),
@@ -812,6 +1410,56 @@ fn typing(lines: usize, chars: usize, interval: Duration) -> Value {
         "burst": burst,
         "paced": paced,
         "max_highlight_batch_ms": round(ms(tab.highlighter.max_batch())),
+    })
+}
+
+/// Opens a JSON file, or one that has no colours, with one line of `chars` characters, and presses
+/// keys in that line.
+fn wide(chars: usize, plain: bool) -> Value {
+    let qa = Qa::launch(false);
+    let item = r#"{"id": 17, "name": "alpha", "on": true, "at": [1, 2.5, null]}, "#;
+    let line: String = item.chars().cycle().take(chars).collect();
+    let name = if plain { "wide.txt" } else { "wide.json" };
+    let path = qa.write(name, &format!("[\n{line}\n]\n"));
+    let started = Instant::now();
+    qa.probe.take();
+    let tab = qa.open(&path);
+    qa.settle();
+    let opened = ms(started.elapsed());
+    let opening = stats(&qa.probe.take());
+    let mut caret = tab.buffer.iter_at_line(1);
+    caret.forward_chars(20);
+    tab.buffer.place_cursor(&caret);
+    tab.view.grab_focus();
+    focus_in(&qa.w.window);
+    pause(Duration::from_millis(500));
+    let press = |keyval: gdk::keys::Key| -> Value {
+        qa.reset();
+        let (mut stops, mut work) = (Vec::new(), Vec::new());
+        for _ in 0..5 {
+            qa.probe.take();
+            let cpu = perf::thread_cpu();
+            type_keys(
+                &qa,
+                vec![(*keyval, gdk::ModifierType::empty())],
+                Duration::from_millis(1),
+            );
+            qa.settle();
+            pause(Duration::from_millis(300));
+            stops.push(qa.probe.take().into_iter().fold(0.0, f64::max));
+            work.push(ms(perf::thread_cpu() - cpu));
+        }
+        json!({"longest_stop_ms": stats(&stops), "work_ms": stats(&work)})
+    };
+    json!({
+        "mode": "wide",
+        "chars": chars,
+        "coloured": tab.buffer.iter_at_line_offset(1, 2).tags().len(),
+        "open_ms": round(opened),
+        "open_stall_ms": opening,
+        "letter": press(gdk::keys::Key::from_unicode('n')),
+        "right": press(gdk::keys::constants::Right),
+        "down": press(gdk::keys::constants::Down),
     })
 }
 
@@ -1150,6 +1798,290 @@ fn redraw(count: usize) -> Value {
     json!({"mode": "redraw", "full_draw_ms": full.iter().map(|v| round(*v)).collect::<Vec<_>>()})
 }
 
+/// Pastes a long text into a source file, as the clipboard would.
+fn paste(bytes: usize) -> Value {
+    let qa = Qa::launch(false);
+    let tab = qa.open(&qa.write("paste.rs", &repeat_lines(RUST, 500)));
+    qa.settle();
+    tab.view.grab_focus();
+    focus_in(&qa.w.window);
+    tab.buffer.place_cursor(&tab.buffer.iter_at_line(250));
+    calm(Duration::from_secs(60));
+    let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+    clipboard.set_text(&repeat_bytes(RUST, bytes));
+    pause(Duration::from_millis(500));
+    qa.reset();
+    let (before, start, begin) = (tab.buffer.char_count(), Instant::now(), perf::thread_cpu());
+    tab.view.emit_paste_clipboard();
+    wait(Duration::from_secs(30), "the text", || {
+        tab.buffer.char_count() > before
+    });
+    let there = ms(start.elapsed());
+    painted(&qa.w.window, &qa.draws);
+    let seen = ms(start.elapsed());
+    calm(Duration::from_secs(60));
+    json!({
+        "mode": "paste",
+        "bytes": bytes,
+        "there_ms": round(there),
+        "seen_ms": round(seen),
+        "stall_ms": stats(&qa.probe.take()),
+        "work_ms": round(ms(perf::thread_cpu() - begin)),
+    })
+}
+
+/// The wheel over the explorer and over the results of Search in Files.
+fn lists(files: usize) -> Value {
+    let qa = Qa::launch(false);
+    qa.w.window.maximize();
+    for i in 0..files {
+        let text = format!("// needle {i}\nfn one() {{}}\nlet needle = {i};\n");
+        qa.write(&format!("file{i:04}.rs"), &text);
+    }
+    qa.w.explorer.refresh();
+    pause(Duration::from_millis(500));
+    let run = |list: &gtk::TreeView, name: &str| -> Value {
+        qa.quiet();
+        let bar = list.vadjustment().expect("a scrolled list");
+        let film = Film::watch(&qa, list, &bar);
+        let (view, first) = (list.clone(), bar.value().trunc());
+        qa.reset();
+        let screen = Compositions::watch();
+        let start = qa.mark();
+        steadily(50, Duration::from_millis(40), move || wheel(&view, 1.0));
+        pause(Duration::from_millis(500));
+        let end = qa.mark();
+        #[cfg(windows)]
+        sampler::report();
+        let (refreshes, pictures) = (screen.finish(), film.take());
+        json!({
+            "list": name,
+            "height": bar.upper(),
+            "motion": motion(&pictures, first, &refreshes),
+            "pictures": pictures.len(),
+            "picture_ms": stats(&pictures.iter().map(|p| p.wall).collect::<Vec<_>>()),
+            "picture_cpu_ms": stats(&pictures.iter().map(|p| p.cpu).collect::<Vec<_>>()),
+            "per_step": Span::new(start, end).per(50),
+            "steps": 50,
+            "stall_ms": stats(&qa.probe.take()),
+        })
+    };
+    let tree = qa.w.explorer.tree();
+    tree.expand_row(&gtk::TreePath::new_first(), false);
+    wait(Duration::from_secs(20), "the files in the explorer", || {
+        let model = tree.model().expect("a model");
+        let root = model.iter_first();
+        root.is_some_and(|root| model.iter_n_children(Some(&root)) >= files as i32)
+    });
+    pause(Duration::from_millis(500));
+    let explorer = run(&tree, "explorer");
+    let search = qa.w.explorer.search();
+    search.search_now(Some("needle"));
+    wait(Duration::from_secs(30), "the search", || {
+        !search.is_searching()
+    });
+    pause(Duration::from_secs(1));
+    let results = run(&search.tree(), "results");
+    json!({"mode": "lists", "files": files, "wheel_fast": explorer, "wheel_slow": results})
+}
+
+/// The page of a commit that adds so many source files, and how long its parts take.
+fn commit(files: usize, lines: usize) -> Value {
+    let qa = Qa::launch(false);
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&qa.root)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    qa.write("first.txt", "first\n");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "first"]);
+    let text = repeat_lines(RUST, lines);
+    for i in 0..files {
+        qa.write(&format!("file{i}.rs"), &format!("// file {i}\n{text}"));
+    }
+    git(&["add", "."]);
+    git(&["commit", "-qm", "many files"]);
+    let hash = git(&["rev-parse", "HEAD"]);
+    let mut collect = Vec::new();
+    for _ in 0..2 {
+        let started = Instant::now();
+        let limits = impro_gitviews::diff::Limits::default();
+        let data = impro_gitviews::diff::commit_detail(
+            &qa.root,
+            &hash,
+            limits,
+            Some(&impro::DiffHighlighter),
+        );
+        collect.push(round(ms(started.elapsed())));
+        assert_eq!(data["ok"], true, "{data}");
+    }
+    calm(Duration::from_secs(60));
+    qa.reset();
+    let (start, opened) = (qa.mark(), Instant::now());
+    qa.w.open_commit(&hash);
+    let view = qa.w.commit_views().remove(0);
+    let shown = Rc::new(Cell::new(None));
+    wait(Duration::from_secs(60), "the page", || {
+        if shown.get().is_none() && view.timings().data_to_paint.is_some() {
+            shown.set(Some(opened.elapsed()));
+        }
+        shown.get().is_some()
+    });
+    qa.quiet();
+    let end = qa.mark();
+    json!({
+        "mode": "commit",
+        "files": files,
+        "lines": lines,
+        "collect_ms": collect,
+        "shown_ms": shown.get().map(|at| round(ms(at))),
+        "until_quiet": Span::new(start, end).json(),
+        "stall_ms": stats(&qa.probe.take()),
+    })
+}
+
+/// What a hand at the right edge of the window does: each step takes away 6 pixels.
+#[cfg(windows)]
+fn pull_edge(window: &gtk::ApplicationWindow) -> Box<dyn Fn(i32)> {
+    use glib::translate::ToGlibPtr;
+    use windows_sys::Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::*,
+    };
+    extern "C" {
+        fn gdk_win32_window_get_handle(window: *mut gdk::ffi::GdkWindow) -> HWND;
+    }
+    // GTK's own `resize` waits for an answer of the window before it paints. A hand does not.
+    let native = window.window().expect("a window");
+    // SAFETY: a live window of the Win32 backend, moved from the thread it belongs to.
+    unsafe {
+        let handle = gdk_win32_window_get_handle(native.to_glib_none().0);
+        let mut place = RECT::default();
+        GetWindowRect(handle, &mut place);
+        let (width, height) = (place.right - place.left, place.bottom - place.top);
+        let (goal, pulling) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(false)));
+        Box::new(move |i| {
+            // The window takes a while for each size, and then it gets the place of the mouse.
+            goal.set(i);
+            if pulling.replace(true) {
+                return;
+            }
+            let (goal, pulling) = (goal.clone(), pulling.clone());
+            glib::idle_add_local_full(glib::Priority::DEFAULT, move || {
+                pulling.set(false);
+                let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+                SetWindowPos(
+                    handle,
+                    HWND_TOP,
+                    0,
+                    0,
+                    width - 6 * goal.get(),
+                    height,
+                    flags,
+                );
+                glib::ControlFlow::Break
+            });
+        })
+    }
+}
+#[cfg(not(windows))]
+fn pull_edge(window: &gtk::ApplicationWindow) -> Box<dyn Fn(i32)> {
+    let (window, (width, height)) = (window.clone(), window.size());
+    Box::new(move |i| window.resize(width - 6 * i, height))
+}
+/// The editor gets another width, 60 times a second: from the edge of the window, from the divider
+/// next to the explorer, and for comparison another height from the divider above the terminal.
+fn resize(lines: usize, maximized: bool) -> Value {
+    let qa = Qa::launch(true);
+    qa.terminal();
+    let window = qa.w.window.clone();
+    if maximized {
+        window.maximize();
+    } else {
+        window.resize(2400, 1300);
+    }
+    let tab = qa.open(&qa.write("resize.rs", &repeat_lines(RUST, lines)));
+    qa.settle();
+    tab.view.grab_focus();
+    focus_in(&window);
+    let pictures = Rc::new(RefCell::new(Vec::<(Instant, f64)>::new()));
+    let began = Rc::new(Cell::new(None::<Instant>));
+    let begin = began.clone();
+    window.connect_draw(move |_, _| {
+        begin.set(Some(Instant::now()));
+        glib::Propagation::Proceed
+    });
+    let film = pictures.clone();
+    window.connect_local("draw", true, move |_| {
+        if let Some(at) = began.take() {
+            film.borrow_mut().push((at, ms(at.elapsed())));
+        }
+        Some(false.to_value())
+    });
+    calm(Duration::from_secs(60));
+    let only = std::env::var("IMPRO_PERF_ONLY").unwrap_or_default();
+    let run = |name: &str, step: Box<dyn Fn(i32)>| -> Value {
+        if !only.is_empty() && !only.split(',').any(|part| part == name) {
+            return Value::Null;
+        }
+        const STEPS: usize = 90;
+        qa.reset();
+        pictures.borrow_mut().clear();
+        let start = qa.mark();
+        let count = Cell::new(0);
+        steadily(STEPS, Duration::from_micros(16_667), move || {
+            count.set(count.get() + 1);
+            step(count.get());
+        });
+        let end = qa.mark();
+        #[cfg(windows)]
+        sampler::report();
+        let shown = std::mem::take(&mut *pictures.borrow_mut());
+        let stalls = stats(&qa.probe.take());
+        let gaps: Vec<_> = shown.windows(2).map(|p| ms(p[1].0 - p[0].0)).collect();
+        let after = calm(Duration::from_secs(60));
+        json!({
+            "pictures": shown.len(),
+            "per_s": round(shown.len() as f64 / (end.at - start.at).as_secs_f64()),
+            "gap_ms": stats(&gaps),
+            "draw_ms": stats(&shown.iter().map(|p| p.1).collect::<Vec<_>>()),
+            "per_step": Span::new(start, end).per(STEPS),
+            "stall_ms": stalls,
+            "work_after_ms": round(ms(after)),
+        })
+    };
+    let (width, height) = window.size();
+    let edge = run("edge", pull_edge(&window));
+    let sidebar = qa.w.sidebar.clone();
+    let place = sidebar.position();
+    let explorer = run(
+        "explorer",
+        Box::new(move |i| sidebar.set_position(place + 4 * i)),
+    );
+    let dock = qa.w.dock_bottom.clone();
+    let place = dock.position();
+    let terminal = run(
+        "terminal",
+        Box::new(move |i| dock.set_position(place - 3 * i)),
+    );
+    json!({
+        "mode": "resize",
+        "lines": tab.buffer.line_count(),
+        "window": [width, height],
+        "edge": edge,
+        "explorer": explorer,
+        "terminal": terminal,
+    })
+}
+
 fn idle(seconds: u64) -> Value {
     let qa = Qa::launch(true);
     let pane = qa.terminal();
@@ -1217,16 +2149,28 @@ fn main() {
             arg(0, 11_000) as usize,
             arg(1, 300) as usize,
             Duration::from_millis(arg(2, 6)),
+            arg(3, 0) == 1,
+            arg(4, 0) == 1,
         ),
+        "focus" => focus(arg(0, 11_000) as usize),
+        "look" => look(arg(0, 40) as usize, arg(1, 0) == 1),
+        "find" => find(arg(0, 1_450_000) as usize),
+        "wide" => wide(arg(0, 1_990) as usize, arg(1, 0) == 1),
         "big" => big(arg(0, 1_450_000) as usize),
         "terminal" => terminal(arg(0, 80) as usize, Duration::from_millis(arg(1, 6))),
         "flood" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize, false),
         "flood-bulk" => flood(arg(0, 6_000) as usize, arg(1, 110) as usize, true),
         "idle" => idle(arg(0, 10)),
+        "paste" => paste(arg(0, 1_000_000) as usize),
+        "lists" => lists(arg(0, 1_000) as usize),
+        "commit" => commit(arg(0, 250) as usize, arg(1, 238) as usize),
+        "resize" => resize(arg(0, 2_000) as usize, arg(1, 0) == 1),
         "redraw" => redraw(arg(0, 5) as usize),
-        other => {
-            panic!("unknown mode {other}: switch|typing|big|terminal|flood|flood-bulk|idle|redraw")
-        }
+        "scroll" => scroll(arg(0, 3_000) as usize, arg(1, 0) as usize),
+        "table" => table(arg(0, 200) as usize, arg(1, 6) as usize),
+        other => panic!(
+            "unknown mode {other}: switch|focus|look|find|typing|wide|big|commit|lists|paste|terminal|flood|flood-bulk|idle|redraw|resize|scroll|table"
+        ),
     };
     #[cfg(windows)]
     sampler::report();
@@ -1551,7 +2495,8 @@ mod widget_draws {
 }
 
 /// With IMPRO_PERF_INVALIDATE set (Windows): the call stacks that invalidate large parts of the
-/// window after `Qa::reset`, from a GDK invalidate handler on the toplevel.
+/// window after `Qa::reset`, from a GDK invalidate handler on the toplevel. With the value `text`,
+/// those that invalidate large parts of the text.
 #[cfg(windows)]
 mod invalidations {
     use glib::translate::ToGlibPtr;

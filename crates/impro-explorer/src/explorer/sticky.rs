@@ -88,7 +88,9 @@ impl ExplorerPanel {
         let weak = self.downgrade();
         area.connect_scroll_event(move |_, event| {
             if let Some(panel) = weak.upgrade() {
-                panel.scroll_tree_by(event);
+                if panel.w().glide.turn(event) == glib::Propagation::Proceed {
+                    panel.scroll_tree_by(event);
+                }
             }
             glib::Propagation::Stop
         });

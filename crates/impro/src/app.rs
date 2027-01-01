@@ -305,6 +305,10 @@ pub fn capture_window(window: &impl IsA<gtk::Widget>, path: &Path) -> Result<(),
 
 #[cfg(windows)]
 fn capture_offscreen(window: &gtk::Widget, path: &Path) -> Result<(), String> {
+    // GTK draws nothing while something waits for its place.
+    if let Some(window) = window.downcast_ref::<gtk::Container>() {
+        window.check_resize();
+    }
     let scale = window.scale_factor().max(1);
     let (w, h) = (window.allocated_width(), window.allocated_height());
     let (pw, ph) = (w * scale, h * scale);

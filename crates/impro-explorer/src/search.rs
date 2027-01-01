@@ -8,9 +8,12 @@ use crate::pool::CancelToken;
 pub use impro_core::walk::{is_skip_dir, SKIP_DIRS};
 use impro_core::{fsops::absolute, text::casefold, textfile, walk::Rules};
 use regex::{Regex, RegexBuilder};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+    mpsc, Arc, Mutex, OnceLock,
+};
 
 /// Larger files are not searched; the editor does not open them either.
 pub const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
@@ -100,46 +103,56 @@ pub type Overlay<'a> = &'a mut dyn FnMut(&[PathBuf]) -> Vec<Option<String>>;
 /// Read a file as search text: regular, at most [`MAX_FILE_SIZE`], and in an encoding the editor
 /// opens. A NUL behind the first 8 KiB does not matter.
 pub fn read_text(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() || meta.len() > MAX_FILE_SIZE as u64 {
-        return None;
+    let regular = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file());
+    match regular.then(|| read_file(path))? {
+        Contents::Text(text) => Some(text),
+        Contents::TooLarge | Contents::Other => None,
     }
-    let mut file = std::fs::File::open(path).ok()?;
-    // Binary files are rejected after their first block instead of being read whole.
-    let mut data = vec![0u8; (meta.len() as usize).min(8192)];
-    file.read_exact(&mut data).ok()?;
-    let wide = data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff");
-    if data.contains(&0) && !wide {
-        return None;
-    }
-    data.reserve((meta.len() as usize).saturating_sub(data.len()) + 1);
-    file.take(MAX_FILE_SIZE as u64 + 1 - data.len() as u64)
-        .read_to_end(&mut data)
-        .ok()?;
-    if data.len() > MAX_FILE_SIZE {
-        return None;
-    }
-    let text = match String::from_utf8(data) {
-        Ok(text) => text,
-        Err(error) => textfile::decode(error.into_bytes())?.0,
-    };
-    // The editor hides a byte order mark, and results count from the same place.
-    Some(match text.strip_prefix('\u{feff}') {
-        Some(rest) => rest.to_owned(),
-        None => text,
-    })
 }
 
-/// Whether [`read_text`] leaves out this file for its size alone.
-fn is_large_text(path: &Path) -> bool {
-    use std::io::Read;
-    let large = |meta: std::fs::Metadata| meta.is_file() && meta.len() > MAX_FILE_SIZE as u64;
-    let mut start = [0u8; 8192];
-    std::fs::symlink_metadata(path).is_ok_and(large)
-        && std::fs::File::open(path)
-            .and_then(|mut file| file.read(&mut start))
-            .is_ok_and(|read| !start[..read].contains(&0))
+enum Contents {
+    Text(String),
+    /// Text, but more than [`MAX_FILE_SIZE`].
+    TooLarge,
+    Other,
+}
+
+/// What is in a regular file. It is opened once: the first time, a virus scanner reads it as well,
+/// and that takes far longer than all the rest.
+fn read_file(path: &Path) -> Contents {
+    fn read(path: &Path) -> Option<Contents> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path).ok()?;
+        let size = file.metadata().ok().filter(|meta| meta.is_file())?.len();
+        // Binary files are rejected after their first block instead of being read whole.
+        let mut data = vec![0u8; size.min(8192) as usize];
+        file.read_exact(&mut data).ok()?;
+        let large = size > MAX_FILE_SIZE as u64;
+        let wide = data.starts_with(b"\xff\xfe") || data.starts_with(b"\xfe\xff");
+        if data.contains(&0) && (large || !wide) {
+            return None;
+        }
+        if large {
+            return Some(Contents::TooLarge);
+        }
+        data.reserve((size as usize).saturating_sub(data.len()) + 1);
+        file.take(MAX_FILE_SIZE as u64 + 1 - data.len() as u64)
+            .read_to_end(&mut data)
+            .ok()?;
+        if data.len() > MAX_FILE_SIZE {
+            return Some(Contents::TooLarge);
+        }
+        let text = match String::from_utf8(data) {
+            Ok(text) => text,
+            Err(error) => textfile::decode(error.into_bytes())?.0,
+        };
+        // The editor hides a byte order mark, and results count from the same place.
+        Some(Contents::Text(match text.strip_prefix('\u{feff}') {
+            Some(rest) => rest.to_owned(),
+            None => text,
+        }))
+    }
+    read(path).unwrap_or(Contents::Other)
 }
 
 type WalkHook = Arc<dyn Fn(&CancelToken) + Send + Sync>;
@@ -457,12 +470,27 @@ pub fn find_in_text(
     Ok(found)
 }
 
+/// What a file has for a search.
+#[derive(Default)]
+struct Found {
+    matches: Vec<Match>,
+    /// There were more than may be shown.
+    more: bool,
+    too_large: bool,
+}
+
+/// How many threads read files for one search. One processor stays free for the window.
+fn readers() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(1).clamp(2, 8))
+}
+
 /// Search streaming: the current file first, then sorted project contents and basenames.
 ///
 /// `progress` runs after the current file and after every project file with the results so
 /// far (cheap to ignore, or to flush on a timer). Cancelling returns the partial results.
 /// Totals count displayed content matches; `truncated` means at least one actual content
-/// match was omitted.
+/// match was omitted. Once it is clear that there are more than `max_total`, no further file is
+/// read.
 pub fn search_stream(
     root: &Path,
     query: &str,
@@ -483,42 +511,45 @@ pub fn search_stream(
         absolute(root)
     };
     let current = options.current_path.as_deref().map(absolute);
-    let (max_per_file, max_total) = (options.max_per_file, options.max_total);
+    let max_total = options.max_total;
+    let most = options.max_per_file.min(max_total);
     // A literal query that is absent from the whole text cannot match on any line.
     let prefilter = !options.regex;
 
-    let scan = |result: &mut SearchResults, path: &Path, text: &str| {
+    let scan = |pattern: &Regex, text: &str| {
+        let mut found = Found::default();
         if prefilter && !pattern.is_match(text) {
+            return found;
+        }
+        scan_text(text, pattern, |m| {
+            found.more = found.matches.len() >= most;
+            if !found.more {
+                found.matches.push(m);
+            }
+            !found.more
+        });
+        found
+    };
+    let add = |result: &mut SearchResults, path: &Path, mut found: Found| {
+        let room = max_total - result.total_matches;
+        result.truncated |= found.more || found.matches.len() > room;
+        result.too_large += usize::from(found.too_large);
+        found.matches.truncate(room);
+        if found.matches.is_empty() {
             return;
         }
-        let mut matches = Vec::new();
-        let mut truncated = false;
-        let mut total = result.total_matches;
-        scan_text(text, &pattern, |m| {
-            if matches.len() >= max_per_file || total >= max_total {
-                truncated = true;
-                return false;
-            }
-            matches.push(m);
-            total += 1;
-            true
-        });
-        result.truncated |= truncated;
-        result.total_matches = total;
-        if !matches.is_empty() {
-            let relative_path = if root.as_os_str().is_empty() {
+        result.total_matches += found.matches.len();
+        result.total_files += 1;
+        result.groups.push(FileGroup {
+            path: path.to_path_buf(),
+            relative_path: if root.as_os_str().is_empty() {
                 path.to_string_lossy().into_owned()
             } else {
                 relative_to(path, &root)
-            };
-            result.groups.push(FileGroup {
-                path: path.to_path_buf(),
-                relative_path,
-                matches,
-                is_current: current.as_deref() == Some(path),
-            });
-            result.total_files += 1;
-        }
+            },
+            matches: found.matches,
+            is_current: current.as_deref() == Some(path),
+        });
     };
 
     if let Some(current) = current.as_deref().filter(|_| !cancel.is_cancelled()) {
@@ -529,7 +560,7 @@ pub fn search_stream(
                 .flatten()
         });
         if let Some(text) = live.or_else(|| read_text(current)) {
-            scan(&mut result, current, &text);
+            add(&mut result, current, scan(&pattern, &text));
         }
     }
     // The first update precedes even enumerating the project.
@@ -545,30 +576,70 @@ pub fn search_stream(
         .as_mut()
         .map(|overlay| overlay(&paths))
         .unwrap_or_default();
-    for (index, path) in paths.iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Ok(result);
-        }
-        // Every file can be found by its name, a picture as well.
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy())
-            .unwrap_or_default();
-        if fold(&name).contains(&needle) {
-            result.file_names.push(path.clone());
-        }
-        // Eligibility comes from the disk, as for the quick listing of text files.
-        let Some(disk) = read_text(path) else {
-            result.too_large += usize::from(is_large_text(path));
-            progress(&result);
-            continue;
-        };
-        if current.as_deref() != Some(path.as_path()) {
-            let text = live.get(index).and_then(|t| t.as_deref()).unwrap_or(&disk);
-            scan(&mut result, path, text);
-        }
-        progress(&result);
+    if cancel.is_cancelled() {
+        return Ok(result);
     }
+    // Every file can be found by its name, a picture as well.
+    let named = |path: &&PathBuf| {
+        let name = path.file_name().map(|name| name.to_string_lossy());
+        name.is_some_and(|name| fold(&name).contains(&needle))
+    };
+    result.file_names = paths.iter().filter(named).cloned().collect();
+
+    let look = |pattern: &Regex, index: usize| {
+        let path = &paths[index];
+        // Eligibility comes from the disk, as for the quick listing of text files.
+        match read_file(path) {
+            Contents::Text(_) if current.as_deref() == Some(path) => Found::default(),
+            Contents::Text(disk) => {
+                let live = live.get(index).and_then(|text| text.as_deref());
+                scan(pattern, live.unwrap_or(&disk))
+            }
+            Contents::TooLarge => Found {
+                too_large: true,
+                ..Found::default()
+            },
+            Contents::Other => Found::default(),
+        }
+    };
+    let next = AtomicUsize::new(0);
+    let enough = AtomicBool::new(false);
+    let (sender, receiver) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..readers().min(paths.len()) {
+            // A shared pattern would make the threads wait for each other.
+            let (sender, pattern) = (sender.clone(), pattern.clone());
+            let (next, enough, look, count) = (&next, &enough, &look, paths.len());
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= count || enough.load(Ordering::Relaxed) || cancel.is_cancelled() {
+                    break;
+                }
+                if sender.send((index, look(&pattern, index))).is_err() {
+                    break;
+                }
+            });
+        }
+        drop(sender);
+        // They come in any order, and go into the results in that of the list.
+        let mut waiting = BTreeMap::new();
+        let mut index = 0;
+        for (at, found) in receiver {
+            waiting.insert(at, found);
+            while let Some(found) = waiting.remove(&index) {
+                if cancel.is_cancelled() {
+                    return;
+                }
+                add(&mut result, &paths[index], found);
+                progress(&result);
+                index += 1;
+                if result.truncated && result.total_matches >= max_total {
+                    enough.store(true, Ordering::Relaxed);
+                    return;
+                }
+            }
+        }
+    });
     Ok(result)
 }
 
