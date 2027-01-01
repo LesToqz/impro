@@ -6,7 +6,7 @@
 const win = document.getElementById("impro");
 if (!win) return;
 // The version that this page offers, from its download link.
-const VERSION = (/impro-(.+)-x64-setup\.exe$/.exec(document.querySelector('a[href$="-x64-setup.exe"]')?.href) || ["", "1.0.0"])[1];
+const VERSION = (/impro-(.+)-x64-setup\.exe$/.exec(document.querySelector('a[href$="-x64-setup.exe"]')?.href) || ["", "1.0.1"])[1];
 const SVG = "http://www.w3.org/2000/svg";
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 // Where a finger points, text fields are not focused unasked: that would open the keyboard.
