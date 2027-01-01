@@ -11,8 +11,7 @@ graph, Git pages, settings, themes and updates.
 - **Impro never crashed.** It also closed cleanly and left no program behind.
 - I found **74 problems: 14 serious, 20 medium and 40 small.**
 - **All 14 serious bugs are fixed in Impro 1.0.0**, and number 18 with them. 1.0.0-rc3 still has them.
-- **The other 19 medium bugs and all small ones are fixed after 1.0.0.** The next version will have these
-  fixes; 1.0.0 still has the bugs.
+- **The other 19 medium bugs and all small ones are fixed in Impro 1.0.1.**
 - Numbers 1 to 6 were the worst: they can delete or damage what people write.
 - Number 73 is serious too. It was found late, like number 74, so both come after the small ones.
 
