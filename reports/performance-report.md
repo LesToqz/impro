@@ -6,7 +6,7 @@ have their own report: [bug-report.md](bug-report.md).
 ## What has changed since then
 
 **Update of 30 December 2026:** all problems below are fixed, except some of the small things in number
-17. Numbers 1 and 13 were fixed in 1.0.0. The other fixes came after it and are not in a release yet.
+17. Numbers 1 and 13 were fixed in 1.0.0, the others in 1.0.1.
 
 I measured the version without the fixes and the new one on the same computer, in turns, with the
 measuring program of the project (`perf_qa`, see [ARCHITECTURE.md](../docs/ARCHITECTURE.md#qa-helpers)). It
